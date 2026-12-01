@@ -92,7 +92,7 @@ Open a consumer group, then a partition, to see its lag, owner, consumption rate
 
 From a topic or partition, press `c`, toggle partitions with Space, choose where to start, and press Alt+C. Read from the end, recent offsets, the retained beginning, a timestamp, or an exact offset. Select a single partition to look up a specific record. Exact offsets are inclusive. If an offset falls in a gap, reading starts at the next available record. **Keep following** continues reading new arrivals. The reader fetches records without joining a consumer group or committing offsets.
 
-![A parcel dispatch selected in the message list beside its JSON tree. The expanded route from North hub to Harbor depot is also shown as formatted JSON below the tree.](docs/screenshots/record-inspector.png)
+![A synthetic parcel dispatch selected beside its color-coded JSON tree. The route from North hub to Harbor depot appears as formatted JSON above the tree navigation legend.](docs/screenshots/record-inspector.png)
 
 - **Browse.** Use `i` to switch between records and inspector, `z` to zoom the focused pane, and `f` to follow the newest record. Space checks records in the list, `a` checks all visible records up to the selection limit, `n` clears the selection, and `w` compares checked records.
 - **Decode.** Press `m` for Raw, JSON text or tree, CSV table or pivot, or Protobuf JSON or tree. CSV supports custom delimiters (`d`) and column names (`o`). Alt+H toggles the CSV header row. In Protobuf, press `u`, then Alt+B to pick a local `.proto` or descriptor set. Picking a file loads it. Use Alt+M to choose the message type and Alt+A to apply. If you type the path, press Alt+L to load it.

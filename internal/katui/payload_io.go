@@ -273,7 +273,7 @@ func (p *payloadPane) exportValue() {
 		go func() {
 			err := exportRecord(ctx, r, name)
 			cancel()
-			p.u.post(func() {
+			p.u.postDialogUpdate(func() {
 				writing = false
 				exportButton.SetDisabled(false)
 				if err != nil {

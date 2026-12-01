@@ -36,7 +36,7 @@ func (u *ui) showClusters() {
 	}
 
 	names := sortedKeys(profiles)
-	list := u.newList().SetHighlightFullLine(true).
+	list := u.newList().ShowSecondaryText(false).SetHighlightFullLine(true).
 		SetSelectedStyle(tcell.StyleDefault.Foreground(tcell.ColorBlack).Background(u.accent).Bold(true))
 	var d *dialog
 	if starting {
@@ -104,21 +104,63 @@ func (u *ui) showClusters() {
 			u.app.Stop()
 		})
 	}
-	for _, name := range names {
+	type clusterRow struct {
+		name, brokers string
+		nameWidth     int
+	}
+	rows := make([]clusterRow, 0, len(names))
+	for i, name := range names {
 		profile := profiles[name]
 		label := safe(name, false)
 		if !starting && name == u.b.profileName {
 			label += " · current"
 		}
-		description := safe(strings.Join(profile.Brokers, ", "), false)
+		label = tview.Escape(label)
+		brokers := safe(strings.Join(profile.Brokers, ", "), false)
 		if profile.PromptPassword {
-			description += " · password required"
+			brokers += " · password required"
 		}
-		list.AddItem(tview.Escape(label), tview.Escape(description), 0, nil)
+		rows = append(rows, clusterRow{label, tview.Escape(brokers), tview.TaggedStringWidth(label)})
+		list.AddItem("", "", 0, nil)
 		if name == u.b.profileName {
-			list.SetCurrentItem(list.GetItemCount() - 1)
+			list.SetCurrentItem(i)
 		}
 	}
+	lastWidth, lastSelected := -1, -1
+	const separator = "  │  "
+	const nameHeading = "Cluster"
+	var headings []rune
+	list.SetDrawFunc(func(screen tcell.Screen, x, y, width, height int) (int, int, int, int) {
+		selected := list.GetCurrentItem()
+		if width != lastWidth || selected != lastSelected {
+			lastWidth, lastSelected = width, selected
+			// Reserve room for broker addresses. Names that need more
+			// space keep their own separator.
+			maxNameWidth := width - min(24, width/2) - tview.TaggedStringWidth(separator)
+			nameWidth := len(nameHeading)
+			for _, row := range rows {
+				if row.nameWidth <= maxNameWidth {
+					nameWidth = max(nameWidth, row.nameWidth)
+				}
+			}
+			headings = []rune(nameHeading + strings.Repeat(" ", nameWidth-len(nameHeading)) + separator + "Brokers")
+			brokerColor := tview.Styles.TertiaryTextColor.String()
+			for i, row := range rows {
+				padding := strings.Repeat(" ", max(0, nameWidth-row.nameWidth))
+				color := brokerColor
+				if i == selected {
+					color = "#003b22"
+				}
+				list.SetItemText(i, row.name+padding+separator+"["+color+"]"+row.brokers, "")
+			}
+		}
+		_, offset := list.GetOffset()
+		offset = max(0, offset)
+		if offset < len(headings) {
+			tview.Print(screen, "[::b]"+string(headings[offset:]), x, y, width, tview.AlignLeft, u.accent)
+		}
+		return x, y + 1, width, max(0, height-1)
+	})
 	d.cancel = func() {
 		if picker.cancelAttempt != nil {
 			picker.cancelAttempt()
@@ -129,7 +171,7 @@ func (u *ui) showClusters() {
 			return
 		}
 		if starting {
-			u.app.Stop()
+			u.quit()
 		} else {
 			u.changeWorkspace(u.workspaceBeforeClusters)
 		}
@@ -155,14 +197,6 @@ func (u *ui) showClusters() {
 		if e.Key() == tcell.KeyCtrlC && starting {
 			u.interrupted = true
 			u.app.Stop()
-			return true
-		}
-		if e.Key() == tcell.KeyRune && e.Rune() == 'q' && e.Modifiers() == 0 {
-			if starting {
-				u.app.Stop()
-			} else {
-				u.quit()
-			}
 			return true
 		}
 		if picker.cancelAttempt != nil {
@@ -256,7 +290,7 @@ func (u *ui) openConnection(d *dialog, ctx context.Context, opts options, done f
 	go func() {
 		candidate := &broker{options: opts}
 		err := candidate.open()
-		if !u.post(func() {
+		if !u.postDialogUpdate(func() {
 			if d.closed || ctx.Err() != nil {
 				candidate.close()
 				return
@@ -284,7 +318,7 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 		u.app.Stop()
 	}
 	if starting && u.modalDepth == 1 {
-		d.cancel = stop
+		d.cancel = u.quit
 	}
 	brokers := tview.NewInputField().SetLabel(buttonLabel("Brokers", "Alt+A"))
 	profileName := tview.NewInputField().SetLabel(buttonLabel("Profile name", "Alt+N")).SetText(name)
@@ -407,7 +441,7 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 		rememberPassword := remember.IsChecked()
 		checking = true
 		connectButton.SetDisabled(true)
-		d.hint("Checking connection settings…  " + keyHint("Esc") + " Cancel · " + keyHint("q") + " Quit")
+		d.hint("Checking connection settings…  " + keyHint("q") + " Quit")
 		u.openConnection(d, u.ctx, opts, func(candidate *broker, openErr error) {
 			checking = false
 			connectButton.SetDisabled(false)
@@ -543,16 +577,10 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 			stop()
 			return true
 		}
-		if e.Key() == tcell.KeyRune && e.Rune() == 'q' && e.Modifiers() == 0 && (checking || !isEditing(u.app.GetFocus())) {
-			if starting {
-				stop()
-			} else {
-				d.close()
+		if checking {
+			if shortcutRune(e) == 'q' {
 				u.quit()
 			}
-			return true
-		}
-		if checking {
 			return true
 		}
 		shortcut := alt(e)

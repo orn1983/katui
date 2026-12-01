@@ -457,7 +457,7 @@ func (u *ui) prepareReview(d *dialog, in adminInput, busy *bool, button *tview.B
 		ctx, cancel := context.WithTimeout(u.ctx, u.b.timeout)
 		defer cancel()
 		plan, err := u.b.prepareAdmin(ctx, in)
-		u.post(func() {
+		u.postDialogUpdate(func() {
 			if d.closed {
 				return
 			}
@@ -505,7 +505,7 @@ func (u *ui) adminReview(plan adminPlan) {
 			ctx, cancel := context.WithTimeout(u.ctx, u.b.timeout)
 			defer cancel()
 			sent, err := u.b.applyAdmin(ctx, plan)
-			u.post(func() {
+			u.postDialogUpdate(func() {
 				inFlight = false
 				cancelButton.SetDisabled(false).SetLabel(buttonLabel("Back", "Esc"))
 				u.app.SetFocus(cancelButton)

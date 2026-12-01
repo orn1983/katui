@@ -3,8 +3,10 @@ package katui
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type point struct {
@@ -182,10 +184,15 @@ func (m *measurement) eta(lag *int64, compact bool) string {
 	}
 	return (time.Duration(seconds) * time.Second).String()
 }
-func chart(values []ratePoint, width int) string {
-	width = max(1, min(width-2, 90))
-	if len(values) > width {
-		values = values[len(values)-width:]
+func chart(title string, values []ratePoint, width, rows int) string {
+	const axisWidth = 7
+	gutter := 0
+	if width >= axisWidth+1+2+4 { // Labels, a space, both borders, and at least four samples.
+		gutter = axisWidth + 1
+	}
+	plotWidth := max(0, min(width-gutter-2, 90))
+	if len(values) > plotWidth {
+		values = values[len(values)-plotWidth:]
 	}
 	peak := 0.0
 	hasSamples := false
@@ -208,30 +215,68 @@ func chart(values []ratePoint, width int) string {
 		}
 	}
 	var out strings.Builder
-	if hasSamples {
-		fmt.Fprintf(&out, "Scale %.1f/s  Peak %.1f/s\n", ceiling, peak)
-	} else {
+	height := 3
+	peakText := "Peak " + chartRate(peak) + "/s"
+	switch {
+	case !hasSamples:
 		out.WriteString("Waiting for rate samples\n")
+	case gutter == 0:
+		fmt.Fprintf(&out, "Scale %s/s\n%s\n", chartRate(ceiling), peakText)
+	default:
+		suffix := " · messages/s    " + peakText
+		shortHeading := "Rate · msg/s    " + peakText
+		switch {
+		case len(title)+utf8.RuneCountInString(suffix) <= width:
+			fmt.Fprintf(&out, "[::b]%s[-:-:-]%s\n", title, suffix)
+		case utf8.RuneCountInString(shortHeading) <= width:
+			out.WriteString(shortHeading + "\n")
+		default:
+			out.WriteString(peakText + "\n")
+		}
+		if rows >= 11 {
+			height = 7
+			out.WriteByte('\n')
+		}
 	}
-	border := strings.Repeat("─", width)
-	fmt.Fprintf(&out, "┌%s┐\n", border)
+	if width < 2 {
+		return out.String()
+	}
+	blankLabel := strings.Repeat(" ", gutter)
+	label := func(rate float64) string {
+		if gutter == 0 || !hasSamples {
+			return blankLabel
+		}
+		return fmt.Sprintf("[lightskyblue]%*s[-] ", axisWidth, chartRate(rate))
+	}
+	border := strings.Repeat("─", plotWidth)
+	fmt.Fprintf(&out, "%s┌%s┐\n", label(ceiling), border)
 	blocks := []rune(" ▁▂▃▄▅▆▇█")
-	const height = 4
-	for line := height - 1; line >= 0; line-- {
-		out.WriteRune('│')
-		out.WriteString(strings.Repeat(" ", width-len(values)))
+	padding := strings.Repeat(" ", plotWidth-len(values))
+	for row := 1; row <= height; row++ {
+		if gutter > 0 && hasSamples && row%2 == 0 {
+			out.WriteString(label(ceiling * float64(height+1-row) / float64(height+1)))
+			out.WriteRune('┤')
+		} else {
+			out.WriteString(blankLabel)
+			out.WriteRune('│')
+		}
+		out.WriteString(padding)
 		for _, v := range values {
-			if !v.known {
+			if !v.known || v.rate <= 0 {
 				out.WriteByte(' ')
 				continue
 			}
-			steps := int(math.Ceil(max(0, v.rate)/ceiling*height*8)) - line*8
+			// The axis spans the centers of the two border rows. Bars start
+			// half a cell above the center of the bottom border.
+			cells := v.rate/ceiling*float64(height+1) - 0.5
+			steps := max(1, int(math.Ceil(cells*8))) - (height-row)*8
 			out.WriteRune(blocks[max(0, min(8, steps))])
 		}
 		out.WriteString("│\n")
 	}
+	out.WriteString(label(0))
 	out.WriteRune('└')
-	out.WriteString(strings.Repeat("─", width-len(values)))
+	out.WriteString(strings.Repeat("─", plotWidth-len(values)))
 	for _, v := range values {
 		if v.known && v.rate == 0 {
 			out.WriteRune('━')
@@ -241,6 +286,19 @@ func chart(values []ratePoint, width int) string {
 	}
 	out.WriteString("┘\n")
 	return out.String()
+}
+
+func chartRate(rate float64) string {
+	if rate >= 1_000_000 || (rate > 0 && rate < 0.01) {
+		return strconv.FormatFloat(rate, 'g', 3, 64)
+	}
+	text := strconv.FormatFloat(rate, 'f', 2, 64)
+	whole, fraction, _ := strings.Cut(text, ".")
+	n, _ := strconv.ParseInt(whole, 10, 64)
+	if fraction = strings.TrimRight(fraction, "0"); fraction != "" {
+		return integer(n) + "." + fraction
+	}
+	return integer(n)
 }
 
 type lagBucket struct {

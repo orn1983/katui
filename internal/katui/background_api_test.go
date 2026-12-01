@@ -112,7 +112,8 @@ func TestAPIMonitorsOpenedGroupsWhileBrowsingMessages(t *testing.T) {
 		if u.current().kind != "group-detail" || u.current().group != otherGroup {
 			return false
 		}
-		view := u.detail.GetText(false)
-		return strings.Contains(view, "Committed 2\n") && strings.Contains(view, "Scale ") && !strings.Contains(view, "Peak 0.0/s")
+		view := u.detail.GetText(true)
+		return strings.Contains(view, "Committed 2\n") && strings.Contains(view, "Consumption rate · messages/s") &&
+			!strings.Contains(view, "Peak 0/s")
 	})
 }

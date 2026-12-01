@@ -78,7 +78,7 @@ func loadSchema(ctx context.Context, p protoProfile) (*loadedSchema, error) {
 				match, found = candidate, true
 			}
 			if !found {
-				return protocompile.SearchResult{}, os.ErrNotExist
+				return protocompile.SearchResult{}, fmt.Errorf("choose an import folder with %q beneath it: %w", importName, os.ErrNotExist)
 			}
 			return protocompile.SearchResult{Source: bytes.NewReader(match)}, nil
 		})
@@ -109,6 +109,17 @@ func loadSchema(ctx context.Context, p protoProfile) (*loadedSchema, error) {
 		}
 		files, err := protodesc.NewFiles(set)
 		if err != nil {
+			included := make(map[string]bool, len(set.File))
+			for _, file := range set.File {
+				included[file.GetName()] = true
+			}
+			for _, file := range set.File {
+				for _, dep := range file.GetDependency() {
+					if !included[dep] {
+						return nil, fmt.Errorf("rebuild the descriptor set with protoc --include_imports to bundle %q: %w", dep, err)
+					}
+				}
+			}
 			return nil, err
 		}
 		files.RangeFiles(func(f protoreflect.FileDescriptor) bool { s.addFile(f); return true })

@@ -60,6 +60,7 @@ type ui struct {
 	stacks                         [4][]*location
 	pickerHistory                  map[string]*location
 	modalID, modalDepth            int
+	quitPending                    chan struct{}
 	tableZoom                      bool
 	width, height                  int
 	resizePending                  atomic.Bool
@@ -204,7 +205,7 @@ func (u *ui) run() error {
 		}
 	})
 	u.table.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(event, u.table, nil) })
-	u.detail = tview.NewTextView().SetScrollable(true).SetWrap(false)
+	u.detail = tview.NewTextView().SetScrollable(true).SetWrap(false).SetDynamicColors(true)
 	u.detail.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(event, nil, u.detail) })
 	u.body = tview.NewFlex()
 	u.shell = tview.NewFlex().SetDirection(tview.FlexRow).
@@ -292,6 +293,30 @@ func (u *ui) post(fn func()) bool {
 		case <-applied:
 			return true
 		default:
+			return false
+		}
+	}
+}
+
+// Dialog updates that move focus, open another page, or switch clusters must
+// wait for the quit prompt to be dismissed.
+func (u *ui) postDialogUpdate(fn func()) bool {
+	for {
+		var pending <-chan struct{}
+		if !u.post(func() {
+			pending = u.quitPending
+			if pending == nil {
+				fn()
+			}
+		}) {
+			return false
+		}
+		if pending == nil {
+			return true
+		}
+		select {
+		case <-pending:
+		case <-u.shuttingDown:
 			return false
 		}
 	}
@@ -487,6 +512,10 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 		u.applyUpdates()
 		return nil
 	}
+	if alt(ev) == 'q' || (u.modalDepth == 0 && shortcutRune(ev) == 'q' && !isEditing(u.app.GetFocus())) {
+		u.quit()
+		return nil
+	}
 	if key := shortcutRune(ev); key == 'h' || key == 'l' {
 		switch u.app.GetFocus().(type) {
 		case *payloadText, *tview.TreeView:
@@ -518,9 +547,6 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 		switch {
 		case ev.Key() == tcell.KeyEscape:
 			u.cancelConnection()
-			return nil
-		case ev.Key() == tcell.KeyRune && ev.Rune() == 'q' && ev.Modifiers() == 0:
-			u.quit()
 			return nil
 		case ev.Key() == tcell.KeyCtrlC:
 			u.interrupted = true
@@ -610,8 +636,6 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 		u.focus(u.search)
 	case '4':
 		u.showClusters()
-	case 'q':
-		u.quit()
 	case '?':
 		u.palette()
 	case 'z':
@@ -914,7 +938,13 @@ func (u *ui) refreshView() {
 	u.table.SetBorder(true).SetTitle(" " + tview.Escape(title) + " ")
 	u.detail.SetBorder(true).SetTitle(" " + tview.Escape(title) + " ")
 	if loc.kind == "topic-detail" || loc.kind == "group-detail" {
-		text := u.partitionDetail(loc)
+		// Subtract the header, footer, and pane borders, plus the navigation
+		// rows that are visible when the pane is not zoomed.
+		detailHeight := u.height - 5
+		if !u.tableZoom {
+			detailHeight -= 2 + controlRows
+		}
+		text := u.partitionDetail(loc, detailHeight)
 		if text != u.detail.GetText(false) {
 			u.detail.SetText(text)
 		}

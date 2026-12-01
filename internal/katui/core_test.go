@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rivo/tview"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -44,15 +45,48 @@ func TestRatesUseElapsedTimeAndPairedLag(t *testing.T) {
 
 func TestRateChartFramesSamplesAndShowsGaps(t *testing.T) {
 	values := []ratePoint{{rate: 0, known: true}, {}, {rate: 0.01, known: true}, {rate: 1, known: true}}
-	got := chart(values, 7)
-	want := "Scale 1.0/s  Peak 1.0/s\n┌─────┐\n│    █│\n│    █│\n│    █│\n│   ▁█│\n└─━───┘\n"
+	plain := tview.NewTextView().SetDynamicColors(true)
+	got := plain.SetText(chart("Consumption rate", values, 15, 6)).GetText(true)
+	want := "Peak 1/s\n      1 ┌─────┐\n        │    █│\n    0.5 ┤    █│\n        │   ▁█│\n      0 └─━───┘\n"
 	if got != want {
 		t.Fatalf("rate chart:\n%s\nwant:\n%s", got, want)
 	}
-	waiting := "Waiting for rate samples\n┌───┐\n│   │\n│   │\n│   │\n│   │\n└───┘\n"
+	waiting := "Waiting for rate samples\n        ┌─────┐\n        │     │\n        │     │\n        │     │\n        └─────┘\n"
 	for _, history := range [][]ratePoint{nil, {{}, {}}} {
-		if got := chart(history, 5); got != waiting {
+		if got := chart("Consumption rate", history, 15, 11); got != waiting {
 			t.Fatalf("waiting chart for %v:\n%s", history, got)
+		}
+	}
+}
+
+func TestRateChartLabelsVisibleScale(t *testing.T) {
+	plain := tview.NewTextView().SetDynamicColors(true)
+	values := make([]ratePoint, 90)
+	values[0] = ratePoint{1_000_000, true} // Outside the displayed window.
+	values[len(values)-1] = ratePoint{1893, true}
+	for _, tc := range []struct {
+		width, rows int
+		heading     string
+		labels      string
+	}{
+		{54, 11, "Consumption rate · messages/s    Peak 1,893/s", "2,000 1,500 1,000 500 0"},
+		{54, 6, "Consumption rate · messages/s    Peak 1,893/s", "2,000 1,000 0"},
+		{32, 6, "Rate · msg/s    Peak 1,893/s", "2,000 1,000 0"},
+		{13, 6, "Scale 2,000/s", ""},
+	} {
+		got := plain.SetText(chart("Consumption rate", values, tc.width, tc.rows)).GetText(true)
+		lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+		var labels []string
+		for _, line := range lines {
+			if tview.TaggedStringWidth(line) > tc.width {
+				t.Errorf("chart line exceeds width %d: %q", tc.width, line)
+			}
+			if axis := strings.IndexAny(line, "┌┤└"); axis > 0 {
+				labels = append(labels, strings.TrimSpace(line[:axis]))
+			}
+		}
+		if lines[0] != tc.heading || strings.Join(labels, " ") != tc.labels {
+			t.Errorf("chart at %dx%d:\n%s", tc.width, tc.rows, got)
 		}
 	}
 }

@@ -68,6 +68,39 @@ func TestSplitTreePreviewBudget(t *testing.T) {
 	}
 }
 
+func TestTreeShowsTypeColorsAndLiteralText(t *testing.T) {
+	nodes := []any{map[string]any{}, []any{}, "[red]literal", json.Number("42"), true, nil}
+	colors := []tcell.Color{tcell.ColorLightSkyBlue, tcell.ColorThistle, tcell.ColorPaleGreen,
+		tcell.ColorWheat, tcell.ColorLightSalmon, tcell.ColorSilver}
+	root, _ := buildTree(t.Context(), "Record", nodes, true)
+	pane := &payloadPane{}
+	tree := pane.newTreeView().SetChangedFunc(nil)
+	pane.materialize(root)
+	tree.SetRoot(root.widget.Expand()).SetCurrentNode(root.widget)
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	tree.SetRect(0, 0, 80, 12)
+	tree.Draw(screen)
+
+	for index, want := range colors {
+		_, _, style, _ := screen.GetContent(3, index+1)
+		if fg, _, _ := style.Decompose(); fg != want {
+			t.Errorf("node %d color = %s, want %s", index, fg, want)
+		}
+	}
+	var label strings.Builder
+	for x := 3; x < 23; x++ {
+		ch, _, _, _ := screen.GetContent(x, 3)
+		label.WriteRune(ch)
+	}
+	if !strings.Contains(label.String(), `"[red]literal"`) {
+		t.Fatalf("string displayed as %q", label.String())
+	}
+}
+
 func TestDeepFullTreeVisibleAfterResize(t *testing.T) {
 	var data any = "needle"
 	for range 256 {

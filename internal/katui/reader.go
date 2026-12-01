@@ -258,8 +258,13 @@ func (u *ui) consume(topic string, id int32) {
 	valueOp := dropdown(form, buttonLabel("Value operator", "Alt+W"), operators, opts.valueOp, nil)
 	limit := field(form, buttonLabel("Matching limit", "Alt+L"), strconv.FormatInt(opts.limit, 10))
 	follow := check(form, buttonLabel("Keep following", "Alt+F"), opts.follow)
-	// Only put the active start field in the focus order. tview redispatches
-	// focus when a disabled field is selected, including via a field shortcut.
+	// tview sizes the label column from the visible items. Reserve the width
+	// of the longest start setting and one detail row across all modes.
+	startLabelWidth := tview.TaggedStringWidth(start.GetLabel())
+	detailLabelWidth := max(tview.TaggedStringWidth(recent.GetLabel()),
+		tview.TaggedStringWidth(stamp.GetLabel()), tview.TaggedStringWidth(offset.GetLabel()))
+	start.SetLabel(start.GetLabel() + strings.Repeat(" ", max(0, detailLabelWidth-startLabelWidth)))
+	startSpacer := tview.NewTextView().SetSize(1, 0).SetScrollable(false)
 	renderForm := func(mode int) {
 		form.Clear(false).AddFormItem(start)
 		switch mode {
@@ -269,6 +274,8 @@ func (u *ui) consume(topic string, id int32) {
 			form.AddFormItem(stamp)
 		case startOffset:
 			form.AddFormItem(offset)
+		default:
+			form.AddFormItem(startSpacer)
 		}
 		form.AddFormItem(key).AddFormItem(keyOp).AddFormItem(value).AddFormItem(valueOp).AddFormItem(limit).AddFormItem(follow)
 	}
@@ -358,11 +365,6 @@ func (u *ui) consume(topic string, id int32) {
 		'o': keyOp, 'v': value, 'w': valueOp, 'l': limit, 'f': follow,
 	}
 	d.keymap(func(e *tcell.EventKey) bool {
-		if loading && e.Key() == tcell.KeyRune && e.Rune() == 'q' && e.Modifiers() == 0 && !isEditing(u.app.GetFocus()) {
-			d.cancel()
-			u.quit()
-			return true
-		}
 		switch a := alt(e); a {
 		case 'p':
 			u.app.SetFocus(selector.list)

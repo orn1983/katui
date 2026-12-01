@@ -37,6 +37,19 @@ func TestQuitStaysCenteredAndRestoresFocus(t *testing.T) {
 			if w != min(50, width) || h >= height || x != (width-w)/2 || y != (height-h)/2 {
 				return false
 			}
+			noX, buttonsY, _, _ := no.GetRect()
+			_, _, noStyle, _ := screen.GetContent(noX, buttonsY)
+			_, noBackground, _ := noStyle.Decompose()
+			if noBackground != u.accent {
+				return false
+			}
+			for col := noX - 3; col < noX; col++ {
+				ch, _, style, _ := screen.GetContent(col, buttonsY)
+				_, bg, _ := style.Decompose()
+				if ch != ' ' || bg != tview.Styles.PrimitiveBackgroundColor {
+					return false
+				}
+			}
 			var lines []string
 			for i := y; i < y+h; i++ {
 				var line strings.Builder
@@ -78,6 +91,88 @@ func TestQuitStaysCenteredAndRestoresFocus(t *testing.T) {
 	}
 }
 
+func TestQuitFromFullscreenMessage(t *testing.T) {
+	u, screen, done := startClusterUI(t, nil, "-b", "127.0.0.1:1")
+	record := retainedRecord(t, nil, []byte(`{"queue":"orders"}`))
+	u.post(func() {
+		u.changeWorkspace(2)
+		u.buffer(record)
+		u.refreshView()
+		u.inspector.changeMode("tree")
+		u.inspectSelectedRecord()
+	})
+	key := func(r rune) { clusterKey(t, screen, tcell.KeyRune, r, 0) }
+	key('z')
+	var pane *payloadPane
+	waitKeyboardState(t, u, "fullscreen message did not open on the tree", func() bool {
+		if len(u.modalPayloads) != 1 {
+			return false
+		}
+		pane = u.modalPayloads[0]
+		return pane.tree.HasFocus() && !pane.rendering
+	})
+	key('/')
+	key('q')
+	waitKeyboardState(t, u, "q did not type in fullscreen search", func() bool {
+		return pane.search.HasFocus() && pane.search.GetText() == "q" && u.modalDepth == 1
+	})
+	clusterKey(t, screen, tcell.KeyRune, 'q', tcell.ModAlt)
+	waitKeyboardState(t, u, "Alt+Q did not open quit confirmation from Find", func() bool {
+		return u.quitPending != nil && u.modalDepth == 2
+	})
+	key('n')
+	waitKeyboardState(t, u, "No did not return to the search term", func() bool {
+		return u.quitPending == nil && u.modalDepth == 1 && pane.search.HasFocus() && pane.search.GetText() == "q"
+	})
+	clusterKey(t, screen, tcell.KeyEnter, 0, 0)
+	key('q')
+	key('q')
+	waitKeyboardState(t, u, "q did not open quit confirmation from the tree", func() bool {
+		return u.quitPending != nil && u.modalDepth == 2
+	})
+	key('n')
+	waitKeyboardState(t, u, "No did not return to the tree after repeated q", func() bool {
+		return u.quitPending == nil && u.modalDepth == 1 && pane.tree.HasFocus()
+	})
+	clusterKey(t, screen, tcell.KeyTab, 0, 0)
+	waitKeyboardState(t, u, "Tab did not focus the node text", pane.nodeView.HasFocus)
+	key('q')
+	waitKeyboardState(t, u, "q did not open quit confirmation from the node text", func() bool {
+		return u.quitPending != nil && u.modalDepth == 2
+	})
+	key('y')
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Yes did not quit from fullscreen")
+	}
+}
+
+func TestQuitFromStartupClusterPicker(t *testing.T) {
+	u, screen, done := startClusterUI(t, map[string]connectionProfile{
+		"Saved cluster": {Brokers: []string{"example.test:9092"}},
+	})
+	clusterKey(t, screen, tcell.KeyRune, 'q', 0)
+	waitKeyboardState(t, u, "q bypassed confirmation in the startup picker", func() bool {
+		return u.quitPending != nil && u.modalDepth == 2
+	})
+	clusterKey(t, screen, tcell.KeyRune, 'n', 0)
+	waitKeyboardState(t, u, "No did not return to the startup picker", func() bool {
+		_, listFocused := u.app.GetFocus().(*tview.List)
+		return u.quitPending == nil && u.modalDepth == 1 && listFocused
+	})
+	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	waitKeyboardState(t, u, "the startup Quit button bypassed confirmation", func() bool {
+		return u.quitPending != nil && u.modalDepth == 2
+	})
+	clusterKey(t, screen, tcell.KeyRune, 'y', 0)
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Yes did not quit from the startup picker")
+	}
+}
+
 func TestTreeDividerInSplitAndFullscreen(t *testing.T) {
 	u, screen, _ := startClusterUI(t, nil, "-b", "127.0.0.1:1")
 	rec := retainedRecord(t, nil, []byte(`{"order":{"id":42}}`))
@@ -111,8 +206,62 @@ func TestTreeDividerInSplitAndFullscreen(t *testing.T) {
 		})
 	}
 	checkDivider()
+	checkTreeFocus := func() {
+		t.Helper()
+		u.post(p.focusViewer)
+		clusterKey(t, screen, tcell.KeyDown, 0, 0)
+		waitKeyboardState(t, u, "Down did not select the child node", func() bool {
+			node := p.tree.GetCurrentNode()
+			return p.tree.HasFocus() && node != nil && strings.HasPrefix(node.GetText(), "order ")
+		})
+		clusterKey(t, screen, tcell.KeyTab, 0, 0)
+		waitKeyboardState(t, u, "Tab did not focus the selected node's preview", func() bool {
+			return p.nodeView.HasFocus() && strings.HasPrefix(p.tree.GetCurrentNode().GetText(), "order ") &&
+				strings.Contains(p.navigation.GetText(true), "Node preview") &&
+				!strings.Contains(p.navigation.GetText(true), "Tab")
+		})
+		clusterKey(t, screen, tcell.KeyBacktab, 0, tcell.ModShift)
+		waitKeyboardState(t, u, "Shift+Tab did not return to the selected tree node", func() bool {
+			return p.tree.HasFocus() && strings.HasPrefix(p.tree.GetCurrentNode().GetText(), "order ")
+		})
+	}
+	checkTreeFocus()
 	u.post(func() { p = u.fullscreenRecord() })
 	checkDivider()
+	checkTreeFocus()
+	checkFooter := func(legendRows, noticeRows int) {
+		t.Helper()
+		waitKeyboardState(t, u, "viewer legend was not directly above the buttons", func() bool {
+			x, y, w, h := p.navigation.GetRect()
+			_, fy, _, _ := p.dialog.footer.GetRect()
+			_, sy, _, sh := p.dialog.status.GetRect()
+			if !p.tree.HasFocus() || h != legendRows || y+h != fy || sh != noticeRows || sy+sh != y || w < 1 {
+				return false
+			}
+			for col := x; col < x+w; col++ {
+				ch, _, _, _ := screen.GetContent(col, y)
+				if ch != tview.Borders.Horizontal {
+					return false
+				}
+			}
+			var legend strings.Builder
+			for row := y + 1; row < fy; row++ {
+				for col := x; col < x+w; col++ {
+					ch, _, _, _ := screen.GetContent(col, row)
+					legend.WriteRune(ch)
+				}
+				legend.WriteByte('\n')
+			}
+			return strings.Contains(legend.String(), "Arrows/hjkl") && strings.Contains(legend.String(), "child") &&
+				!strings.Contains(legend.String(), "Tab")
+		})
+	}
+	checkFooter(2, 0)
+	u.post(func() {
+		screen.SetSize(68, 33)
+		p.dialog.say("Copied selected node text")
+	})
+	checkFooter(3, 1)
 	u.post(func() { p.changeMode("raw") })
 	waitKeyboardState(t, u, "raw mode did not reclaim the tree and divider space", func() bool {
 		cx, cy, cw, ch := p.content.GetInnerRect()

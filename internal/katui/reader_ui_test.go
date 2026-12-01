@@ -7,6 +7,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
@@ -27,6 +28,70 @@ func TestPartitionToggleKeepsLabelAligned(t *testing.T) {
 	after, _, _ := s.list.GetCell(0, 1).GetLastPosition()
 	if before <= 0 || before != after || !s.checked[s.ids[0]] {
 		t.Fatalf("partition label moved from column %d to %d on toggle (selected %v)", before, after, s.checked[s.ids[0]])
+	}
+}
+
+func TestConsumeFiltersKeepAlignmentAcrossStartModes(t *testing.T) {
+	const topic = "events"
+	u, screen, _ := startClusterUI(t, nil, "-b", "127.0.0.1:1")
+	u.post(func() {
+		screen.SetSize(120, 34)
+		u.readers[topic] = consumeOptions{key: "fixture-key", value: "fixture-value"}
+		u.metadata = kadm.TopicDetails{topic: {Partitions: kadm.PartitionDetails{0: {Partition: 0}}}}
+		u.consume(topic, 0)
+	})
+	type position struct{ x, y int }
+	var baseline [2]position
+	for mode, name := range starts {
+		clusterKey(t, screen, tcell.KeyRune, 's', tcell.ModAlt)
+		clusterKey(t, screen, tcell.KeyHome, 0, 0)
+		for range mode {
+			clusterKey(t, screen, tcell.KeyDown, 0, 0)
+		}
+		clusterKey(t, screen, tcell.KeyEnter, 0, 0)
+		waitKeyboardState(t, u, "could not select "+name, func() bool {
+			start, ok := u.app.GetFocus().(*tview.DropDown)
+			if !ok || start.IsOpen() {
+				return false
+			}
+			index, _ := start.GetCurrentOption()
+			return index == mode
+		})
+		u.post(func() {
+			cells, width, height := screen.GetContents()
+			positions := [2]position{{-1, -1}, {-1, -1}}
+			for row := range height {
+				var line strings.Builder
+				for _, cell := range cells[row*width : (row+1)*width] {
+					line.WriteString(string(cell.Runes))
+				}
+				for i, value := range []string{"fixture-key", "fixture-value"} {
+					if col := strings.Index(line.String(), value); col >= 0 {
+						positions[i] = position{col, row}
+					}
+				}
+			}
+			if positions[0].x < 0 || positions[1].x < 0 {
+				t.Errorf("%s did not display both filters", name)
+			}
+			if mode == 0 {
+				baseline = positions
+			} else if positions != baseline {
+				t.Errorf("%s moved the filters from %v to %v", name, baseline, positions)
+			}
+		})
+		if mode == startEnd || mode == startBeginning {
+			clusterKey(t, screen, tcell.KeyTab, 0, 0)
+			waitKeyboardState(t, u, "Tab did not skip the empty start row", func() bool {
+				field, ok := u.app.GetFocus().(*tview.InputField)
+				return ok && field.GetText() == "fixture-key"
+			})
+			clusterKey(t, screen, tcell.KeyBacktab, 0, tcell.ModShift)
+			waitKeyboardState(t, u, "Shift+Tab did not return to Start", func() bool {
+				_, ok := u.app.GetFocus().(*tview.DropDown)
+				return ok
+			})
+		}
 	}
 }
 

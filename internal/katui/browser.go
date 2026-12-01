@@ -315,7 +315,7 @@ func (u *ui) browserRows(loc *location) ([]string, []int, []tableRow) {
 	return nil, nil, nil
 }
 
-func (u *ui) partitionDetail(loc *location) string {
+func (u *ui) partitionDetail(loc *location, height int) string {
 	var parts []partition
 	if loc.group == "" {
 		parts = u.topics[loc.topic].Partitions
@@ -327,10 +327,12 @@ func (u *ui) partitionDetail(loc *location) string {
 			continue
 		}
 		m := u.metric(loc.group, p.partKey)
-		var body strings.Builder
-		fmt.Fprintf(&body, "%s [%d]\n\n", safe(p.Topic, false), p.Partition)
-		fmt.Fprintf(&body, "Log end   %s\n", number(p.End))
+		var stats strings.Builder
+		rateTitle := "Incoming rate"
+		fmt.Fprintf(&stats, "%s [%d]\n\n", safe(p.Topic, false), p.Partition)
+		fmt.Fprintf(&stats, "Log end   %s\n", number(p.End))
 		if loc.group != "" {
+			rateTitle = "Consumption rate"
 			lag := p.lag()
 			avg, _, known := m.commit.average()
 			progress, progOK := m.progress(lag)
@@ -338,12 +340,10 @@ func (u *ui) partitionDetail(loc *location) string {
 			if progOK {
 				fill = int(min(100, max(0, progress)) / 5)
 			}
-			fmt.Fprintf(&body, "Committed %s\nLag       %s\nOwner     %s\nClient    %s\nHost      %s\n\n", number(p.Commit), number(lag), ownerName(p.Owner), safe(p.Client, false), safe(p.Host, false))
-			fmt.Fprintf(&body, "Consume %s/s  Avg %s/min  Incoming %s/s\nETA %s\nCaught up [%s%s] %s\nOffset discontinuities %d\n\n",
+			fmt.Fprintf(&stats, "Committed %s\nLag       %s\nOwner     %s\nClient    %s\nHost      %s\n\n", number(p.Commit), number(lag), ownerName(p.Owner), safe(p.Client, false), safe(p.Host, false))
+			fmt.Fprintf(&stats, "Consume %s/s  Avg %s/min  Incoming %s/s\nETA %s\nCaught up [%s%s] %s\nOffset discontinuities %d\n\n",
 				speed(m.commit.instant()), speed(avg*60, known), speed(m.end.instant()), m.eta(lag, false), strings.Repeat("█", fill),
 				strings.Repeat("░", 20-fill), percent(progress, progOK), m.discontinuities)
-			body.WriteString(chart(m.history, u.width-4))
-			fmt.Fprintf(&body, "\nOwner changes (%d)\n%s", m.ownerChangeCount, strings.Join(m.ownerChanges, "\n"))
 		} else {
 			avg, _, known := m.end.average()
 			leader := "?"
@@ -354,16 +354,21 @@ func (u *ui) partitionDetail(loc *location) string {
 			if n, ok := u.sizes[p.partKey]; ok {
 				disk = ptr(n)
 			}
-			fmt.Fprintf(&body, "Low             %s\nMessages~       %s\nDisk (replicas) %s\nLeader          %s\nReplicas        %v\nIn sync         %v", number(p.Low), number(p.retained()), binarySize(disk), leader, p.Replicas, p.ISR)
+			fmt.Fprintf(&stats, "Low             %s\nMessages~       %s\nDisk (replicas) %s\nLeader          %s\nReplicas        %v\nIn sync         %v", number(p.Low), number(p.retained()), binarySize(disk), leader, p.Replicas, p.ISR)
 			if len(p.ISR) < len(p.Replicas) {
-				body.WriteString("  ISR SHORTFALL")
+				stats.WriteString("  ISR SHORTFALL")
 			}
-			fmt.Fprintf(&body, "\n\nNow %s/s  Avg60 %s/s\nLast observed %s\nOffset discontinuities %d\n\n",
+			fmt.Fprintf(&stats, "\n\nNow %s/s  Avg60 %s/s\nLast observed %s\nOffset discontinuities %d\n\n",
 				speed(m.end.instant()), speed(avg, known), clock(m.lastAdvance), m.discontinuities)
-			body.WriteString(chart(m.history, u.width-4))
+		}
+		var body strings.Builder
+		body.WriteString(tview.Escape(stats.String()))
+		body.WriteString(chart(rateTitle, m.history, u.width-4, height-strings.Count(stats.String(), "\n")))
+		if loc.group != "" {
+			fmt.Fprintf(&body, "\nOwner changes (%d)\n%s", m.ownerChangeCount, tview.Escape(strings.Join(m.ownerChanges, "\n")))
 		}
 		if p.Error != "" {
-			fmt.Fprintf(&body, "\n%s", safe(p.Error, true))
+			fmt.Fprintf(&body, "\n%s", tview.Escape(safe(p.Error, true)))
 		}
 		return body.String()
 	}

@@ -200,6 +200,10 @@ func (d *dialog) keymap(handle func(*tcell.EventKey) bool) {
 			}
 			return event
 		}
+		if shortcutRune(event) == 'q' && !isEditing(d.u.app.GetFocus()) {
+			d.u.quit()
+			return nil
+		}
 		if event.Key() == tcell.KeyEscape {
 			d.cancel()
 			return nil
@@ -320,20 +324,34 @@ type quitFrame struct{ *tview.Flex }
 
 func (f quitFrame) SetRect(x, y, width, height int) {
 	w := min(width, 50)
-	h := min(height, 5+len(tview.WordWrap(quitMessage, max(1, w-4))))
+	h := min(height, 6+len(tview.WordWrap(quitMessage, max(1, w-4))))
 	f.Flex.SetRect(x+(width-w)/2, y+(height-h)/2, w, h)
 }
 
 func (u *ui) quit() {
+	if u.quitPending != nil {
+		return
+	}
+	u.quitPending = make(chan struct{})
 	text := tview.NewTextView().SetText(quitMessage).SetWordWrap(true).SetTextAlign(tview.AlignCenter)
 	d := u.newDialog("Quit Katui?", text)
 	d.root.RemoveItem(d.status)
-	d.root.SetBorderPadding(1, 0, 1, 1)
+	d.root.SetBorderPadding(1, 1, 1, 1)
 	d.focusables = nil
-	d.footer.AddItem(nil, 0, 1, false)
-	d.button("Yes", "y", u.app.Stop)
-	no := d.button("No", "n", d.close)
-	d.footer.AddItem(nil, 0, 1, false)
+	d.cancel = func() {
+		close(u.quitPending)
+		u.quitPending = nil
+		d.close()
+	}
+	yes := d.button("Yes", "y", u.app.Stop)
+	yes.SetStyle(tcell.StyleDefault.Foreground(tcell.ColorLightCoral).Background(tcell.GetColor("#3a1d22"))).
+		SetActivatedStyle(tcell.StyleDefault.Foreground(tcell.ColorBlack).Background(tcell.ColorLightCoral).Bold(true))
+	no := d.button("No", "n", d.cancel)
+	no.SetStyle(tcell.StyleDefault.Foreground(tcell.ColorSilver).Background(tcell.GetColor("#262a34"))).
+		SetActivatedStyle(tcell.StyleDefault.Foreground(tcell.ColorBlack).Background(u.accent).Bold(true))
+	d.footer.Clear().AddItem(nil, 0, 1, false).
+		AddItem(yes, 0, 2, false).AddItem(nil, 3, 0, false).AddItem(no, 0, 2, false).
+		AddItem(nil, 0, 1, false)
 	u.showDialog(d, quitFrame{d.root}, no)
 }
 func (u *ui) help() {
@@ -345,7 +363,7 @@ func (u *ui) help() {
 		k("↓/j") + " Down  " + k("↑/k") + " Up  " + k("PageUp") + " / " + k("PageDown") + " Page",
 		"In tables, " + k("←/→") + " Scroll sideways  " + k("Ctrl+←/→") + " Scroll farther",
 		k("Enter") + " Open selection  " + k("Esc") + " Back or cancel",
-		k("/") + " Search  " + k("q") + " Quit",
+		k("/") + " Search  " + k("q") + " Quit  " + k("Alt+Q") + " Quit while typing",
 		k("?") + " or " + k("Ctrl+P") + " Help & Commands  ·  Press " + k("?") + " again for the keyboard reference",
 		"While typing, use the indicated Alt shortcuts or Tab to a button and press Enter.",
 		"",
@@ -397,17 +415,17 @@ func (u *ui) help() {
 		"In Selection, " + k("Arrows/hjkl") + " Extend or shrink  " + k("Esc") + " Return to Cursor",
 		k("Shift+arrows") + " Extend selection  " + k("Ctrl+A") + " Select all  " + k("Ctrl+C") + " Copy selected text",
 		k("y") + " Yank and exit Selection  ·  In Scroll or Cursor, copy the selected text or the rendered view",
-		"In the tree, " + k("←/→") + " Collapse or expand nodes  " + k("Tab") + " Focus node text",
+		"In the tree, " + k("←/→") + " Collapse or expand nodes",
 		k("/") + " Search payload in Fullscreen  " + k("Enter") + " Return to payload  " + k("n") + " Next  " + k("p") + " Previous",
 		k("Alt+L") + " Load full if available  " + k("Enter") + " Confirm  " + k("Esc") + " Cancel",
 		"",
 		"Protobuf schema editor",
-		k("b") + " Browse schema  " + k("i") + " Add import folder  " + k("l") + " Load schema  " + k("a") + " Apply",
+		k("Alt+B") + " Browse schema  " + k("Alt+I") + " Add import folder  " + k("Alt+L") + " Load schema  " + k("Alt+A") + " Apply",
 		"",
 		"File browser",
 		k("Alt+P") + " Path  " + k("/") + " Filter  " + k("Alt+B") + " Files",
-		k("Enter") + " Open  " + k("u") + " Up  " + k("h") + " Home  " + k(".") + " Hidden files",
-		k("s") + " Choose folder when picking a directory",
+		k("Alt+O") + " Open  " + k("Alt+U") + " Up  " + k("Alt+H") + " Home  " + k("Alt+.") + " Hidden files",
+		k("Alt+S") + " Choose folder when picking a directory",
 	}
 	text := tview.NewTextView().SetDynamicColors(true).SetWordWrap(true).SetText(strings.Join(lines, "\n"))
 	text.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(e, nil, text) })

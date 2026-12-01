@@ -2,6 +2,7 @@ package katui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -59,7 +60,18 @@ func (u *ui) newPayloadPane(full, comparison bool, records []*storedRecord) *pay
 	p.content = tview.NewFlex().SetDirection(tview.FlexRow)
 	p.metadata = tview.NewTextView().SetTextColor(tcell.ColorSilver).SetScrollable(true).SetWrap(false)
 	p.status = tview.NewTextView().SetDynamicColors(true).SetTextColor(tcell.ColorLightGoldenrodYellow)
-	p.navigation = tview.NewTextView().SetDynamicColors(true).SetWrap(false)
+	p.navigation = tview.NewTextView().SetDynamicColors(true).SetWordWrap(true)
+	p.navigation.SetBackgroundColor(tcell.GetColor("#131b25"))
+	p.navigation.SetDrawFunc(func(screen tcell.Screen, x, y, w, h int) (int, int, int, int) {
+		style := tcell.StyleDefault.Foreground(tcell.ColorSlateGray)
+		for col := range w {
+			screen.SetContent(x+col, y, tview.Borders.Horizontal, nil, style)
+		}
+		return x + 1, y + 1, max(0, w-2), max(0, h-1)
+	})
+	if !full && !comparison {
+		p.sizeViewerFooter(p.root, nil)
+	}
 	p.viewer = newPayloadText(p.copyText)
 	p.nodeView = newPayloadText(p.copyText)
 	p.nodeView.SetDrawFunc(func(screen tcell.Screen, x, y, w, h int) (int, int, int, int) {
@@ -76,7 +88,6 @@ func (u *ui) newPayloadPane(full, comparison bool, records []*storedRecord) *pay
 		p.viewer.onSelect, p.nodeView.onSelect = u.stopFollowing, u.stopFollowing
 	}
 	p.tree = p.newTreeView()
-	p.updateNavigation()
 	p.mode = tview.NewButton("").SetSelectedFunc(p.chooseFormat)
 	p.delimButton = tview.NewButton(buttonLabel("Delimiter", "d")).SetSelectedFunc(p.delimiterDialog)
 	p.headerButton = tview.NewButton(buttonLabel("Header", "Alt+H")).SetSelectedFunc(p.toggleHeader)
@@ -152,15 +163,22 @@ func (p *payloadPane) newTreeView() *tview.TreeView {
 
 func (p *payloadPane) updateNavigation() {
 	k := keyHint
+	schemaHint := ""
+	if protoMode(p.modeName) {
+		schemaHint = k("u") + " Schema editor → " + k("Alt+B") + " Browse files\n"
+	}
 	if p.tree.HasFocus() {
-		p.navigation.SetText("Tree · " + k("Arrows/hjkl") + " Navigate  " + k("Tab") + " Node text\n" + k("←/h") + " Collapse or parent  " + k("→/l") + " Expand or child")
+		p.navigation.SetText(schemaHint + "[::b]Tree[-:-:-]  " + k("Arrows/hjkl") + " Navigate   " +
+			k("←/h") + " Collapse or parent   " + k("→/l") + " Expand or child")
 		return
 	}
 	mode := payloadScroll
+	viewHint := ""
 	if p.viewer.HasFocus() {
 		mode = p.viewer.mode
 	} else if p.nodeView.HasFocus() {
 		mode = p.nodeView.mode
+		viewHint = "[::b]Node preview[-:-:-] · "
 	}
 	line := "Scroll · " + k("Arrows/hjkl") + " Scroll  " + k("Space") + " Cursor"
 	switch mode {
@@ -169,9 +187,40 @@ func (p *payloadPane) updateNavigation() {
 	case payloadSelection:
 		line = "Selection · " + k("Arrows/hjkl") + " Extend  " + k("0/$") + " Line"
 	}
-	p.navigation.SetText(line + "  " + k("y") + " Yank\n" + k("Alt+←/→") + " Pan 8  " + k("Ctrl+←/→") + " Pan half  " + k("Esc") + " Back")
+	p.navigation.SetText(schemaHint + viewHint + line + "  " + k("y") + " Yank   " +
+		k("Alt+←/→") + " Pan 8  " + k("Ctrl+←/→") + " Pan half  " + k("Esc") + " Back")
 }
+
+func (p *payloadPane) sizeViewerFooter(frame *tview.Flex, notice *tview.TextView) {
+	frame.SetDrawFunc(func(_ tcell.Screen, _, _, _, _ int) (int, int, int, int) {
+		x, y, width, height := frame.GetInnerRect()
+		maxFooterRows := height / 2
+		if notice == nil {
+			// Leave room for the split inspector's metadata, format, status and payload.
+			maxFooterRows = min(maxFooterRows, height-4)
+		}
+		lines := len(tview.WordWrap(p.navigation.GetText(false), width-2))
+		lines = min(lines, max(0, maxFooterRows-1))
+		rows := 0
+		if lines > 0 {
+			rows = lines + 1 // Include the divider.
+		}
+		frame.ResizeItem(p.navigation, rows, 0)
+		if notice == nil {
+			frame.ResizeItem(p.metadata, min(3, max(0, height-3-rows)), 0)
+		} else {
+			rows := 0
+			if text := notice.GetText(false); text != "" {
+				rows = min(2, len(tview.WordWrap(text, width)))
+			}
+			frame.ResizeItem(notice, rows, 0)
+		}
+		return x, y, width, height
+	})
+}
+
 func (p *payloadPane) rebuild() {
+	p.updateNavigation()
 	p.mode.SetLabel(buttonLabel("Format", "m") + " · " + modeLabels[indexOf(modes, p.modeName)])
 	p.bar.Clear()
 	p.bar.AddItem(p.mode, 0, 1, false)
@@ -180,8 +229,9 @@ func (p *payloadPane) rebuild() {
 		p.profileButton.SetLabel(buttonLabel("Columns", "o"))
 		p.bar.AddItem(p.profileButton, 11, 0, false)
 	} else if protoMode(p.modeName) {
-		p.profileButton.SetLabel(buttonLabel("Schema", "u"))
-		p.bar.AddItem(p.profileButton, 10, 0, false)
+		label := buttonLabel("Choose schema", "u")
+		p.profileButton.SetLabel(label)
+		p.bar.AddItem(p.profileButton, tview.TaggedStringWidth(label)+2, 0, false)
 	}
 	p.root.Clear()
 	if !p.full && !p.comparison {
@@ -198,7 +248,10 @@ func (p *payloadPane) rebuild() {
 	if p.full {
 		p.root.AddItem(p.search, 1, 0, false)
 	}
-	p.root.AddItem(p.status, 1, 0, false).AddItem(p.content, 0, 1, true).AddItem(p.navigation, 2, 0, false)
+	p.root.AddItem(p.status, 1, 0, false).AddItem(p.content, 0, 1, true)
+	if !p.full && !p.comparison {
+		p.root.AddItem(p.navigation, 2, 0, false)
+	}
 	p.layout()
 	if p.dialog != nil {
 		p.dialog.focusables = p.focusables()
@@ -549,7 +602,25 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 }
 func (n *payloadNode) treeWidget() *tview.TreeNode {
 	if n.widget == nil {
-		n.widget = tview.NewTreeNode(shortened(safe(n.label, false), 240)).SetReference(n).SetExpanded(false)
+		color := tview.Styles.PrimaryTextColor
+		switch n.value.(type) {
+		case map[string]any, objectRange:
+			color = tcell.ColorLightSkyBlue
+		case []any:
+			color = tcell.ColorThistle
+		case string:
+			color = tcell.ColorPaleGreen
+		case json.Number:
+			color = tcell.ColorWheat
+		case bool:
+			color = tcell.ColorLightSalmon
+		case nil:
+			if len(n.children) == 0 {
+				color = tcell.ColorSilver
+			}
+		}
+		label := tview.Escape(shortened(safe(n.label, false), 240))
+		n.widget = tview.NewTreeNode(label).SetColor(color).SetReference(n).SetExpanded(false)
 	}
 	return n.widget
 }

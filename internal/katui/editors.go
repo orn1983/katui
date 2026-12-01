@@ -121,7 +121,7 @@ func (p *payloadPane) protoEditor(topic string) {
 	}
 	form := tview.NewForm().SetItemPadding(0)
 	path := field(form, buttonLabel("Schema path", "Alt+P"), current.Path)
-	folders := tview.NewTextArea().SetLabel("Import folders").SetText(strings.Join(current.Include, "\n"), true).SetSize(4, 0)
+	folders := tview.NewTextArea().SetLabel("Import folders (optional)").SetText(strings.Join(current.Include, "\n"), true).SetSize(4, 0)
 	form.AddFormItem(folders)
 	types := dropdown(form, buttonLabel("Message", "Alt+M"), nil, -1, nil)
 	types.SetDisabled(true)
@@ -131,28 +131,93 @@ func (p *payloadPane) protoEditor(topic string) {
 	var schema *loadedSchema
 	var generation uint64
 	var cancel context.CancelFunc
-	var applyButton *tview.Button
-	var loadButton *tview.Button
+	var applyButton, loadButton, folderButton *tview.Button
+	// tview advances the form on SetDisabled, even if a different field has
+	// focus. The form restores this callback when the user focuses a field.
+	setDisabled := func(item tview.FormItem, disabled bool) {
+		if !item.HasFocus() {
+			item.SetFinishedFunc(nil)
+		}
+		item.SetDisabled(disabled)
+	}
+	updateImports := func(name string) {
+		name = strings.TrimSpace(name)
+		descriptor := schemaExtension(name) && !strings.EqualFold(filepath.Ext(name), ".proto")
+		if folders.GetDisabled() != descriptor {
+			setDisabled(folders, descriptor)
+		}
+		folderButton.SetDisabled(descriptor)
+		if descriptor {
+			folders.SetPlaceholder("Descriptor sets bundle their imports.")
+		} else {
+			folders.SetPlaceholder("Katui searches beside the .proto file. For an import like common/types.proto elsewhere, add the folder containing common/. One folder per line.")
+		}
+	}
 	invalidate := func() {
 		generation++
 		if cancel != nil {
 			cancel()
 			cancel = nil
 		}
-		schema = nil
-		types.SetOptions(nil, nil)
-		types.SetDisabled(true)
-		if applyButton != nil {
-			applyButton.SetDisabled(true)
+		if schema != nil {
+			schema = nil
+			types.SetOptions(nil, nil).SetCurrentOption(-1)
+			setDisabled(types, true)
 		}
-		if loadButton != nil {
-			loadButton.SetDisabled(false)
-		}
+		applyButton.SetDisabled(true)
+		loadButton.SetDisabled(false)
 	}
-	path.SetChangedFunc(func(string) { invalidate(); d.say("Load the current schema and import folders") })
-	folders.SetChangedFunc(func() { invalidate(); d.say("Load the current schema and import folders") })
+	showSchema := func(result *loadedSchema) {
+		schema = result
+		types.SetOptions(result.names, func(message string, _ int) { current.Message = message }).
+			SetCurrentOption(indexOf(result.names, current.Message))
+		setDisabled(types, false)
+		applyButton.SetDisabled(false)
+		d.say("Schema ready. Alt+M to choose the message type, Alt+A to apply.")
+	}
+	settings := func() protoProfile {
+		_, message := types.GetCurrentOption()
+		f, _ := framing.GetCurrentOption()
+		cfg := protoProfile{Path: strings.TrimSpace(path.GetText()), Message: message, Framing: []string{"raw", "confluent"}[f]}
+		if !folders.GetDisabled() {
+			cfg.Include = lines(folders.GetText())
+		}
+		return cfg
+	}
+	load := func() {
+		invalidate()
+		request := settings()
+		if request.Path == "" {
+			d.say("Choose a schema with Alt+B, or enter its path and press Alt+L.")
+			return
+		}
+		sequence := generation
+		ctx, stop := context.WithTimeout(u.ctx, 20*time.Second)
+		cancel = stop
+		d.say("Loading schema…")
+		loadButton.SetDisabled(true)
+		go func() {
+			defer stop()
+			result, err := loadSchema(ctx, request)
+			u.post(func() {
+				if d.closed || sequence != generation {
+					return
+				}
+				loadButton.SetDisabled(false)
+				if err != nil {
+					d.say(err.Error())
+					return
+				}
+				showSchema(result)
+			})
+		}()
+	}
 	browse := func() {
-		u.fileBrowser(filePicker{initial: path.GetText(), title: "Choose schema file", accept: schemaExtension, preview: true}, func(name string) { path.SetText(name); focusForm(u, form, 0) })
+		u.fileBrowser(filePicker{initial: path.GetText(), title: "Choose schema file", accept: schemaExtension, preview: true}, func(name string) {
+			path.SetText(name)
+			focusForm(u, form, 0)
+			load()
+		})
 	}
 	addFolder := func() {
 		initial := filepath.Dir(expandHome(path.GetText()))
@@ -160,54 +225,23 @@ func (p *payloadPane) protoEditor(topic string) {
 			f := lines(folders.GetText())
 			if !containsString(f, name) {
 				f = append(f, name)
+				folders.SetText(strings.Join(f, "\n"), true)
 			}
-			folders.SetText(strings.Join(f, "\n"), true)
 			focusForm(u, form, 1)
+			load()
 		})
-	}
-	load := func() {
-		if strings.TrimSpace(path.GetText()) == "" {
-			d.say("Choose a schema file")
-			return
-		}
-		invalidate()
-		sequence := generation
-		var ctx context.Context
-		ctx, cancel = context.WithTimeout(u.ctx, 20*time.Second)
-		request := protoProfile{Path: strings.TrimSpace(path.GetText()), Include: lines(folders.GetText())}
-		d.say("Loading schema…")
-		loadButton.SetDisabled(true)
-		go func() {
-			result, err := loadSchema(ctx, request)
-			u.post(func() {
-				if d.closed || sequence != generation {
-					return
-				}
-				schema = result
-				loadButton.SetDisabled(false)
-				if err != nil {
-					d.say(err.Error())
-					return
-				}
-				types.SetOptions(result.names, nil).SetCurrentOption(indexOf(result.names, current.Message))
-				types.SetDisabled(false)
-				applyButton.SetDisabled(false)
-				d.say(fmt.Sprintf("Loaded %d message types", len(result.names)))
-			})
-		}()
 	}
 	apply := func() {
 		if schema == nil {
 			d.say("Load the schema before applying")
 			return
 		}
-		i, message := types.GetCurrentOption()
-		if i < 0 || schema.messages[message] == nil {
+		cfg := settings()
+		if schema.messages[cfg.Message] == nil {
 			d.say("Choose a loaded message type")
 			return
 		}
-		f, _ := framing.GetCurrentOption()
-		profile.Protobuf = &protoProfile{Path: strings.TrimSpace(path.GetText()), Include: lines(folders.GetText()), Message: message, Framing: []string{"raw", "confluent"}[f]}
+		profile.Protobuf = &cfg
 		profile.schema = schema
 		what := ""
 		if save.IsChecked() {
@@ -223,10 +257,10 @@ func (p *payloadPane) protoEditor(topic string) {
 		}
 		d.close()
 	}
-	d.button("Browse", "b", browse)
-	d.button("Add folder", "i", addFolder)
-	loadButton = d.button("Load", "l", load)
-	applyButton = d.button("Apply", "a", apply).SetDisabled(true)
+	d.button("Browse", "Alt+B", browse)
+	folderButton = d.button("Add folder", "Alt+I", addFolder)
+	loadButton = d.button("Load", "Alt+L", load)
+	applyButton = d.button("Apply", "Alt+A", apply).SetDisabled(true)
 	d.button("Cancel", "Esc", d.cancel)
 	d.keymap(func(e *tcell.EventKey) bool {
 		switch alt(e) {
@@ -245,11 +279,20 @@ func (p *payloadPane) protoEditor(topic string) {
 		}
 		return true
 	})
+	path.SetChangedFunc(func(name string) {
+		invalidate()
+		updateImports(name)
+		d.say("Alt+L to load the path, or Alt+B to browse.")
+	})
+	folders.SetChangedFunc(func() {
+		invalidate()
+		d.say("Alt+L to reload using these import folders.")
+	})
+	updateImports(current.Path)
 	if profile.schema != nil {
-		schema = profile.schema
-		types.SetOptions(schema.names, nil).SetCurrentOption(indexOf(schema.names, current.Message))
-		types.SetDisabled(false)
-		applyButton.SetDisabled(false)
+		showSchema(profile.schema)
+	} else {
+		load()
 	}
 }
 
@@ -324,17 +367,20 @@ func (u *ui) fileBrowser(picker filePicker, pick func(string)) {
 		}
 		table.Select(selected, 0)
 	}
-	var browse func(string)
-	browse = func(name string) {
+	openPath := func(name string, chooseDirectory bool) {
 		generation++
 		selectionGeneration++
 		sequence := generation
 		if name == "" {
 			name, _ = os.UserHomeDir()
 		}
+		name = expandHome(name)
+		if here != "" && !filepath.IsAbs(name) {
+			name = filepath.Join(here, name)
+		}
 		d.say("Opening " + name + "…")
 		go func() {
-			absolute, err := filepath.Abs(expandHome(name))
+			absolute, err := filepath.Abs(name)
 			var items []fileEntry
 			var selectFile string
 			if err == nil {
@@ -350,7 +396,7 @@ func (u *ui) fileBrowser(picker filePicker, pick func(string)) {
 					}
 				}
 			}
-			if err == nil {
+			if err == nil && !chooseDirectory {
 				var directory *os.File
 				directory, err = os.Open(absolute)
 				if err == nil {
@@ -390,12 +436,17 @@ func (u *ui) fileBrowser(picker filePicker, pick func(string)) {
 					}
 				}
 			}
-			u.post(func() {
+			u.postDialogUpdate(func() {
 				if d.closed || generation != sequence {
 					return
 				}
 				if err != nil {
 					d.say(err.Error())
+					return
+				}
+				if chooseDirectory {
+					d.close()
+					pick(absolute)
 					return
 				}
 				here = absolute
@@ -415,6 +466,7 @@ func (u *ui) fileBrowser(picker filePicker, pick func(string)) {
 			})
 		}()
 	}
+	browse := func(name string) { openPath(name, false) }
 	open := func() {
 		if path.HasFocus() && path.GetText() != here {
 			browse(path.GetText())
@@ -472,9 +524,17 @@ func (u *ui) fileBrowser(picker filePicker, pick func(string)) {
 	})
 	filter.SetChangedFunc(func(string) { redraw() })
 	chooseFolder := func() {
+		if name := path.GetText(); name != here {
+			if name == "" {
+				d.say("Enter a folder path")
+				return
+			}
+			openPath(name, true)
+			return
+		}
 		selected := chosen()
 		target := here
-		if selected.directory && selected.name != ".." {
+		if !path.HasFocus() && selected.directory && selected.name != ".." {
 			target = selected.path
 		}
 		if target != "" {
@@ -493,24 +553,26 @@ func (u *ui) fileBrowser(picker filePicker, pick func(string)) {
 		redraw()
 		d.say(fmt.Sprintf("Show hidden files %t", hidden))
 	}
-	d.button("Open", "o", open)
+	d.button("Open", "Alt+O", open)
 	if folderMode {
-		d.button("Choose folder", "s", chooseFolder)
+		d.button("Choose", "Alt+S", chooseFolder)
 	}
-	d.button("Up", "u", up)
-	d.button("Home", "h", home)
-	d.button("Hidden", ".", toggleHidden)
+	d.button("Up", "Alt+U", up)
+	d.button("Home", "Alt+H", home)
+	d.button("Hidden", "Alt+.", toggleHidden)
 	d.button("Back", "Esc", d.close)
 	d.keymap(func(e *tcell.EventKey) bool {
 		if table.HasFocus() && (e.Key() == tcell.KeyBackspace || e.Key() == tcell.KeyBackspace2) {
 			up()
 			return true
 		}
-		switch d.actionKey(e) {
+		if shortcutRune(e) == '/' && !isEditing(u.app.GetFocus()) {
+			u.app.SetFocus(filter)
+			return true
+		}
+		switch alt(e) {
 		case 'p':
 			u.app.SetFocus(path)
-		case '/', 'f':
-			u.app.SetFocus(filter)
 		case 'b':
 			u.app.SetFocus(table)
 		default:

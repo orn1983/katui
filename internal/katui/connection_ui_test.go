@@ -172,6 +172,7 @@ func TestSavedClusterQuickConnect(t *testing.T) {
 	cluster := kfake.MustCluster(kfake.NumBrokers(1))
 	defer cluster.Close()
 	second := cluster.ListenAddrs()[0]
+	const longName = "Zeta with an unusually long saved cluster profile"
 	for _, cc := range []struct {
 		name string
 		key  tcell.Key
@@ -182,14 +183,16 @@ func TestSavedClusterQuickConnect(t *testing.T) {
 	} {
 		t.Run(cc.name, func(t *testing.T) {
 			u, screen, done := startClusterUI(t, map[string]connectionProfile{
-				"Alpha": {Brokers: []string{"first.example:9092"}},
-				"Beta":  {Brokers: []string{second}},
+				"Alpha":  {Brokers: []string{"first.example:9092", "backup.example:9092"}},
+				"Beta":   {Brokers: []string{second}},
+				longName: {Brokers: []string{"long.example:9092"}},
 			})
 			if !u.post(func() {
 				if _, ok := u.app.GetFocus().(*tview.List); !ok {
 					t.Error("startup did not focus the saved cluster list")
 				}
 				cells, width, height := screen.GetContents()
+				headerRow, alphaRow, betaRow := -1, -1, -1
 				for row := range height {
 					var line strings.Builder
 					for _, cell := range cells[row*width : (row+1)*width] {
@@ -199,9 +202,29 @@ func TestSavedClusterQuickConnect(t *testing.T) {
 							line.WriteByte(' ')
 						}
 					}
-					x := strings.Index(line.String(), "Connect Enter")
+					text := line.String()
+					if strings.Contains(text, "Cluster  │  Brokers") {
+						headerRow = row
+					}
+					if strings.Contains(text, "Alpha    │  first.example:9092, backup.example:9092") {
+						alphaRow = row
+					}
+					if strings.Contains(text, "Beta     │  "+second) {
+						betaRow = row
+						nameX := utf8.RuneCountInString(text[:strings.Index(text, "Beta")])
+						brokerX := utf8.RuneCountInString(text[:strings.Index(text, second)])
+						nameColor, _, _ := cells[row*width+nameX].Style.Decompose()
+						brokerColor, _, _ := cells[row*width+brokerX].Style.Decompose()
+						if nameColor == brokerColor || brokerColor != tview.Styles.TertiaryTextColor {
+							t.Error("the cluster name and its broker did not have distinct colors")
+						}
+					}
+					x := strings.Index(text, "Connect Enter")
 					if x >= 0 {
-						x = utf8.RuneCountInString(line.String()[:x])
+						if headerRow < 0 || alphaRow != headerRow+1 || betaRow != alphaRow+1 {
+							t.Error("saved clusters did not show aligned brokers below the headers")
+						}
+						x = utf8.RuneCountInString(text[:x])
 						labelColor, _, _ := cells[row*width+x].Style.Decompose()
 						keyColor, keyBackground, _ := cells[row*width+x+len("Connect ")].Style.Decompose()
 						if labelColor == keyColor || keyColor != tcell.GetColor(shortcutForeground) || keyBackground != tcell.GetColor(shortcutBackground) {
@@ -214,6 +237,13 @@ func TestSavedClusterQuickConnect(t *testing.T) {
 			}) {
 				t.Fatal("startup did not render")
 			}
+			u.post(func() { screen.SetSize(140, 24) })
+			waitKeyboardState(t, u, "brokers did not realign after widening the terminal", func() bool {
+				list := u.app.GetFocus().(*tview.List)
+				short, _ := list.GetItemText(0)
+				long, _ := list.GetItemText(2)
+				return strings.Index(short, "│") == len(longName)+2 && strings.Index(short, "│") == strings.Index(long, "│")
+			})
 			clusterKey(t, screen, tcell.KeyRune, 'e', 0)
 			clusterKey(t, screen, tcell.KeyRune, 'n', tcell.ModAlt)
 			waitKeyboardState(t, u, "e and Alt+N did not focus the saved profile name", func() bool {

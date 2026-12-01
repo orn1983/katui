@@ -322,6 +322,9 @@ func (u *ui) payloadDialog(full bool, records []*storedRecord, mode string) *pay
 	}
 	d := u.openDialog(title, p.root, p.content, full)
 	p.dialog = d
+	d.status.SetWordWrap(true)
+	d.root.RemoveItem(d.footer).AddItem(p.navigation, 2, 0, false).AddItem(d.footer, 1, 0, false)
+	p.sizeViewerFooter(d.root, d.status)
 	u.modalPayloads = append(u.modalPayloads, p)
 	d.focusables = p.focusables()
 	close := func() {

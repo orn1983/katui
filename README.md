@@ -86,7 +86,7 @@ Review and Apply check the cluster identity and the state of the target. If eith
 
 Open a consumer group, then a partition, to see its lag, owner, consumption rate, and catch-up ETA. Katui samples opened groups every five seconds by default, including while you browse elsewhere. Set `-i` to change the interval. The chart keeps 90 samples and scales its vertical axis in messages per second to the visible peak. A heavy mark on its bottom border is a measured zero. A blank column with an ordinary border means the sample is missing. An **Offset discontinuity** means the committed offset or log end moved backward. Katui starts a new rate history and lag baseline for that partition. Switching clusters or quitting ends background sampling.
 
-![The parcel-tracker group is consuming 4,260 messages per second on partition 2. Its throughput chart shows bursts up to 9,640 per second and brief drops to zero.](docs/screenshots/consumer-lag.png)
+![The synthetic parcel-tracker group is consuming 4,260 messages per second on partition 2. The chart’s vertical axis runs from 0 to 10,000 messages per second, with a peak of 9,640.](docs/screenshots/consumer-lag.png)
 
 ### Inspect, copy, and export payloads
 

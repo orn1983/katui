@@ -20,6 +20,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 const (
@@ -64,6 +65,7 @@ type storedRecord struct {
 	timestamp                    time.Time
 	key, value                   []byte
 	headers                      []kgo.RecordHeader
+	protoTypeHints               []string
 	headerCount, valueSize, cost int
 	fullPath                     string
 	store                        *payloadStore
@@ -138,7 +140,17 @@ func saveRecord(r *kgo.Record, store *payloadStore) (*storedRecord, error) {
 		record.timestamp = time.Time{}
 	}
 	record.cost = 128 + len(record.key) + len(record.value) + len(record.id.Topic)
-	for _, header := range r.Headers[:min(len(r.Headers), 64)] {
+	for i, header := range r.Headers {
+		// Use the complete value for type matching, even when it is outside
+		// the displayed header preview. Account for the retained bytes.
+		if protoreflect.FullName(header.Value).IsValid() {
+			hint := string(header.Value)
+			record.protoTypeHints = append(record.protoTypeHints, hint)
+			record.cost += len(hint) + 16
+		}
+		if i >= 64 {
+			continue
+		}
 		name := strings.Clone(header.Key[:min(len(header.Key), 256)])
 		value := clip(header.Value, 1024)
 		record.headers = append(record.headers, kgo.RecordHeader{Key: name, Value: value})

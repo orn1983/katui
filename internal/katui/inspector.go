@@ -37,6 +37,7 @@ type payloadPane struct {
 	delimButton, headerButton, profileButton *tview.Button
 	protoType                                *tview.DropDown
 	protoSchema                              *loadedSchema
+	protoTypeSuffix                          string
 	records                                  []*storedRecord
 	full, comparison, metadataTab            bool
 	modeName, profileTopic                   string

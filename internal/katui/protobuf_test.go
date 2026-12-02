@@ -7,9 +7,66 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
+
+func TestProtobufHeaderTypeResolution(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "types.proto")
+	if err := os.WriteFile(path, []byte(`syntax = "proto3"; package parcel;
+message Audit { string summary = 1; }
+message Dispatch { string destination = 1; }`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config := &protoProfile{Path: path, Message: "parcel.Audit", Framing: "raw"}
+	schema, err := loadSchema(t.Context(), *config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := map[string]profile{"events": {Protobuf: config, schema: schema}}
+	u := newUI(t.Context(), &broker{})
+	record := func(offset int64, headers ...string) *storedRecord {
+		t.Helper()
+		r := &kgo.Record{Topic: "events", Offset: offset, Value: []byte("\x0a\x06Harbor")}
+		for _, value := range headers {
+			r.Headers = append(r.Headers, kgo.RecordHeader{Key: "hint", Value: []byte(value)})
+		}
+		stored, err := saveRecord(r, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	limits := u.b.inspectionLimits(false, false)
+	for _, tc := range []struct {
+		name        string
+		headers     []string
+		field       string
+		conflicting bool
+	}{
+		{"absent", nil, "summary", false},
+		{"exact", []string{"parcel.Dispatch"}, "destination", false},
+		{"repeated", []string{"parcel.Dispatch", "parcel.Dispatch"}, "destination", false},
+		{"unrelated", []string{"Dispatch", "parcel.dispatch", "parcel.Dispatch.extra", "parcel.Dispatch "}, "summary", false},
+		{"conflicting", []string{"parcel.Dispatch", "parcel.Audit"}, "summary", true},
+		{"after preview limit", append(make([]string, 64), "parcel.Dispatch"), "destination", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := record(0, tc.headers...)
+			result := u.preparePayload(t.Context(), []*storedRecord{r}, profiles, "proto-pretty", false, false, limits)
+			if !strings.Contains(result.text, `"`+tc.field+`": "Harbor"`) ||
+				strings.Contains(result.warning, "Conflicting Protobuf type headers") != tc.conflicting {
+				t.Fatalf("decoded %s with warning %q", result.text, result.warning)
+			}
+		})
+	}
+	records := []*storedRecord{record(0, "parcel.Audit"), record(1, "parcel.Dispatch")}
+	both := u.preparePayload(t.Context(), records, profiles, "proto-pretty", false, true, limits)
+	if !strings.Contains(both.text, `"summary": "Harbor"`) || !strings.Contains(both.text, `"destination": "Harbor"`) {
+		t.Fatalf("mixed record types were not decoded separately: %s", both.text)
+	}
+}
 
 func TestSourceSchemaImportFolderGuidance(t *testing.T) {
 	schemaDir, imports := t.TempDir(), t.TempDir()

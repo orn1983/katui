@@ -115,15 +115,24 @@ func lines(text string) []string {
 }
 func (p *payloadPane) syncProtoType() {
 	var schema *loadedSchema
-	var message string
+	option, suffix := -1, " ▾"
 	if protoMode(p.modeName) && p.profileTopic != "" {
 		current := p.u.profile(p.profileTopic)
-		if current.Protobuf != nil {
-			schema, message = current.schema, current.Protobuf.Message
+		if current.Protobuf != nil && current.schema != nil {
+			schema = current.schema
+			option = slices.Index(schema.names, current.protoOverride) + 1
+			if option == 0 && len(p.records) == 1 {
+				name, _ := schema.recordType(current, p.records[0].protoTypeHints)
+				suffix = " · " + name[strings.LastIndexByte(name, '.')+1:] + suffix
+			}
 		}
 	}
-	_, selected := p.protoType.GetCurrentOption()
-	if p.protoSchema == schema && (schema == nil || selected == message) {
+	if p.protoTypeSuffix != suffix {
+		p.protoType.SetTextOptions("", "", "", suffix, "Choose type ▾")
+		p.protoTypeSuffix = suffix
+	}
+	selected, _ := p.protoType.GetCurrentOption()
+	if p.protoSchema == schema && selected == option {
 		return
 	}
 	if p.protoType.HasFocus() {
@@ -134,15 +143,11 @@ func (p *payloadPane) syncProtoType() {
 	if p.protoSchema != schema {
 		var names []string
 		if schema != nil {
-			names = schema.names
+			names = append([]string{"Auto"}, schema.names...)
 		}
 		p.protoType.SetOptions(names, nil)
 	}
 	p.protoSchema = schema
-	option := -1
-	if schema != nil {
-		option = slices.Index(schema.names, message)
-	}
 	p.protoType.SetCurrentOption(option).SetSelectedFunc(p.selectProtoType)
 	if available {
 		p.rebuildFormatBar()
@@ -152,15 +157,16 @@ func (p *payloadPane) syncProtoType() {
 	}
 }
 
-func (p *payloadPane) selectProtoType(name string, _ int) {
+func (p *payloadPane) selectProtoType(name string, option int) {
 	current := p.u.profile(p.profileTopic)
-	if current.Protobuf == nil || current.schema != p.protoSchema || name == "" {
+	if current.Protobuf == nil || current.schema != p.protoSchema || option < 0 {
 		return
 	}
-	if current.Protobuf.Message != name {
-		config := *current.Protobuf
-		config.Message = name
-		current.Protobuf = &config
+	if option == 0 {
+		name = ""
+	}
+	if current.protoOverride != name {
+		current.protoOverride = name
 		p.u.updateProfile(p.profileTopic, current, "")
 		p.refresh()
 	}
@@ -194,7 +200,7 @@ func (p *payloadPane) protoEditor(topic string) {
 	path := field(form, buttonLabel("Schema path", "Alt+P"), current.Path)
 	folders := tview.NewTextArea().SetLabel("Import folders (optional)").SetText(strings.Join(current.Include, "\n"), true).SetSize(4, 0)
 	form.AddFormItem(folders)
-	types := dropdown(form, buttonLabel("Message", "Alt+M"), nil, -1, nil)
+	types := dropdown(form, buttonLabel("Fallback type", "Alt+M"), nil, -1, nil)
 	types.SetDisabled(true)
 	framing := dropdown(form, buttonLabel("Wire format", "Alt+F"), []string{"Raw", "Confluent prefix"}, indexOf([]string{"raw", "confluent"}, current.Framing), nil)
 	save := check(form, buttonLabel("Save preference", "Alt+S"), false)
@@ -244,7 +250,7 @@ func (p *payloadPane) protoEditor(topic string) {
 			SetCurrentOption(indexOf(result.names, current.Message))
 		setDisabled(types, false)
 		applyButton.SetDisabled(false)
-		d.say("Schema ready. Alt+M to choose the message type, Alt+A to apply.")
+		d.say("Schema ready. Alt+M to choose the fallback type, Alt+A to apply.")
 	}
 	settings := func() protoProfile {
 		_, message := types.GetCurrentOption()
@@ -314,6 +320,7 @@ func (p *payloadPane) protoEditor(topic string) {
 		}
 		profile.Protobuf = &cfg
 		profile.schema = schema
+		profile.protoOverride = ""
 		what := ""
 		if save.IsChecked() {
 			what = "protobuf"

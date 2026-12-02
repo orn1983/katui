@@ -19,12 +19,13 @@ type protoProfile struct {
 	Include []string `json:"include_paths,omitempty"`
 }
 type profile struct {
-	Mode      string        `json:"mode,omitempty"`
-	Columns   []string      `json:"csv_columns,omitempty"`
-	Protobuf  *protoProfile `json:"protobuf,omitempty"`
-	delimiter string
-	header    bool
-	schema    *loadedSchema
+	Mode          string        `json:"mode,omitempty"`
+	Columns       []string      `json:"csv_columns,omitempty"`
+	Protobuf      *protoProfile `json:"protobuf,omitempty"`
+	protoOverride string
+	delimiter     string
+	header        bool
+	schema        *loadedSchema
 }
 
 type topicProfiles struct {

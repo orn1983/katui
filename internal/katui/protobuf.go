@@ -197,6 +197,26 @@ func confluentPayload(data []byte, descriptor protoreflect.MessageDescriptor) ([
 	}
 	return data, nil
 }
+
+func (s *loadedSchema) recordType(p profile, hints []string) (name string, conflicting bool) {
+	if p.protoOverride != "" {
+		return p.protoOverride, false
+	}
+	for _, hint := range hints {
+		if s.messages[hint] == nil {
+			continue
+		}
+		if name != "" && name != hint {
+			return p.Protobuf.Message, true
+		}
+		name = hint
+	}
+	if name == "" {
+		name = p.Protobuf.Message
+	}
+	return name, false
+}
+
 func (s *loadedSchema) decode(profile *protoProfile, value []byte) ([]byte, string, error) {
 	d := s.messages[profile.Message]
 	if d == nil {

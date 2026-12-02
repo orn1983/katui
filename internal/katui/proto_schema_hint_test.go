@@ -8,6 +8,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 func TestChooseSchemaAfterProtobufDecodeFailure(t *testing.T) {
@@ -76,7 +77,13 @@ message Dispatch { string destination = 1; }`
 	for _, view := range []string{"split", "fullscreen", "comparison"} {
 		t.Run(view, func(t *testing.T) {
 			u, screen, _ := startClusterUI(t, nil, "-b", "127.0.0.1:1")
-			record := retainedRecord(t, nil, []byte("\x0a\x06Harbor"))
+			record, err := saveRecord(&kgo.Record{
+				Topic: "events", Value: []byte("\x0a\x06Harbor"),
+				Headers: []kgo.RecordHeader{{Key: "schema", Value: []byte("parcel.Dispatch")}},
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 			topic := record.id.Topic
 			var pane *payloadPane
 			u.post(func() {
@@ -95,9 +102,10 @@ message Dispatch { string destination = 1; }`
 					pane = u.payloadDialog(false, []*storedRecord{record}, "proto-pretty")
 				}
 			})
-			waitKeyboardState(t, u, "expected the type selector after loading the saved schema", func() bool {
+			waitKeyboardState(t, u, "expected the header type after loading the saved schema", func() bool {
 				_, label := pane.protoType.GetCurrentOption()
-				return !pane.rendering && label == "parcel.Audit" && strings.Contains(pane.result.text, `"summary": "Harbor"`)
+				return !pane.rendering && label == "Auto" && strings.Contains(pane.protoTypeSuffix, "Dispatch") &&
+					strings.Contains(pane.result.text, `"destination": "Harbor"`)
 			})
 			depth := 0
 			if view != "split" {
@@ -123,23 +131,30 @@ message Dispatch { string destination = 1; }`
 			u.post(pane.focusViewer)
 			open()
 			u.post(func() {
-				if u.profile(topic).Protobuf.Message != "parcel.Audit" {
+				if u.profile(topic).protoOverride != "" {
 					t.Error("reopening the dropdown after focus moved applied the highlighted type")
 				}
 			})
 			clusterKey(t, screen, tcell.KeyEscape, 0, 0)
 			waitKeyboardState(t, u, "Escape changed the selection or left the current view", func() bool {
 				return !pane.protoType.IsOpen() && pane.viewer.HasFocus() && u.modalDepth == depth &&
-					u.profile(topic).Protobuf.Message == "parcel.Audit"
+					u.profile(topic).protoOverride == ""
 			})
 			open()
-			for _, r := range "parcel.D" {
+			for _, r := range "parcel.A" {
 				clusterKey(t, screen, tcell.KeyRune, r, 0)
 			}
 			clusterKey(t, screen, tcell.KeyEnter, 0, 0)
 			waitKeyboardState(t, u, "type-ahead selection did not refresh the same view", func() bool {
 				return !pane.rendering && !pane.protoType.IsOpen() && pane.viewer.HasFocus() && u.modalDepth == depth &&
-					u.profile(topic).Protobuf.Message == "parcel.Dispatch" &&
+					u.profile(topic).protoOverride == "parcel.Audit" &&
+					strings.Contains(pane.result.text, `"summary": "Harbor"`)
+			})
+			open()
+			clusterKey(t, screen, tcell.KeyHome, 0, 0)
+			clusterKey(t, screen, tcell.KeyEnter, 0, 0)
+			waitKeyboardState(t, u, "Auto did not restore decoding from the record header", func() bool {
+				return !pane.rendering && u.profile(topic).protoOverride == "" &&
 					strings.Contains(pane.result.text, `"destination": "Harbor"`)
 			})
 			u.post(func() {

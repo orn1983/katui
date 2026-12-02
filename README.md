@@ -96,21 +96,21 @@ Open a consumer group, then a partition, to see its lag, owner, consumption rate
 
 From a topic or partition, press `c`, toggle partitions with Space, choose where to start, and press Alt+C. Read from the end, recent offsets, the retained beginning, a timestamp, or an exact offset. Select a single partition to look up a specific record. Exact offsets are inclusive. If an offset falls in a gap, reading starts at the next available record. **Keep following** continues reading new arrivals. The reader fetches records without joining a consumer group or committing offsets.
 
-The inspector demo uses a previously configured Protobuf schema. The schema walkthrough below shows how to load it.
+The demo uses a previously configured Protobuf schema. It sets the **Value filter** to `Harbor depot` before starting, buffers five of eight records, then searches for `PKG-1043` to inspect one parcel.
 
-![Katui starts live consumption, filters to one parcel, switches from ParcelAudit to ParcelDispatch with the inline Type dropdown, and expands a route and its stops in the color-coded Protobuf tree.](docs/screenshots/record-inspector.gif)
+![Katui filters incoming payloads for Harbor depot, searches buffered records for parcel PKG-1043, and selects ParcelAudit or ParcelDispatch from each record’s header. The Type dropdown demonstrates a manual override and a return to Auto before the route is expanded in the color-coded tree.](docs/screenshots/record-inspector.gif)
 
 [Static JSON inspector screenshot](docs/screenshots/record-inspector.png).
 
 - **Browse.** Use `i` to switch between records and inspector, `z` to zoom the focused pane, and `f` to follow the newest record. Space checks records in the list, `a` checks all visible records up to the selection limit, `n` clears the selection, and `w` compares checked records.
-- **Decode.** Press `m` for Raw, JSON text or tree, CSV table or pivot, or Protobuf JSON or tree. CSV supports custom delimiters (`d`) and column names (`o`). Alt+H toggles the CSV header row. In Protobuf, press `u`, then Alt+B to pick a local `.proto` or descriptor set. Picking a file loads it. Use Alt+M to choose the message type and Alt+A to apply. If you type the path, press Alt+L to load it.
+- **Decode.** Press `m` for Raw, JSON text or tree, CSV table or pivot, or Protobuf JSON or tree. CSV supports custom delimiters (`d`) and column names (`o`). Alt+H toggles the CSV header row. In Protobuf, press `u`, then Alt+B to pick a local `.proto` or descriptor set. Picking a file loads it. Use Alt+M to choose the fallback type and Alt+A to apply. If you type the path, press Alt+L to load it.
 - **Search and copy.** In the inspector, `/` opens fullscreen search. Use `n` and `p` for matches. Use `g` to copy the complete raw text, `.` for the rendered view, or `s` to save the retained value, including binary data. In a tree, use Up/Down or `k`/`j` to select a node.
 
 ### Load a Protobuf schema
 
-![Katui browses to parcel-events.proto, selects ParcelDispatch, and decodes the nested route and stops as JSON.](docs/screenshots/protobuf-schema.gif)
+![Katui browses to parcel-events.proto, sets the fallback type, and displays the nested route and stops as JSON.](docs/screenshots/protobuf-schema.gif)
 
-Once a schema is loaded, press uppercase `T` or click the **Type** dropdown to switch message types in the inspector. Use the arrows or type the start of the fully qualified name, then press Enter. Katui redecodes the current payload and uses that choice for the topic for the rest of the session. To save it or browse for a different schema file, use the schema editor (`u`).
+With a loaded schema, **Auto** uses a Kafka header value that exactly matches a fully qualified message name. Katui uses the configured fallback type if no header matches or if headers name different types. Press uppercase `T` or click **Type**, use the arrows or type a name prefix, then press Enter to override the type for this topic for the session. Choose **Auto** to resume per-record detection. Use the schema editor (`u`) to save a fallback type or browse for a different schema file.
 
 An import folder is optional. Katui searches beside the selected `.proto` and supplies the standard Protobuf imports. If `import "common/types.proto"` points to `/schemas/common/types.proto`, use Alt+I to add `/schemas`. A descriptor set must already include its dependencies.
 

@@ -805,8 +805,14 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 				}
 			}
 			if err == nil && ctx.Err() == nil {
+				config := *p.Protobuf
+				message, conflict := schema.recordType(p, r.protoTypeHints)
+				config.Message = message
+				if conflict {
+					notices = append(notices, id+": Conflicting Protobuf type headers. Using "+message+".")
+				}
 				var warning string
-				value, warning, err = schema.decode(p.Protobuf, value)
+				value, warning, err = schema.decode(&config, value)
 				if warning != "" {
 					notices = append(notices, id+": "+warning)
 				}

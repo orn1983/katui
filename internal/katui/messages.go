@@ -109,6 +109,16 @@ func (u *ui) pin(r *storedRecord) {
 	u.release(old)
 }
 
+func (u *ui) activePayloadPane() *payloadPane {
+	if len(u.modalPayloads) > 0 {
+		return u.modalPayloads[len(u.modalPayloads)-1]
+	}
+	if u.workspace == 2 {
+		return u.inspector
+	}
+	return nil
+}
+
 func (r *storedRecord) matchesListFilter(filter string) bool {
 	if filter == "" {
 		return true
@@ -229,7 +239,7 @@ func (u *ui) messageKeys(ev *tcell.EventKey) *tcell.EventKey {
 				u.inspectSelectedRecord()
 			}
 		}
-	case 'm', 'd', 'h', 'o', 'u', 'y', copyValueKey, copyViewKey, 's', 'E':
+	case 'm', 'd', 'h', 'o', 'u', 'T', 'y', copyValueKey, copyViewKey, 's', 'E':
 		if pane != nil && pane.shortcut(ev.Rune()) {
 			return nil
 		}

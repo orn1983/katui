@@ -115,10 +115,7 @@ func (d *dialog) close() {
 // payload pane so input never goes to a tree that has since been discarded.
 func (u *ui) dialogReturnFocus() func() {
 	focus := u.app.GetFocus()
-	p := u.inspector
-	if len(u.modalPayloads) > 0 {
-		p = u.modalPayloads[len(u.modalPayloads)-1]
-	}
+	p := u.activePayloadPane()
 	if p != nil {
 		switch focus {
 		case p.viewer, p.tree:
@@ -405,7 +402,8 @@ func (u *ui) help() {
 		k("Space") + " Check or uncheck the row  " + k("a") + " Select all visible records  " + k("n") + " Unselect all",
 		"Checked rows stay highlighted when you move to another message.",
 		k("w") + " Compare selected records  ·  In comparison, " + k("1") + " Payloads  " + k("2") + " Metadata",
-		k("o") + " CSV columns  " + k("u") + " Protobuf  " + k("d") + " Delimiter  " + k("Alt+H") + " Header",
+		k("o") + " CSV columns  " + k("d") + " Delimiter  " + k("Alt+H") + " Header",
+		k("u") + " Protobuf schema  " + k("T") + " Protobuf type  ·  Type a name prefix, then " + k("Enter") + " to switch",
 		k(string(copyValueKey)) + " Copy Raw Value  " + k(string(copyViewKey)) + " Copy View  " + k("s") + " Save value to file",
 		"In Scroll mode, " + k("←/→") + " Pan 8 columns  " + k("↑/↓") + " Scroll 4 lines",
 		k("Arrows/hjkl") + " Navigate payload text and trees  ·  h left, j down, k up, l right",

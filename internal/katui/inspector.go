@@ -35,6 +35,8 @@ type payloadPane struct {
 	tree                                     *tview.TreeView
 	deepestWidget                            int
 	delimButton, headerButton, profileButton *tview.Button
+	protoType                                *tview.DropDown
+	protoSchema                              *loadedSchema
 	records                                  []*storedRecord
 	full, comparison, metadataTab            bool
 	modeName, profileTopic                   string
@@ -92,6 +94,8 @@ func (u *ui) newPayloadPane(full, comparison bool, records []*storedRecord) *pay
 	p.delimButton = tview.NewButton(buttonLabel("Delimiter", "d")).SetSelectedFunc(p.delimiterDialog)
 	p.headerButton = tview.NewButton(buttonLabel("Header", "Alt+H")).SetSelectedFunc(p.toggleHeader)
 	p.profileButton = tview.NewButton(buttonLabel("Columns", "o")).SetSelectedFunc(func() { p.editProfile(csvMode(p.modeName)) })
+	p.protoType = tview.NewDropDown().SetLabel(buttonLabel("Type", "T")+" ").
+		SetTextOptions("", "", "", " ▾", "Choose type ▾")
 	p.search = tview.NewInputField().SetLabel(buttonLabel("Find", "/") + "  ")
 	p.search.SetChangedFunc(func(string) { p.scheduleSearch() })
 	p.search.SetDoneFunc(func(key tcell.Key) {
@@ -219,8 +223,7 @@ func (p *payloadPane) sizeViewerFooter(frame *tview.Flex, notice *tview.TextView
 	})
 }
 
-func (p *payloadPane) rebuild() {
-	p.updateNavigation()
+func (p *payloadPane) rebuildFormatBar() {
 	p.mode.SetLabel(buttonLabel("Format", "m") + " · " + modeLabels[indexOf(modes, p.modeName)])
 	p.bar.Clear()
 	p.bar.AddItem(p.mode, 0, 1, false)
@@ -229,10 +232,22 @@ func (p *payloadPane) rebuild() {
 		p.profileButton.SetLabel(buttonLabel("Columns", "o"))
 		p.bar.AddItem(p.profileButton, 11, 0, false)
 	} else if protoMode(p.modeName) {
-		label := buttonLabel("Choose schema", "u")
+		schemaLabel := "Choose schema"
+		if p.protoSchema != nil {
+			schemaLabel = "Schema"
+			p.bar.ResizeItem(p.mode, 0, 4)
+			p.bar.AddItem(p.protoType, 0, 5, false).AddItem(nil, 1, 0, false)
+		}
+		label := buttonLabel(schemaLabel, "u")
 		p.profileButton.SetLabel(label)
 		p.bar.AddItem(p.profileButton, tview.TaggedStringWidth(label)+2, 0, false)
 	}
+}
+
+func (p *payloadPane) rebuild() {
+	p.updateNavigation()
+	p.syncProtoType()
+	p.rebuildFormatBar()
 	p.root.Clear()
 	if !p.full && !p.comparison {
 		p.root.AddItem(p.metadata, 3, 0, false)
@@ -281,6 +296,9 @@ func (p *payloadPane) focusables() []tview.Primitive {
 	if csvMode(p.modeName) {
 		controls = append(controls, p.delimButton, p.headerButton, p.profileButton)
 	} else if protoMode(p.modeName) {
+		if p.protoSchema != nil {
+			controls = append(controls, p.protoType)
+		}
 		controls = append(controls, p.profileButton)
 	}
 	return controls
@@ -351,6 +369,7 @@ func (p *payloadPane) setRecord(record *storedRecord) {
 		p.records = nil
 		p.clearRender()
 		p.profileTopic = ""
+		p.syncProtoType()
 		p.metadata.SetText("Select a record")
 		return
 	}
@@ -366,6 +385,8 @@ func (p *payloadPane) setRecord(record *storedRecord) {
 	if p.modeName != mode {
 		p.modeName = mode
 		p.rebuild()
+	} else {
+		p.syncProtoType()
 	}
 	if p.previewHidden {
 		return
@@ -448,6 +469,7 @@ func (p *payloadPane) cancelRender() {
 	}
 }
 func (p *payloadPane) refresh() {
+	p.syncProtoType()
 	p.clearRender()
 	if !p.previewHidden {
 		p.startRender()
@@ -556,6 +578,14 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 			p.rendering = false
 			p.renderJob = nil
 			p.previewTimer = nil
+			for topic, schema := range result.schemas {
+				current := p.u.profile(topic)
+				if current.schema == nil && current.Protobuf == preferences[topic].Protobuf {
+					current.schema = schema
+					p.u.updateProfile(topic, current, "")
+				}
+			}
+			p.syncProtoType()
 			if p.previewHidden {
 				return
 			}
@@ -907,6 +937,17 @@ func (p *payloadPane) shortcut(key rune) bool {
 			return false
 		}
 		action = func() { p.editProfile(false) }
+	case 'T':
+		if p.protoSchema == nil || p.previewHidden {
+			return false
+		}
+		action = func() {
+			if p.protoType.IsOpen() {
+				p.closeProtoTypes()
+			}
+			p.u.app.SetFocus(p.protoType)
+			p.sendProtoTypeKey(tcell.NewEventKey(tcell.KeyEnter, 0, 0))
+		}
 	case 'y':
 		for _, view := range []*payloadText{p.viewer, p.nodeView} {
 			if view.HasFocus() && (view.mode == payloadSelection || view.anchor != view.cursor) {
@@ -952,6 +993,7 @@ func (p *payloadPane) chooseTopic(action func(string)) {
 	}
 	if len(choices) == 1 {
 		p.profileTopic = choices[0]
+		p.syncProtoType()
 		if action != nil {
 			action(choices[0])
 		}
@@ -962,6 +1004,7 @@ func (p *payloadPane) chooseTopic(action func(string)) {
 	for _, topic := range choices {
 		list.AddItem(tview.Escape(safe(topic, false)), "", 0, func() {
 			p.profileTopic = topic
+			p.syncProtoType()
 			d.close()
 			if action != nil {
 				action(topic)

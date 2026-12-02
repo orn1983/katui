@@ -512,7 +512,28 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 		u.applyUpdates()
 		return nil
 	}
-	if alt(ev) == 'q' || (u.modalDepth == 0 && shortcutRune(ev) == 'q' && !isEditing(u.app.GetFocus())) {
+	if alt(ev) == 'q' {
+		u.quit()
+		return nil
+	}
+	if p := u.activePayloadPane(); p != nil && p.protoType.HasFocus() {
+		switch ev.Key() {
+		case tcell.KeyEscape:
+			p.closeProtoTypes()
+			return nil
+		case tcell.KeyTab, tcell.KeyBacktab:
+			if p.protoType.IsOpen() {
+				p.closeProtoTypes()
+				return nil
+			}
+		default:
+			// The open list has focus. Route typing through the field so
+			// tview's type-ahead also moves the highlighted option.
+			p.sendProtoTypeKey(ev)
+			return nil
+		}
+	}
+	if u.modalDepth == 0 && shortcutRune(ev) == 'q' && !isEditing(u.app.GetFocus()) {
 		u.quit()
 		return nil
 	}

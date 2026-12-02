@@ -39,7 +39,7 @@ func TestChooseSchemaAfterProtobufDecodeFailure(t *testing.T) {
 				return strings.Contains(text.String(), label)
 			}
 			waitKeyboardState(t, u, "failed payload did not show the schema action", func() bool {
-				return strings.Contains(pane.result.warning, "wire-format") && screenHas("Choose schema u") &&
+				return strings.Contains(pane.result.warning, "wire-format") && screenHas("Schema u") && screenHas("Type T") &&
 					screenHas("u Schema editor → Alt+B Browse files")
 			})
 			clusterKey(t, screen, tcell.KeyRune, 'u', 0)
@@ -58,8 +58,95 @@ func TestChooseSchemaAfterProtobufDecodeFailure(t *testing.T) {
 			clusterKey(t, screen, tcell.KeyHome, 0, 0)
 			clusterKey(t, screen, tcell.KeyEnter, 0, 0)
 			waitKeyboardState(t, u, "Raw mode retained the Protobuf schema action", func() bool {
-				return pane.modeName == "raw" && !pane.rendering && !screenHas("Choose schema u") &&
+				return pane.modeName == "raw" && !pane.rendering && !screenHas("Schema u") && !screenHas("Type T") &&
 					!screenHas("Alt+B Browse files")
+			})
+		})
+	}
+}
+
+func TestProtobufTypeSwitchesInPlace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "messages.proto")
+	schema := `syntax = "proto3"; package parcel;
+message Audit { string summary = 1; }
+message Dispatch { string destination = 1; }`
+	if err := os.WriteFile(path, []byte(schema), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, view := range []string{"split", "fullscreen", "comparison"} {
+		t.Run(view, func(t *testing.T) {
+			u, screen, _ := startClusterUI(t, nil, "-b", "127.0.0.1:1")
+			record := retainedRecord(t, nil, []byte("\x0a\x06Harbor"))
+			topic := record.id.Topic
+			var pane *payloadPane
+			u.post(func() {
+				screen.SetSize(144, 40)
+				u.changeWorkspace(2)
+				u.updateProfile(topic, profile{Mode: "proto-pretty", Protobuf: &protoProfile{
+					Path: path, Message: "parcel.Audit", Framing: "raw",
+				}}, "protobuf")
+				u.buffer(record)
+				u.refreshView()
+				pane = u.inspector
+				switch view {
+				case "fullscreen":
+					pane = u.fullscreenRecord()
+				case "comparison":
+					pane = u.payloadDialog(false, []*storedRecord{record}, "proto-pretty")
+				}
+			})
+			waitKeyboardState(t, u, "expected the type selector after loading the saved schema", func() bool {
+				_, label := pane.protoType.GetCurrentOption()
+				return !pane.rendering && label == "parcel.Audit" && strings.Contains(pane.result.text, `"summary": "Harbor"`)
+			})
+			depth := 0
+			if view != "split" {
+				depth = 1
+			}
+			open := func() {
+				t.Helper()
+				clusterKey(t, screen, tcell.KeyRune, 'T', tcell.ModShift)
+				waitKeyboardState(t, u, "message type options did not draw inline", func() bool {
+					if !pane.protoType.IsOpen() || !pane.protoType.HasFocus() || u.modalDepth != depth {
+						return false
+					}
+					cells, _, _ := screen.GetContents()
+					var text strings.Builder
+					for _, c := range cells {
+						text.WriteString(string(c.Runes))
+					}
+					return strings.Contains(text.String(), "parcel.Dispatch")
+				})
+			}
+			open()
+			clusterKey(t, screen, tcell.KeyDown, 0, 0)
+			u.post(pane.focusViewer)
+			open()
+			u.post(func() {
+				if u.profile(topic).Protobuf.Message != "parcel.Audit" {
+					t.Error("reopening the dropdown after focus moved applied the highlighted type")
+				}
+			})
+			clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+			waitKeyboardState(t, u, "Escape changed the selection or left the current view", func() bool {
+				return !pane.protoType.IsOpen() && pane.viewer.HasFocus() && u.modalDepth == depth &&
+					u.profile(topic).Protobuf.Message == "parcel.Audit"
+			})
+			open()
+			for _, r := range "parcel.D" {
+				clusterKey(t, screen, tcell.KeyRune, r, 0)
+			}
+			clusterKey(t, screen, tcell.KeyEnter, 0, 0)
+			waitKeyboardState(t, u, "type-ahead selection did not refresh the same view", func() bool {
+				return !pane.rendering && !pane.protoType.IsOpen() && pane.viewer.HasFocus() && u.modalDepth == depth &&
+					u.profile(topic).Protobuf.Message == "parcel.Dispatch" &&
+					strings.Contains(pane.result.text, `"destination": "Harbor"`)
+			})
+			u.post(func() {
+				saved := u.prefs.file.Clusters[u.prefs.cluster].Topics[topic].Protobuf
+				if saved == nil || saved.Message != "parcel.Audit" {
+					t.Errorf("the inline switch changed the saved type: %+v", saved)
+				}
 			})
 		})
 	}

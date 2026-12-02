@@ -12,7 +12,7 @@ Katui is a terminal UI for Apache Kafka.
 
 ![Katui’s Topics view shows partition counts, message rates, and disk usage. The parcel.scans row is yellow because 35 of its 36 replicas are in sync.](docs/screenshots/topics.png)
 
-The screenshots use fictional data from a parcel delivery service.
+The screenshots and animated demos use fictional data from a parcel delivery service.
 
 ## Build and install
 
@@ -21,6 +21,8 @@ With Go 1.26.11 or newer, run `make install` from the repository root. Add `$HOM
 ## Connect
 
 Start `katui` to enter broker addresses or choose a saved cluster. Use **Connect** (Alt+C) to open the cluster. Select **Save profile** to reuse the connection. Katui prompts for a SASL password on reconnect unless you select **Remember password**, which writes it unencrypted to your private profile file.
+
+![The cluster picker shows aligned Cluster and Brokers columns with green broker addresses. Parcel Lab is marked current, and Parcel Staging is highlighted for selection.](docs/screenshots/cluster-picker.png)
 
 To reuse a Kafka `.properties` file, choose **Import Kafka properties…** (Alt+I) in **Connect to Kafka**. Pick the file, review the populated form, and choose **Connect**. If the file omits `bootstrap.servers`, Katui keeps the brokers already in the form. You can enter them there too. Importing leaves **Remember password** off.
 
@@ -86,17 +88,29 @@ Review and Apply check the cluster identity and the state of the target. If eith
 
 Open a consumer group, then a partition, to see its lag, owner, consumption rate, and catch-up ETA. Katui samples opened groups every five seconds by default, including while you browse elsewhere. Set `-i` to change the interval. The chart keeps 90 samples and scales its vertical axis in messages per second to the visible peak. A heavy mark on its bottom border is a measured zero. A blank column with an ordinary border means the sample is missing. An **Offset discontinuity** means the committed offset or log end moved backward. Katui starts a new rate history and lag baseline for that partition. Switching clusters or quitting ends background sampling.
 
-![The synthetic parcel-tracker group is consuming 4,260 messages per second on partition 2. The chart’s vertical axis runs from 0 to 10,000 messages per second, with a peak of 9,640.](docs/screenshots/consumer-lag.png)
+![Katui displays new consumption samples, falling lag, and the catch-up estimate for partition 2 of parcel.events.](docs/screenshots/consumer-lag.gif)
+
+[Static consumer lag screenshot](docs/screenshots/consumer-lag.png). The animation is sped up.
 
 ### Inspect, copy, and export payloads
 
 From a topic or partition, press `c`, toggle partitions with Space, choose where to start, and press Alt+C. Read from the end, recent offsets, the retained beginning, a timestamp, or an exact offset. Select a single partition to look up a specific record. Exact offsets are inclusive. If an offset falls in a gap, reading starts at the next available record. **Keep following** continues reading new arrivals. The reader fetches records without joining a consumer group or committing offsets.
 
-![A synthetic parcel dispatch selected beside its color-coded JSON tree. The route from North hub to Harbor depot appears as formatted JSON above the tree navigation legend.](docs/screenshots/record-inspector.png)
+The inspector demo uses a previously configured Protobuf schema. The schema walkthrough below shows how to load it.
+
+![Katui starts live consumption, filters to one parcel, switches from ParcelAudit to ParcelDispatch with the inline Type dropdown, and expands a route and its stops in the color-coded Protobuf tree.](docs/screenshots/record-inspector.gif)
+
+[Static JSON inspector screenshot](docs/screenshots/record-inspector.png).
 
 - **Browse.** Use `i` to switch between records and inspector, `z` to zoom the focused pane, and `f` to follow the newest record. Space checks records in the list, `a` checks all visible records up to the selection limit, `n` clears the selection, and `w` compares checked records.
 - **Decode.** Press `m` for Raw, JSON text or tree, CSV table or pivot, or Protobuf JSON or tree. CSV supports custom delimiters (`d`) and column names (`o`). Alt+H toggles the CSV header row. In Protobuf, press `u`, then Alt+B to pick a local `.proto` or descriptor set. Picking a file loads it. Use Alt+M to choose the message type and Alt+A to apply. If you type the path, press Alt+L to load it.
 - **Search and copy.** In the inspector, `/` opens fullscreen search. Use `n` and `p` for matches. Use `g` to copy the complete raw text, `.` for the rendered view, or `s` to save the retained value, including binary data. In a tree, use Up/Down or `k`/`j` to select a node.
+
+### Load a Protobuf schema
+
+![Katui browses to parcel-events.proto, selects ParcelDispatch, and decodes the nested route and stops as JSON.](docs/screenshots/protobuf-schema.gif)
+
+Once a schema is loaded, press uppercase `T` or click the **Type** dropdown to switch message types in the inspector. Use the arrows or type the start of the fully qualified name, then press Enter. Katui redecodes the current payload and uses that choice for the topic for the rest of the session. To save it or browse for a different schema file, use the schema editor (`u`).
 
 An import folder is optional. Katui searches beside the selected `.proto` and supplies the standard Protobuf imports. If `import "common/types.proto"` points to `/schemas/common/types.proto`, use Alt+I to add `/schemas`. A descriptor set must already include its dependencies.
 

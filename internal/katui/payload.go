@@ -57,6 +57,7 @@ type payloadResult struct {
 	text, warning         string
 	incomplete, canExpand bool
 	tree                  *payloadNode
+	schemas               map[string]*loadedSchema
 }
 type payloadNode struct {
 	label, search string
@@ -849,6 +850,9 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 			binarySize(ptr(int64(max(limits.structured, limits.rendered)))), binarySize(ptr(int64(outputLimit)))))
 	}
 	result.text, result.warning = out.String(), strings.Join(notices, "\n")
+	if len(schemas) > 0 {
+		result.schemas = schemas
+	}
 	if len(nodes) == 1 && len(records) == 1 {
 		result.tree = nodes[0]
 	} else if len(nodes) > 0 {

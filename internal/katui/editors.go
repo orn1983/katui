@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -112,6 +113,76 @@ func lines(text string) []string {
 	}
 	return result
 }
+func (p *payloadPane) syncProtoType() {
+	var schema *loadedSchema
+	var message string
+	if protoMode(p.modeName) && p.profileTopic != "" {
+		current := p.u.profile(p.profileTopic)
+		if current.Protobuf != nil {
+			schema, message = current.schema, current.Protobuf.Message
+		}
+	}
+	_, selected := p.protoType.GetCurrentOption()
+	if p.protoSchema == schema && (schema == nil || selected == message) {
+		return
+	}
+	if p.protoType.HasFocus() {
+		p.closeProtoTypes()
+	}
+	available := (p.protoSchema != nil) != (schema != nil)
+	p.protoType.SetSelectedFunc(nil)
+	if p.protoSchema != schema {
+		var names []string
+		if schema != nil {
+			names = schema.names
+		}
+		p.protoType.SetOptions(names, nil)
+	}
+	p.protoSchema = schema
+	option := -1
+	if schema != nil {
+		option = slices.Index(schema.names, message)
+	}
+	p.protoType.SetCurrentOption(option).SetSelectedFunc(p.selectProtoType)
+	if available {
+		p.rebuildFormatBar()
+		if p.dialog != nil {
+			p.dialog.focusables = p.focusables()
+		}
+	}
+}
+
+func (p *payloadPane) selectProtoType(name string, _ int) {
+	current := p.u.profile(p.profileTopic)
+	if current.Protobuf == nil || current.schema != p.protoSchema || name == "" {
+		return
+	}
+	if current.Protobuf.Message != name {
+		config := *current.Protobuf
+		config.Message = name
+		current.Protobuf = &config
+		p.u.updateProfile(p.profileTopic, current, "")
+		p.refresh()
+	}
+	p.focusViewer()
+}
+
+func (p *payloadPane) sendProtoTypeKey(event *tcell.EventKey) {
+	p.protoType.InputHandler()(event, func(w tview.Primitive) { p.u.app.SetFocus(w) })
+}
+
+func (p *payloadPane) closeProtoTypes() {
+	if p.protoType.IsOpen() {
+		// Clear the type-ahead prefix and restore the selected option on reopen.
+		p.sendProtoTypeKey(tcell.NewEventKey(tcell.KeyCtrlU, 0, 0))
+		p.sendProtoTypeKey(tcell.NewEventKey(tcell.KeyEscape, 0, 0))
+		if i, _ := p.protoType.GetCurrentOption(); i >= 0 {
+			p.protoType.SetSelectedFunc(nil).SetCurrentOption(i).SetSelectedFunc(p.selectProtoType)
+		}
+	}
+	p.focusViewer()
+}
+
 func (p *payloadPane) protoEditor(topic string) {
 	u := p.u
 	profile := u.profile(topic)

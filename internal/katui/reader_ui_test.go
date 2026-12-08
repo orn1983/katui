@@ -95,6 +95,53 @@ func TestConsumeFiltersKeepAlignmentAcrossStartModes(t *testing.T) {
 	}
 }
 
+func TestConsumeDefaultsToRecentSnapshot(t *testing.T) {
+	b, cluster, producer := migrationBroker(t)
+	var records []*kgo.Record
+	for partition, count := range []int{105, 4} {
+		for range count {
+			records = append(records, &kgo.Record{
+				Topic: migrationTopic, Partition: int32(partition), Value: []byte("message"),
+			})
+		}
+	}
+	if err := producer.ProduceSync(t.Context(), records...).FirstErr(); err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := b.metadata(t.Context(), migrationTopic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, screen, _ := startClusterUI(t, nil, "-b", cluster.ListenAddrs()[0])
+	if !u.post(func() {
+		u.metadata = metadata
+		u.consume(migrationTopic, -1)
+	}) {
+		t.Fatal("could not open Consume")
+	}
+	clusterKey(t, screen, tcell.KeyRune, 'c', tcell.ModAlt)
+	waitKeyboardState(t, u, "default Consume did not finish a recent snapshot", func() bool {
+		return u.modalDepth == 0 && u.readerState.state == "COMPLETE"
+	})
+	u.post(func() {
+		if o := u.readOptions; o.start != startRecent || o.recent != 100 || o.follow {
+			t.Errorf("unexpected default Consume settings: %+v", o)
+		}
+		next := [2]int64{5, 0}
+		for _, record := range u.records {
+			p := record.id.Partition
+			if p < 0 || p >= int32(len(next)) || record.id.offset != next[p] {
+				t.Errorf("unexpected record in recent snapshot: %s", record.id)
+				return
+			}
+			next[p]++
+		}
+		if next != [2]int64{105, 4} {
+			t.Errorf("snapshot stopped before the end of both partitions: %v", next)
+		}
+	})
+}
+
 func TestConsumeStartsAtExactOffsetFromFilter(t *testing.T) {
 	b, cluster, producer := migrationBroker(t)
 	seedMigrationOffsets(t, t.Context(), b, producer)

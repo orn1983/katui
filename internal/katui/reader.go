@@ -256,7 +256,7 @@ func (s *partitionSelector) draw() {
 func (u *ui) consume(topic string, id int32) {
 	opts, previous := u.readers[topic]
 	if !previous {
-		opts = consumeOptions{recent: 100, limit: 1000, follow: true}
+		opts = consumeOptions{start: startRecent, recent: 100, limit: 1000}
 	}
 	selector := newPartitionSelector(u)
 	form := tview.NewForm().SetItemPadding(0)

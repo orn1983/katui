@@ -390,7 +390,7 @@ func (u *ui) help() {
 		k("c") + " Open Consume  " + k("Alt+P") + " Focus partitions in the dialog",
 		k("Space") + " Toggle partition  " + k("a") + " All  " + k("n") + " None",
 		k("Alt+S") + " Start position  ·  Exact offset uses the same starting offset in every selected partition",
-		"Keep following controls whether the reader waits for new records.",
+		"By default, read the last 100 offsets per selected partition. Turn on Keep following to wait for new records.",
 		"Reading records does not join a consumer group or commit offsets.",
 		k("Alt+C") + " Start consuming, including while typing",
 		"",

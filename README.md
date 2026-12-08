@@ -94,7 +94,7 @@ Open a consumer group, then a partition, to see its lag, owner, consumption rate
 
 ### Inspect, copy, and export payloads
 
-From a topic or partition, press `c`, toggle partitions with Space, choose where to start, and press Alt+C. Read from the end, recent offsets, the retained beginning, a timestamp, or an exact offset. Select a single partition to look up a specific record. Exact offsets are inclusive. If an offset falls in a gap, reading starts at the next available record. **Keep following** continues reading new arrivals. The reader fetches records without joining a consumer group or committing offsets.
+From a topic or partition, press `c`, toggle partitions with Space, and press Alt+C to read the last 100 offsets per selected partition by default. Choose another start position to read from the end, the retained beginning, a timestamp, or an exact offset. Select a single partition to look up a specific record. Exact offsets are inclusive. If an offset falls in a gap, reading starts at the next available record. Turn on **Keep following** to read new arrivals. The reader fetches records without joining a consumer group or committing offsets.
 
 The demo uses a previously configured Protobuf schema. It sets the **Value filter** to `Harbor depot` before starting, buffers five of eight records, then searches for `PKG-1043` to inspect one parcel.
 

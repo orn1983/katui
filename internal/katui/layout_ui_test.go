@@ -229,7 +229,7 @@ func TestTreeDividerInSplitAndFullscreen(t *testing.T) {
 	u.post(func() { p = u.fullscreenRecord() })
 	checkDivider()
 	checkTreeFocus()
-	clusterKey(t, screen, tcell.KeyRune, 'C', tcell.ModShift)
+	clusterKey(t, screen, tcell.KeyRune, ',', 0)
 	waitKeyboardState(t, u, "turning colors off changed the tree or missed an open pane", func() bool {
 		root, node := p.tree.GetRoot(), p.tree.GetCurrentNode()
 		return u.inspector.nodeView.jsonColorsOff && p.nodeView.jsonColorsOff && p.viewer.jsonColorsOff &&
@@ -237,7 +237,7 @@ func TestTreeDividerInSplitAndFullscreen(t *testing.T) {
 			node.GetColor() == tview.Styles.PrimaryTextColor &&
 			strings.Contains(p.navigation.GetText(true), "Colors off")
 	})
-	clusterKey(t, screen, tcell.KeyRune, 'C', tcell.ModShift)
+	clusterKey(t, screen, tcell.KeyRune, ',', 0)
 	waitKeyboardState(t, u, "turning colors on did not restore the tree palette", func() bool {
 		return !p.nodeView.jsonColorsOff && p.tree.GetCurrentNode().GetColor() == tcell.ColorLightSkyBlue &&
 			strings.Contains(p.navigation.GetText(true), "Colors on")

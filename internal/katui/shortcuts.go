@@ -10,8 +10,9 @@ const shortcutForeground = "#ffe29a"
 const shortcutBackground = "#3c321c"
 
 const (
-	copyValueKey = 'g'
-	copyViewKey  = '.'
+	copyValueKey    = 'g'
+	copyViewKey     = '.'
+	toggleColorsKey = ','
 )
 
 func keyHint(key string) string {

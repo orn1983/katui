@@ -104,7 +104,7 @@ The demo uses a previously configured Protobuf schema. It sets the **Value filte
 
 - **Browse.** Use `i` to switch between records and inspector, `z` to zoom the focused pane, and `f` to follow the newest record. Space checks records in the list, `a` checks all visible records up to the selection limit, `n` clears the selection, and `w` compares checked records.
 - **Decode.** Press `m` for Raw, JSON text or tree, CSV table or pivot, or Protobuf JSON or tree. CSV supports custom delimiters (`d`) and column names (`o`). Alt+H toggles the CSV header row. In Protobuf, press `u`, then Alt+B to pick a local `.proto` or descriptor set. Picking a file loads it. Use Alt+M to choose the fallback type and Alt+A to apply. If you type the path, press Alt+L to load it.
-- **Colors.** Press uppercase `C` to toggle syntax colors in JSON and Protobuf text and trees. The setting is saved across topics and clusters.
+- **Colors.** Press comma (`,`) to toggle syntax colors in JSON and Protobuf text and trees. The setting is saved across topics and clusters.
 - **Search and copy.** In the inspector, `/` opens fullscreen search. Use `n` and `p` for matches. Use `g` to copy the complete raw text, `.` for the rendered view, or `s` to save the retained value, including binary data. In a tree, use Up/Down or `k`/`j` to select a node.
 
 ### Load a Protobuf schema

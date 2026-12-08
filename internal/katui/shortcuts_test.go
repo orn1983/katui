@@ -208,6 +208,11 @@ func TestMessageNavigationEntersPayloadBeforeFormatControls(t *testing.T) {
 		}
 		return false
 	})
+	clusterKey(t, screen, tcell.KeyRune, ',', 0)
+	wait("comma did not toggle colors from Fullscreen commands", func() bool {
+		return u.modalDepth == 1 && u.jsonColorsOff
+	})
+	clusterKey(t, screen, tcell.KeyRune, '?', tcell.ModShift)
 	clusterKey(t, screen, tcell.KeyRune, '?', tcell.ModShift)
 	wait("the keyboard reference did not open from Fullscreen commands", func() bool {
 		view, ok := u.app.GetFocus().(*tview.TextView)

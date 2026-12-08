@@ -175,7 +175,7 @@ func (p *payloadPane) updateNavigation() {
 		if p.u.jsonColorsOff {
 			state = "off"
 		}
-		colorsHint = k("C") + " Colors " + state + "   "
+		colorsHint = k(string(toggleColorsKey)) + " Colors " + state + "   "
 	}
 	schemaHint := ""
 	if protoMode(p.modeName) {
@@ -962,7 +962,7 @@ func (p *payloadPane) shortcut(key rune) bool {
 	switch key {
 	case 'm':
 		action = p.chooseFormat
-	case 'C':
+	case toggleColorsKey:
 		if !jsonColorMode(p.modeName) {
 			return false
 		}

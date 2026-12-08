@@ -157,8 +157,8 @@ message Dispatch { string destination = 1; }`
 				return !pane.rendering && u.profile(topic).protoOverride == "" &&
 					strings.Contains(pane.result.text, `"destination": "Harbor"`)
 			})
-			clusterKey(t, screen, tcell.KeyRune, 'C', tcell.ModShift)
-			waitKeyboardState(t, u, "C did not turn off colors in Protobuf JSON", func() bool {
+			clusterKey(t, screen, tcell.KeyRune, ',', 0)
+			waitKeyboardState(t, u, "comma did not turn off colors in Protobuf JSON", func() bool {
 				return pane.viewer.jsonColorsOff && strings.Contains(pane.navigation.GetText(true), "Colors off")
 			})
 			if view != "comparison" {
@@ -170,7 +170,7 @@ message Dispatch { string destination = 1; }`
 					children := pane.tree.GetRoot().GetChildren()
 					return len(children) == 1 && children[0].GetColor() == tview.Styles.PrimaryTextColor
 				})
-				clusterKey(t, screen, tcell.KeyRune, 'C', tcell.ModShift)
+				clusterKey(t, screen, tcell.KeyRune, ',', 0)
 				waitKeyboardState(t, u, "Protobuf tree did not restore the string color", func() bool {
 					return pane.tree.GetRoot().GetChildren()[0].GetColor() == tcell.ColorPaleGreen
 				})

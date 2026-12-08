@@ -385,7 +385,7 @@ func (u *ui) help() {
 		"Topic settings ending in .ms accept milliseconds or durations such as 1h30m, 1.2d or 6.5w. The value helper shows exact milliseconds. Use m for minutes and mo for 30-day months.",
 		k("Alt+R") + " Review changes. Type the exact target name, then press " + k("Alt+A") + " to apply, or press " + k("Enter") + " to focus the confirmation button and " + k("Enter") + " again to activate it.",
 		"Review requires a Kafka cluster ID. Apply checks the cluster ID again before writing.",
-		"In Commands, " + k("a") + " Kafka ACLs  ·  " + k("/") + " Filter  " + k("n") + " New  " + k("e") + " Edit  " + k("d") + " Delete  " + k("r") + " Refresh",
+		k(string(aclBrowserKey)) + " Kafka ACLs  ·  " + k("/") + " Filter  " + k("n") + " New ACL  " + k("e") + " Edit  " + k("d") + " Delete  " + k("r") + " Refresh",
 		"",
 		"Consume",
 		k("c") + " Open Consume  " + k("Alt+P") + " Focus partitions in the dialog",
@@ -443,7 +443,7 @@ func (u *ui) palette() {
 	add("Refresh monitoring", 'r', u.requestRefresh)
 	add("Kafka clusters", '4', u.showClusters)
 	if u.b.client != nil {
-		add("Kafka ACLs", 'a', u.showACLs)
+		add("Kafka ACLs", aclBrowserKey, u.showACLs)
 	}
 	if u.workspace == 2 && len(u.records) > 0 {
 		add("Clear message buffer", 'l', u.clearBuffer)

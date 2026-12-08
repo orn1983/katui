@@ -12,10 +12,19 @@ import (
 )
 
 func (u *ui) showACLs() {
-	search := tview.NewInputField().SetLabel(buttonLabel("Filter", "/") + " ")
+	if u.clusters != nil && u.clusters.cancelAttempt != nil {
+		return
+	}
+	search := tview.NewInputField().SetLabel(buttonLabel("Filter", "/") + " ").
+		SetPlaceholder("Principal, resource, operation…")
 	table := tview.NewTable().SetFixed(1, 0).SetSelectable(true, false)
+	table.SetSelectedStyle(tcell.StyleDefault.Foreground(tcell.ColorBlack).Background(u.accent).Bold(true))
 	body := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(search, 1, 0, false).AddItem(table, 0, 1, true)
-	d := u.dialog("Kafka ACLs", body, table)
+	target := u.b.profileName
+	if target == "" {
+		target = u.b.cluster
+	}
+	d := u.dialog("Kafka ACLs · "+target, body, table)
 	d.focusables = []tview.Primitive{table, search}
 
 	var all, visible []aclBinding
@@ -40,16 +49,16 @@ func (u *ui) showACLs() {
 		top, left := table.GetOffset()
 		table.Clear()
 		visible = visible[:0]
-		headers := [...]string{"Type", "Resource", "Pattern", "Principal", "Host", "Operation", "Permission"}
-		widths := [...]int{17, 25, 9, 24, 17, 17, 10}
+		headers := [...]string{"Principal", "Resource", "Pattern", "Permission", "Operation", "Host"}
+		widths := [...]int{23, 29, 9, 10, 17, 17}
 		for col, title := range headers {
 			table.SetCell(0, col, tableCell(title, widths[col]).SetSelectable(false))
 		}
 		row := 1
 		query := strings.ToLower(search.GetText())
 		for _, acl := range all {
-			values := [...]string{acl.kind.String(), acl.resource, acl.pattern.String(), acl.principal, acl.host,
-				aclOperationName(acl.operation), acl.permission.String()}
+			values := [...]string{acl.principal, acl.kind.String() + " " + acl.resource, acl.pattern.String(),
+				acl.permission.String(), aclOperationName(acl.operation), acl.host}
 			if !strings.Contains(strings.ToLower(strings.Join(values[:], " ")), query) {
 				continue
 			}
@@ -58,13 +67,34 @@ func (u *ui) showACLs() {
 				row = len(visible)
 			}
 			for col, value := range values {
-				table.SetCell(len(visible), col, tableCell(value, widths[col]))
+				cell := tableCell(value, widths[col])
+				switch headers[col] {
+				case "Pattern":
+					if acl.pattern == kmsg.ACLResourcePatternTypePrefixed {
+						cell.SetTextColor(tcell.ColorLightGoldenrodYellow)
+					}
+				case "Permission":
+					switch acl.permission {
+					case kmsg.ACLPermissionTypeAllow:
+						cell.SetTextColor(tcell.ColorLightGreen)
+					case kmsg.ACLPermissionTypeDeny:
+						cell.SetTextColor(tcell.ColorLightCoral)
+					}
+				}
+				table.SetCell(len(visible), col, cell)
 			}
 		}
 		table.Select(min(row, len(visible)), 0).SetOffset(top, left)
 		updateButtons()
 		if loaded && !busy {
-			d.say(fmt.Sprintf("%d of %d ACL bindings", len(visible), len(all)))
+			switch {
+			case len(all) == 0:
+				d.say("No ACL bindings. Press n to add one.")
+			case len(visible) == 0:
+				d.say("No ACL bindings match the filter.")
+			default:
+				d.say(fmt.Sprintf("%d of %d ACL bindings", len(visible), len(all)))
+			}
 		}
 	}
 	refresh := func() {
@@ -120,7 +150,7 @@ func (u *ui) showACLs() {
 			u.adminReview(plan, refresh)
 		})
 	}
-	add = d.button("New", "n", func() { u.aclEditor(aclBinding{}, refresh) })
+	add = d.button("New ACL", "n", func() { u.aclEditor(aclBinding{}, refresh) })
 	edit = d.button("Edit", "e", editSelected)
 	remove = d.button("Delete", "d", deleteSelected)
 	reload = d.button("Refresh", "r", refresh)
@@ -164,11 +194,11 @@ func (u *ui) aclEditor(before aclBinding, refresh func()) {
 		return dropdown(form, buttonLabel(label, key), options, slices.Index(options, value), nil).
 			SetTextOptions("", "", "", "", "Choose…")
 	}
+	principal := field(form, buttonLabel("Principal", "Alt+U"), initial.principal).SetPlaceholder("User:alice")
 	kind := choices("Resource type", "Alt+T", kmsg.ACLResourceTypeStrings()[1:], initial.kind.String())
-	name := field(form, buttonLabel("Resource", "Alt+N"), initial.resource)
+	name := field(form, buttonLabel("Resource", "Alt+N"), initial.resource).SetPlaceholder("Name or prefix")
 	pattern := choices("Pattern", "Alt+P", []string{"LITERAL", "PREFIXED"}, initial.pattern.String())
-	principal := field(form, buttonLabel("Principal", "Alt+U"), initial.principal)
-	host := field(form, buttonLabel("Host", "Alt+H"), initial.host)
+	host := field(form, buttonLabel("Host", "Alt+H"), initial.host).SetPlaceholder("IP address or *")
 	operations := append(kmsg.ACLOperationStrings()[1:], aclOperationName(aclTwoPhaseCommit))
 	operation := choices("Operation", "Alt+O", operations, aclOperationName(initial.operation))
 	permission := choices("Permission", "Alt+E", []string{"ALLOW", "DENY"}, initial.permission.String())
@@ -212,9 +242,9 @@ func (u *ui) aclEditor(before aclBinding, refresh func()) {
 		})
 	})
 	d.button("Cancel", "Esc", d.close)
-	d.say("Principal example: User:alice. Use * for every host. For CLUSTER, use LITERAL kafka-cluster.")
+	d.say("LITERAL matches one name or * for all names. PREFIXED matches a name prefix. For CLUSTER, use LITERAL kafka-cluster.")
 	d.keymap(func(e *tcell.EventKey) bool {
-		if i := strings.IndexRune("tnpuhoe", alt(e)); i >= 0 {
+		if i := strings.IndexRune("utnphoe", alt(e)); i >= 0 {
 			focusForm(u, form, i)
 			return true
 		}

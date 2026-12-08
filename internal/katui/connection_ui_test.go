@@ -135,7 +135,7 @@ func TestClustersWorkspaceKeepsNavigationVisible(t *testing.T) {
 		}
 		t.Fatalf("got workspace %d with %d dialogs, want workspace %d with %d dialogs", gotWorkspace, gotDepth, workspace, modalDepth)
 	}
-	const tabs = "1 Topics  2 Consumer Groups  3 Messages  4 Clusters"
+	const tabs = "1 Topics  2 Consumer Groups  3 Messages  4 Clusters  5 ACLs"
 	waitFor(0, 0)
 	expectWorkspaceBar(t, u, screen, tabs, "Topics")
 	for i, key := range "123" {
@@ -160,6 +160,11 @@ func TestClustersWorkspaceKeepsNavigationVisible(t *testing.T) {
 	}
 	clusterKey(t, screen, tcell.KeyRune, '4', 0)
 	clusterKey(t, screen, tcell.KeyRune, 'e', 0)
+	waitFor(clustersWorkspace, 1)
+	expectWorkspaceBar(t, u, screen, tabs, "Clusters")
+	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	waitFor(clustersWorkspace, 0)
+	clusterKey(t, screen, tcell.KeyRune, '5', 0)
 	waitFor(clustersWorkspace, 1)
 	expectWorkspaceBar(t, u, screen, tabs, "Clusters")
 	clusterKey(t, screen, tcell.KeyEscape, 0, 0)

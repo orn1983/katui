@@ -597,6 +597,10 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 		u.palette()
 		return nil
 	}
+	if shortcutRune(ev) == aclBrowserKey && u.b.client != nil && !isEditing(u.app.GetFocus()) {
+		u.showACLs()
+		return nil
+	}
 	if u.workspace == clustersWorkspace {
 		if key := shortcutRune(ev); key != 0 {
 			switch key {
@@ -900,6 +904,9 @@ func (u *ui) refreshView() {
 			label = "[black:" + u.accent.String() + ":b]" + label + "[-:-:-]"
 		}
 		labels = append(labels, keyHint(strconv.Itoa(i+1))+" "+label)
+	}
+	if u.b.client != nil {
+		labels = append(labels, keyHint(string(aclBrowserKey))+" ACLs")
 	}
 	u.tabs.SetText(strings.Join(labels, "  "))
 	if u.workspace == clustersWorkspace {

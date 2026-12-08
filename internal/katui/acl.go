@@ -33,8 +33,8 @@ func aclOperationName(op kmsg.ACLOperation) string {
 }
 
 func compareACL(a, b aclBinding) int {
-	return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.resource, b.resource),
-		cmp.Compare(a.pattern, b.pattern), cmp.Compare(a.principal, b.principal),
+	return cmp.Or(cmp.Compare(a.principal, b.principal), cmp.Compare(a.kind, b.kind),
+		cmp.Compare(a.resource, b.resource), cmp.Compare(a.pattern, b.pattern),
 		cmp.Compare(a.host, b.host), cmp.Compare(a.operation, b.operation), cmp.Compare(a.permission, b.permission))
 }
 

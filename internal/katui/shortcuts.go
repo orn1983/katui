@@ -13,6 +13,7 @@ const (
 	copyValueKey    = 'g'
 	copyViewKey     = '.'
 	toggleColorsKey = ','
+	aclBrowserKey   = '5'
 )
 
 func keyHint(key string) string {

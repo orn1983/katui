@@ -66,12 +66,33 @@ func TestACLBrowserCreateEditAndDelete(t *testing.T) {
 		waitTable(rows, phrase)
 	}
 
-	key(tcell.KeyRune, '?', tcell.ModShift)
-	key(tcell.KeyRune, 'a', 0)
-	waitTable(1, "opening Kafka ACLs from Commands")
+	key(tcell.KeyRune, '/', 0)
+	key(tcell.KeyRune, '5', 0)
+	waitKeyboardState(t, u, "5 interrupted typing in the workspace search", func() bool {
+		return u.modalDepth == 0 && u.search.HasFocus() && u.search.GetText() == "5"
+	})
+	key(tcell.KeyEscape, 0, 0)
+	key(tcell.KeyRune, '5', 0)
+	waitTable(1, "opening Kafka ACLs with 5")
+	u.post(func() {
+		table := u.app.GetFocus().(*tview.Table)
+		principal, permission := table.GetCell(1, 0), table.GetCell(1, 3)
+		color := permission.Color
+		if permission.Style != tcell.StyleDefault {
+			color, _, _ = permission.Style.Decompose()
+		}
+		if strings.TrimSpace(principal.Text) != "User:other" || strings.TrimSpace(permission.Text) != "ALLOW" ||
+			color != tcell.ColorLightGreen {
+			t.Errorf("ACL row showed principal %q and permission %q in %s", principal.Text, permission.Text, color)
+		}
+	})
 	key(tcell.KeyRune, 'n', 0)
+	waitKeyboardState(t, u, "New ACL did not start on the principal field", func() bool {
+		input, ok := u.app.GetFocus().(*tview.InputField)
+		return ok && strings.HasPrefix(input.GetLabel(), "Principal")
+	})
+	u.post(func() { u.app.GetFocus().(*tview.InputField).SetText("User:alice") })
 	setField('n', "Resource", "parcels")
-	setField('u', "Principal", "User:alice")
 	setField('h', "Host", "*")
 	choose('o', 1) // READ
 	choose('e', 0) // ALLOW
@@ -97,7 +118,7 @@ func TestACLBrowserCreateEditAndDelete(t *testing.T) {
 	apply("REPLACE ACL", 1)
 	waitKeyboardState(t, u, "the replacement did not update the selected ACL row", func() bool {
 		table := u.app.GetFocus().(*tview.Table)
-		return strings.TrimSpace(table.GetCell(1, 5).Text) == "WRITE"
+		return strings.TrimSpace(table.GetCell(1, 4).Text) == "WRITE"
 	})
 
 	key(tcell.KeyRune, 'd', 0)

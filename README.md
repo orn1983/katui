@@ -61,7 +61,7 @@ Omit fields you do not use. By default, a native JSON configuration adds `ca_fil
 
 ## Use
 
-Press `1` for Topics, `2` for Consumer Groups, `3` for Messages, and `4` for Clusters. Use `/` to search, Enter to open, Esc to go back, and Tab to move focus. Press `?` for commands and `?` again for keyboard shortcuts. In Clusters, Enter connects, `e` edits a profile, and `n` starts a new connection.
+Press `1` for Topics, `2` for Consumer Groups, `3` for Messages, `4` for Clusters, and `5` for ACLs on the connected cluster. Use `/` to search, Enter to open, Esc to go back, and Tab to move focus. Press `?` for commands and `?` again for keyboard shortcuts. In Clusters, Enter connects, `e` edits a profile, and `n` starts a new connection.
 
 ### Check topic replication
 
@@ -86,7 +86,7 @@ Review and Apply check the cluster identity and the state of the target. If eith
 
 ### Manage Kafka ACLs
 
-Open **Commands** with `?` and select **Kafka ACLs** with `a`. Press `/` to filter the bindings, `n` to add one, `e` to edit the selected binding, or `d` to review its deletion. Press `r` to reload from Kafka.
+Press `5` to open **Kafka ACLs** for the connected cluster. Press `/` to filter the bindings, `n` to add one, `e` to edit the selected binding, or `d` to review its deletion. Press `r` to reload from Kafka.
 
 For a new or edited binding, Alt+R opens a review of the exact principal, host, resource pattern, operation, and permission. Type the confirmation phrase shown and press Alt+A to apply. Editing creates the replacement before removing the original. If removal fails, both bindings can remain. Check the list before trying again.
 

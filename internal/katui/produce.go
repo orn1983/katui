@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,9 +19,18 @@ import (
 
 const automaticPartition int32 = -1
 
+type produceHeader struct{ key, value string }
+
+type produceProto struct {
+	schema  *loadedSchema
+	message string
+}
+
 type produceDraft struct {
 	topic, key, value string
 	partition         int32
+	headers           []produceHeader
+	protobuf          produceProto
 }
 
 type produceTarget struct {
@@ -32,9 +42,10 @@ type produceTarget struct {
 type producePlan struct {
 	draft  produceDraft
 	target produceTarget
+	value  []byte
 }
 
-func (b *broker) producer(d produceDraft) (*kgo.Client, error) {
+func (b *broker) producer(plan producePlan) (*kgo.Client, error) {
 	opts, err := b.kafkaOptions(b.config)
 	if err != nil {
 		return nil, err
@@ -42,13 +53,16 @@ func (b *broker) producer(d produceDraft) (*kgo.Client, error) {
 	minimum := new(kversion.Versions)
 	// Metadata v10 carries topic IDs and supports disabling topic creation.
 	minimum.SetMaxKeyVersion(int16(kmsg.Metadata), 10)
-	batchBytes := int64(len(d.key)) + int64(len(d.value)) + 1024 // Record and batch headers.
+	batchBytes := int64(len(plan.draft.key)) + int64(len(plan.value)) + 1024 // Record and batch headers.
+	for _, h := range plan.draft.headers {
+		batchBytes += int64(len(h.key)) + int64(len(h.value)) + 10 // Header length varints.
+	}
 	if batchBytes > 1<<30 {
 		return nil, errors.New("record exceeds the Kafka client batch size limit")
 	}
 	timeout := min(b.timeout, time.Duration(math.MaxInt32)*time.Millisecond)
 	partitioner := kgo.StickyKeyPartitioner(nil)
-	if d.partition != automaticPartition {
+	if plan.draft.partition != automaticPartition {
 		partitioner = kgo.ManualPartitioner()
 	}
 	return kgo.NewClient(append(opts, kgo.MinVersions(minimum),
@@ -68,13 +82,41 @@ func (d produceDraft) validate() error {
 	case !utf8.ValidString(d.key) || !utf8.ValidString(d.value):
 		return errors.New("the key and value must be valid UTF-8 text")
 	}
+	for _, h := range d.headers {
+		if h.key == "" || !utf8.ValidString(h.key) || !utf8.ValidString(h.value) {
+			return errors.New("headers require a nonempty UTF-8 key and a UTF-8 value")
+		}
+	}
 	return nil
 }
 
-func (d produceDraft) record() *kgo.Record {
-	r := &kgo.Record{Topic: d.topic, Partition: max(0, d.partition), Value: []byte(d.value)}
+func (d produceDraft) matches(other produceDraft) bool {
+	return d.topic == other.topic && d.partition == other.partition && d.key == other.key &&
+		d.value == other.value && d.protobuf == other.protobuf && slices.Equal(d.headers, other.headers)
+}
+
+func buildProducePlan(d produceDraft) (producePlan, error) {
+	if err := d.validate(); err != nil {
+		return producePlan{}, err
+	}
+	if d.protobuf.schema == nil {
+		return producePlan{draft: d, value: []byte(d.value)}, nil
+	}
+	value, err := d.protobuf.schema.encode(d.protobuf.message, d.value)
+	if err != nil {
+		return producePlan{}, err
+	}
+	return producePlan{draft: d, value: value}, nil
+}
+
+func (p producePlan) record() *kgo.Record {
+	d := p.draft
+	r := &kgo.Record{Topic: d.topic, Partition: max(0, d.partition), Value: p.value}
 	if d.key != "" {
 		r.Key = []byte(d.key)
+	}
+	for _, h := range d.headers {
+		r.Headers = append(r.Headers, kgo.RecordHeader{Key: h.key, Value: []byte(h.value)})
 	}
 	return r
 }
@@ -103,22 +145,23 @@ func produceDestination(ctx context.Context, client *kgo.Client, d produceDraft)
 }
 
 func (b *broker) prepareProduce(ctx context.Context, d produceDraft) (producePlan, error) {
-	if err := d.validate(); err != nil {
+	plan, err := buildProducePlan(d)
+	if err != nil {
 		return producePlan{}, err
 	}
-	client, err := b.producer(d)
+	client, err := b.producer(plan)
 	if err != nil {
 		return producePlan{}, err
 	}
 	defer client.Close()
-	target, err := produceDestination(ctx, client, d)
-	return producePlan{draft: d, target: target}, err
+	plan.target, err = produceDestination(ctx, client, d)
+	return plan, err
 }
 
 // The boolean means a send was attempted. A transport failure after that
 // point can leave the record committed even when no acknowledgment arrived.
 func (b *broker) sendProduce(ctx context.Context, plan producePlan) (*kgo.Record, bool, error) {
-	client, err := b.producer(plan.draft)
+	client, err := b.producer(plan)
 	if err != nil {
 		return nil, false, err
 	}
@@ -127,16 +170,18 @@ func (b *broker) sendProduce(ctx context.Context, plan producePlan) (*kgo.Record
 	if err != nil {
 		return nil, false, err
 	}
-	if target.cluster != plan.target.cluster {
-		return nil, false, errors.New("cluster identity changed")
-	}
-	if target.topicID != plan.target.topicID || target.partitions != plan.target.partitions {
-		return nil, false, errors.New("topic identity or partition count changed")
+	if plan.target != (produceTarget{}) {
+		if target.cluster != plan.target.cluster {
+			return nil, false, errors.New("cluster identity changed")
+		}
+		if target.topicID != plan.target.topicID || target.partitions != plan.target.partitions {
+			return nil, false, errors.New("topic identity or partition count changed")
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	record := plan.draft.record()
+	record := plan.record()
 	return record, true, client.ProduceSync(ctx, record).FirstErr()
 }
 
@@ -153,7 +198,20 @@ func (p producePlan) preview(cluster string) string {
 	} else {
 		fmt.Fprintf(&out, "Key        %q\n", p.draft.key)
 	}
-	fmt.Fprintf(&out, "\nValue (%s)\n", binarySize(ptr(int64(len(p.draft.value)))))
+	if len(p.draft.headers) == 0 {
+		out.WriteString("Headers    (none)\n")
+	} else {
+		out.WriteString("Headers\n")
+		for _, h := range p.draft.headers {
+			fmt.Fprintf(&out, "  %q = %q\n", h.key, h.value)
+		}
+	}
+	size := binarySize(ptr(int64(len(p.value))))
+	if p.draft.protobuf.schema != nil {
+		fmt.Fprintf(&out, "\nProtobuf value · %s · %s on wire\n", p.draft.protobuf.message, size)
+	} else {
+		fmt.Fprintf(&out, "\nText value (%s)\n", size)
+	}
 	out.WriteString(p.draft.value)
 	return out.String()
 }
@@ -163,7 +221,7 @@ func produceOutcome(record *kgo.Record, attempted bool, err error) string {
 		return fmt.Sprintf("Sent to %s [%d] at offset %s.", record.Topic, record.Partition, integer(record.Offset))
 	}
 	if !attempted {
-		return "Message not sent. " + err.Error() + " · Review again."
+		return "Message not sent. " + err.Error()
 	}
 	// The broker recognizes these as rejections before appending the batch.
 	switch {

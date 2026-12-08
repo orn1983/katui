@@ -7,7 +7,7 @@ Katui is a terminal UI for Apache Kafka.
 - **Manage connections.** Save broker addresses in cluster profiles and switch between them. Connect with TLS, client certificates, or SASL authentication.
 - **Monitor topics and groups.** Check replica health, disk usage, per-partition lag, throughput history, and catch-up estimates.
 - **Read records.** Follow live messages or start at a timestamp or offset. Search, compare, copy, and export records.
-- **Produce records.** Compose a message with an optional key and choose a partition or let the producer route it.
+- **Produce records.** Send text or Protobuf with an optional key and headers. Choose a partition or let the producer route it.
 - **Inspect payloads.** Read syntax-colored JSON or explore it as a tree. View CSV as a table or pivot, and decode Protobuf using local schemas.
 - **Administer Kafka.** Manage ACLs and topics, set retention in human-readable units, reset group offsets, and request rebalances. Review changes before applying them.
 
@@ -141,9 +141,13 @@ Saved profiles and inspector preferences live in `$XDG_CONFIG_HOME/katui/` (defa
 
 ### Produce a message
 
-From a topic or partition, press `p`. Type or paste a multiline UTF-8 value and optionally enter a key. Leave **Partition** blank for automatic routing. An empty value sends a zero-byte record.
+From a topic or partition, press `p`. Type or paste a multiline UTF-8 value and optionally enter a key. Leave **Partition** blank for automatic routing. Alt+H opens the headers editor, which preserves header order and repeated keys. An empty text value sends a zero-byte record.
 
-Press Alt+R to review the message and destination. Type the exact topic name and press Alt+A to send one record. Katui rechecks the cluster and topic before sending and shows Kafka’s acknowledged partition and offset. If delivery is unconfirmed, check the destination before sending again.
+To produce Protobuf, press Alt+U, browse for a schema with Alt+B, select the message type, and apply it. Enter the message as Protobuf JSON. Alt+I shows the selected type’s fields. Katui validates the JSON and sends raw binary Protobuf.
+
+Press Alt+A to send one record. Alt+R opens an optional review with the same Send shortcut. After Kafka acknowledges the write, Katui returns to the topic’s partition list and displays the partition and offset. If delivery is unconfirmed, check the destination before sending again.
+
+JSON Schema support for composing and validating JSON records is planned.
 
 ## Verification
 

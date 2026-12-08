@@ -3,7 +3,6 @@ package katui
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,39 +26,36 @@ func (u *ui) topicForm(topic, initial string) {
 		op.SetCurrentOption(i)
 	})
 	field(form, "Name", topic).SetDisabled(true)
-	key := field(form, buttonLabel("Setting key", "Alt+K"), "")
-	value := field(form, buttonLabel("Setting value", "Alt+V"), "")
+	key := tview.NewInputField().SetLabel("Setting key").SetPlaceholder("Select a setting")
+	value := tview.NewInputField().SetLabel(buttonLabel("Setting value", "Alt+V"))
+	inherit := tview.NewCheckbox().SetLabel(buttonLabel("Use broker default", "Alt+D"))
+	key.SetDisabled(true)
+	value.SetDisabled(true)
+	inherit.SetDisabled(true)
 	search := tview.NewInputField().SetLabel(buttonLabel("Filter settings", "Alt+F") + " ")
 	table := newRowTable(1)
-	table.SetBorder(true).SetTitle(" " + buttonLabel("Current settings", "Alt+B") + " ")
-	stagedText := tview.NewTextView().SetScrollable(true).SetWrap(false)
-	stagedText.SetBorder(true).SetTitle(" Staged settings ")
-	side := tview.NewFlex().SetDirection(tview.FlexRow)
+	table.SetBorder(true).SetTitle(" " + buttonLabel("Topic settings", "Alt+B") + " ")
+	side := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(search, 1, 0, false).AddItem(table, 0, 1, true)
 	body := tview.NewFlex()
 	if u.width < 100 {
 		body.SetDirection(tview.FlexRow)
 	}
 	content := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(body, 0, 1, true)
-	updateDurationHelp := topicDurationHelp(content, key, value, func() bool { return operation != opDeleteTopic })
+	useBrokerDefault := false
+	updateDurationHelp := topicDurationHelp(content, key, value, func() bool {
+		return operation == opConfig && !useBrokerDefault
+	})
 	d := u.dialog(initial, content, form)
-	d.focusables = []tview.Primitive{form, search, table, stagedText}
 	settings := map[string]setting{}
-	staged := map[string]*string{}
-	var visible []string
-	updateStaged := func() {
-		var out strings.Builder
-		for _, key := range sortedKeys(staged) {
-			if staged[key] == nil {
-				fmt.Fprintf(&out, "%s → inherit broker default\n", key)
-			} else {
-				fmt.Fprintf(&out, "%s → %s\n", key, describeConfigValue(key, *staged[key]))
-			}
-		}
-		if out.Len() == 0 {
-			out.WriteString("No staged changes")
-		}
-		stagedText.SetText(safe(out.String(), true))
+	type settingEdit struct {
+		value, raw string
+		inherit    bool
+		err        error
 	}
+	edits := map[string]settingEdit{}
+	var revision uint64
+	loadingEditor := false
+	var visible []string
 	drawSettings := func() {
 		selected := ""
 		row, col := table.GetSelection()
@@ -69,7 +65,7 @@ func (u *ui) topicForm(topic, initial string) {
 		top, left := table.GetOffset()
 		visible = nil
 		table.Clear()
-		headers, widths := []string{"Setting", "Display", "Raw", "Source"}, []int{28, 18, 20, 20}
+		headers, widths := []string{"Setting", "Display", "Current raw", "Source"}, []int{28, 18, 20, 20}
 		for i, heading := range headers {
 			table.SetCell(0, i, tableCell(heading, widths[i]).SetSelectable(false))
 		}
@@ -102,8 +98,24 @@ func (u *ui) topicForm(topic, initial string) {
 			if k == selected {
 				active = i
 			}
+			edit, changed := edits[k]
+			if changed {
+				display = edit.value
+				if edit.inherit {
+					display = "Broker default"
+				} else if edit.err == nil {
+					if duration := humanConfigDuration(k, edit.raw); duration != "" {
+						display = duration
+					}
+				}
+				display = "→ " + display
+			}
 			for j, text := range []string{k, display, raw, source} {
-				table.SetCell(i, j, tableCell(text, widths[j]))
+				cell := tableCell(text, widths[j])
+				if j == 1 && changed {
+					cell.SetTextColor(u.accent)
+				}
+				table.SetCell(i, j, cell)
 			}
 		}
 		table.SetSelectable(len(visible) > 0, false).Select(min(active, len(visible)), col).SetOffset(top, left)
@@ -120,44 +132,80 @@ func (u *ui) topicForm(topic, initial string) {
 		}
 		k := visible[row-1]
 		s := settings[k]
-		key.SetText(k)
-		if s.available {
-			value.SetText(durationEditValue(k, s.value))
-		} else {
-			value.SetText("")
-		}
-		focusForm(u, form, 3)
-	})
-	table.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(e, table, nil) })
-	stagedText.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(e, nil, stagedText) })
-	busy := false
-	stage := func(remove bool) {
-		if busy || operation == opDeleteTopic {
-			return
-		}
-		k := strings.TrimSpace(key.GetText())
-		if k == "" {
-			d.say("Press Enter on a setting to edit it, or type a setting key.")
-			return
-		}
-		if err := modifiable(k, settings[k]); err != nil {
+		if err := modifiable(k, s); err != nil {
 			d.say(err.Error())
 			return
 		}
-		if remove {
-			staged[k] = nil
+		edit, edited := edits[k]
+		if !edited {
+			edit.value = durationEditValue(k, s.value)
+		}
+		loadingEditor = true
+		useBrokerDefault = edit.inherit
+		key.SetText(k)
+		value.SetText(edit.value)
+		inherit.SetChecked(edit.inherit)
+		value.SetFinishedFunc(nil)
+		value.SetDisabled(edit.inherit)
+		inherit.SetFinishedFunc(nil)
+		inherit.SetDisabled(false)
+		loadingEditor = false
+		updateDurationHelp()
+		if edit.inherit {
+			focusForm(u, form, 4)
 		} else {
-			v, err := configValue(k, value.GetText())
-			if err != nil {
-				d.say(err.Error())
+			focusForm(u, form, 3)
+		}
+	})
+	table.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(e, table, nil) })
+	rememberEdit := func(useDefault bool) {
+		k := key.GetText()
+		if loadingEditor || k == "" {
+			return
+		}
+		next := settingEdit{value: value.GetText(), inherit: useDefault}
+		previous, edited := edits[k]
+		if !useDefault {
+			next.raw, next.err = configValue(k, next.value)
+		}
+		current := settings[k].value
+		if !useDefault && (next.value == durationEditValue(k, current) || next.err == nil && next.raw == current) {
+			if !edited {
 				return
 			}
-			staged[k] = ptr(v)
+			delete(edits, k)
+		} else if edited && previous.value == next.value && previous.inherit == next.inherit {
+			return
+		} else {
+			edits[k] = next
 		}
-		updateStaged()
-		d.say("Staged " + k + ". Alt+R to review.")
+		revision++
+		drawSettings()
+		if len(edits) == 0 {
+			d.say("")
+		} else {
+			d.say(fmt.Sprintf("Changed settings  %d", len(edits)))
+		}
 	}
-	unstage := func() { delete(staged, strings.TrimSpace(key.GetText())); updateStaged() }
+	value.SetChangedFunc(func(string) {
+		updateDurationHelp()
+		rememberEdit(inherit.IsChecked())
+	})
+	inherit.SetChangedFunc(func(useDefault bool) {
+		if loadingEditor {
+			return
+		}
+		useBrokerDefault = useDefault
+		valueFocused := value.HasFocus()
+		value.SetFinishedFunc(nil)
+		value.SetDisabled(useDefault)
+		if valueFocused {
+			focusForm(u, form, 4)
+		}
+		updateDurationHelp()
+		rememberEdit(useDefault)
+	})
+	busy := false
 	var reviewButton *tview.Button
 	review := func() {
 		if busy || d.closed {
@@ -165,16 +213,41 @@ func (u *ui) topicForm(topic, initial string) {
 		}
 		in := adminInput{operation: operation, target: topic}
 		if operation == opConfig {
-			in.settings = maps.Clone(staged)
+			if len(edits) == 0 {
+				d.say("No setting changes to review.")
+				return
+			}
+			in.settings = make(map[string]*string, len(edits))
+			for _, k := range sortedKeys(edits) {
+				edit := edits[k]
+				if edit.inherit {
+					in.settings[k] = nil
+					continue
+				}
+				if edit.err != nil {
+					d.say(k + " · " + edit.err.Error())
+					return
+				}
+				in.settings[k] = ptr(edit.raw)
+			}
 		}
-		u.prepareReview(d, in, &busy, reviewButton, op)
+		reviewedRevision := revision
+		u.prepareReview(d, in, &busy, reviewButton, op, func(plan adminPlan) {
+			if in.operation == opConfig {
+				if revision != reviewedRevision {
+					d.say("Settings changed. Review the current values.")
+					return
+				}
+				d.say("")
+				u.adminReview(plan, d, nil)
+				return
+			}
+			d.close()
+			u.adminReview(plan, nil, nil)
+		})
 	}
-	d.button("Stage", "Alt+S", func() { stage(false) })
-	d.button("Default", "Alt+D", func() { stage(true) })
-	d.button("Unstage", "Alt+U", unstage)
-	settingButtons := len(d.buttons)
 	reviewButton = d.button("Review", "Alt+R", review)
-	d.button("Cancel", "Esc", d.close)
+	discard := d.button("Discard", "Esc", d.close)
 	settingsRequested := false
 	readSettings := func() {
 		if settingsRequested {
@@ -214,37 +287,26 @@ func (u *ui) topicForm(topic, initial string) {
 		d.root.SetTitle(" " + tview.Escape(safe(title, false)) + " ").SetBorderColor(u.accent)
 		edit := operation == opConfig
 		if edit && form.GetFormItemCount() == 2 {
-			form.AddFormItem(key).AddFormItem(value)
+			form.AddFormItem(key).AddFormItem(value).AddFormItem(inherit)
 		}
-		if !edit && form.GetFormItemCount() == 4 {
-			form.RemoveFormItem(3).RemoveFormItem(2)
+		if !edit && form.GetFormItemCount() == 5 {
+			form.RemoveFormItem(4).RemoveFormItem(3).RemoveFormItem(2)
 		}
 		updateDurationHelp()
 		body.Clear().AddItem(form, 0, 1, true)
-		side.Clear()
 		if edit {
-			side.AddItem(search, 1, 0, false).AddItem(table, 0, 2, true).AddItem(stagedText, 0, 1, false)
+			discard.SetLabel(buttonLabel("Discard", "Esc"))
 			body.AddItem(side, 0, 1, false)
-			d.focusables = []tview.Primitive{form, search, table, stagedText}
+			d.focusables = []tview.Primitive{form, search, table}
 			readSettings()
 		} else {
+			discard.SetLabel(buttonLabel("Cancel", "Esc"))
 			d.root.SetBorderColor(tcell.ColorLightCoral)
 			notice := tview.NewTextView().SetWordWrap(true).SetTextColor(tcell.ColorLightCoral).
 				SetText("Deleting this topic permanently removes its records. Choose Review to inspect the deletion.")
 			body.AddItem(notice, 0, 1, false)
 			d.focusables = []tview.Primitive{form}
 		}
-		d.footer.Clear()
-		for i, button := range d.buttons {
-			if i < settingButtons {
-				button.SetDisabled(!edit)
-				if !edit {
-					continue
-				}
-			}
-			d.footer.AddItem(button, tview.TaggedStringWidth(button.GetLabel())+2, 0, false)
-		}
-		updateStaged()
 	}
 	op.SetSelectedFunc(func(_ string, i int) {
 		if next := operations[i]; next != operation {
@@ -265,13 +327,13 @@ func (u *ui) topicForm(topic, initial string) {
 			if operation == opConfig {
 				u.app.SetFocus(table)
 			}
-		case 'k':
-			if operation != opDeleteTopic {
-				focusForm(u, form, 2)
-			}
 		case 'v':
-			if operation != opDeleteTopic {
+			if operation == opConfig && key.GetText() != "" && !useBrokerDefault {
 				focusForm(u, form, 3)
+			}
+		case 'd':
+			if operation == opConfig && (value.HasFocus() || inherit.HasFocus()) {
+				inherit.SetChecked(!useBrokerDefault)
 			}
 		default:
 			return false
@@ -348,7 +410,10 @@ func (u *ui) groupForm(group, scope, topic string, partition int32) {
 			d.say("Select at least one committed partition")
 			return
 		}
-		u.prepareReview(d, in, &busy, reviewButton, op)
+		u.prepareReview(d, in, &busy, reviewButton, op, func(plan adminPlan) {
+			d.close()
+			u.adminReview(plan, nil, nil)
+		})
 	}
 	all := d.button("All", "a", func() { selector.every(true) })
 	none := d.button("None", "n", func() { selector.every(false) })
@@ -427,7 +492,7 @@ func (u *ui) groupForm(group, scope, topic string, partition int32) {
 	}()
 }
 
-func (u *ui) prepareReview(d *dialog, in adminInput, busy *bool, button *tview.Button, op *tview.DropDown) {
+func (u *ui) prepareReview(d *dialog, in adminInput, busy *bool, button *tview.Button, op *tview.DropDown, show func(adminPlan)) {
 	if _, pending := u.pendingTopicDeletes[in.target]; in.operation == opDeleteTopic && pending {
 		d.say("Kafka already accepted deletion of this topic. Katui is checking for confirmation.")
 		return
@@ -454,15 +519,14 @@ func (u *ui) prepareReview(d *dialog, in adminInput, busy *bool, button *tview.B
 				d.say(err.Error())
 				return
 			}
-			d.close()
-			u.adminReview(plan, nil)
+			show(plan)
 		})
 	}()
 }
-func (u *ui) adminReview(plan adminPlan, afterApply func()) {
+func (u *ui) adminReview(plan adminPlan, editor *dialog, afterApply func()) {
 	review := writeReview{
 		title: plan.operation, preview: plan.review, action: "Apply",
-		phrase: plan.target, field: "Exact target name", prompt: "the exact target name",
+		phrase: plan.target, field: "Exact target name", prompt: "the exact target name", backToDraft: editor != nil,
 	}
 	if plan.acl != nil {
 		review.phrase, review.field = strings.ToUpper(plan.operation), "Confirmation"
@@ -505,6 +569,14 @@ func (u *ui) adminReview(plan adminPlan, afterApply func()) {
 			if plan.acl == nil {
 				u.invalidateMonitor()
 				u.resetGroupPoll()
+			}
+			if editor != nil {
+				if err == nil {
+					reviewDialog.close()
+					editor.close()
+				} else {
+					editor.say(outcome)
+				}
 			}
 		}
 	}, afterApply)

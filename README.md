@@ -77,18 +77,20 @@ Press Alt+R to validate with Kafka and review the cluster, name, partition count
 
 ### Configure topic retention
 
-From Topics, press `a` and choose **Configure topic**. Press Alt+B, select `retention.ms`, then press Enter. In the example, **Display** shows `1w` and **Raw** shows `604800000`. Enter `2w` and press Alt+S to stage 1,209,600,000 milliseconds. You can also enter `90s`, `1h30m`, `1.2d`, or `6.5w`. Use `m` for minutes and `mo` for fixed 30-day months.
+From Topics, press `a` and choose **Configure topic**. Press Alt+B, select `retention.ms`, then press Enter. Enter `2w` to set the draft value to 1,209,600,000 milliseconds. **Current raw** shows the value from Kafka, and an arrow in **Display** marks the edit. You can also enter `90s`, `1h30m`, `1.2d`, or `6.5w`. Use `m` for minutes and `mo` for fixed 30-day months.
 
-![The parcel.archive topic has a retention.ms value of 1w (604800000 milliseconds). A change to 2w (1209600000 milliseconds) is staged for review.](docs/screenshots/topic-settings.png)
+You can edit several settings before pressing Alt+R to review them together. In the review, press Esc to return to your edits, or type the topic name and press Alt+A to apply. Press Esc in the editor to discard the draft.
 
-From Topics, `d` opens deletion for the selected topic. Press Alt+R to review, type the topic name exactly, then press Alt+A to delete it. Katui checks Kafka for confirmation. If you go back with Esc, the topic row stays red and shows **Deleting** until Kafka metadata confirms removal. Stage and Unstage apply to configuration changes.
+![The parcel.archive topic has a retention.ms value of 604800000 milliseconds and an edit of 2w (1209600000 milliseconds).](docs/screenshots/topic-settings.png)
 
-From Consumer Groups, `a` opens offset resets, group deletion, and rebalances. The group must be empty before you reset its offsets or delete it. Rebalancing removes the current members of a classic consumer group so they can rejoin. For changes to existing topics or groups, press Alt+R to review, type the exact topic or group name, and press Alt+A to apply. If a write times out or partially succeeds, check the resulting state before reviewing again.
+From Topics, `d` opens deletion for the selected topic. Press Alt+R to review, type the topic name exactly, then press Alt+A to delete it. Katui checks Kafka for confirmation. If you go back with Esc, the topic row stays red and shows **Deleting** until Kafka metadata confirms removal.
+
+From Consumer Groups, `a` opens offset resets, group deletion, and rebalances. The group must be empty before you reset its offsets or delete it. Rebalancing removes the current members of a classic consumer group so they can rejoin. Press Alt+R to review group changes, type the exact group name, and press Alt+A to apply. If a write times out or partially succeeds, check the resulting state before reviewing again.
 
 <details>
 <summary>Editing and confirming changes</summary>
 
-In **Configure topic**, Alt+F filters the settings list and Alt+B focuses the results. Alt+D stages a return to the broker default and Alt+U unstages a change. A displayed `≈` indicates rounding. Review shows the exact value sent to Kafka.
+In **Configure topic**, Alt+F filters the settings list and Alt+B focuses the results. While editing a setting, Alt+D toggles **Use broker default**. A displayed `≈` indicates rounding. Review shows the exact value sent to Kafka.
 
 Review and Apply check the cluster identity and the state of the target. If either has changed since review, open a fresh review before applying.
 

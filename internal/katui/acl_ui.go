@@ -164,7 +164,7 @@ func (u *ui) showACLs() {
 				return
 			}
 			d.say("")
-			u.adminReview(plan, refresh)
+			u.adminReview(plan, nil, refresh)
 		})
 	}
 	disabledStyle := tcell.StyleDefault.Foreground(tcell.ColorGray).Background(tcell.ColorBlack)
@@ -253,7 +253,7 @@ func (u *ui) aclEditor(before aclBinding, refresh func()) {
 				return
 			}
 			d.say("")
-			u.adminReview(plan, func() {
+			u.adminReview(plan, nil, func() {
 				d.close()
 				refresh()
 			})

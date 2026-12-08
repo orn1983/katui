@@ -441,7 +441,7 @@ func (b *broker) prepareAdmin(ctx context.Context, in adminInput) (adminPlan, er
 			break
 		}
 		if len(p.settings) == 0 {
-			return p, errors.New("stage at least one configuration change")
+			return p, errors.New("no topic setting changes to review")
 		}
 		current, err := b.settings(ctx, p.target)
 		if err != nil {

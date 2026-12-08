@@ -11,6 +11,7 @@ type writeReview struct {
 	title, preview, action string
 	phrase, field, prompt  string
 	destructive            bool
+	backToDraft            bool
 }
 
 // run performs the reviewed write off the UI thread. Its optional completion
@@ -77,7 +78,7 @@ func (u *ui) confirmWrite(review writeReview, run func(context.Context) (string,
 	}
 	applyButton = d.button(review.action, "Alt+A", apply).SetDisabled(confirmation != nil)
 	cancelLabel := "Cancel"
-	if confirmation == nil {
+	if confirmation == nil || review.backToDraft {
 		cancelLabel = "Back"
 	}
 	cancelButton = d.button(cancelLabel, "Esc", d.cancel)

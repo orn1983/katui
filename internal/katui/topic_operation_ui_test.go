@@ -3,6 +3,7 @@ package katui
 import (
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +12,49 @@ import (
 	"github.com/twmb/franz-go/pkg/kfake"
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
+
+func TestCreateTopicWithBrokerDefaults(t *testing.T) {
+	const topic = "create-with-defaults"
+	cluster := kfake.MustCluster(kfake.NumBrokers(1))
+	t.Cleanup(cluster.Close)
+	var writes atomic.Int32
+	cluster.ControlKey(int16(kmsg.CreateTopics), func(req kmsg.Request) (kmsg.Response, error, bool) {
+		cluster.KeepControl()
+		if request := req.(*kmsg.CreateTopicsRequest); !request.ValidateOnly {
+			writes.Add(1)
+		}
+		return nil, nil, false
+	})
+	u, screen, _ := startClusterUI(t, nil, "-b", cluster.ListenAddrs()[0])
+	key := func(k tcell.Key, r rune, mod tcell.ModMask) { clusterKey(t, screen, k, r, mod) }
+	key(tcell.KeyRune, 'n', 0)
+	waitKeyboardState(t, u, "new topic did not focus its name", func() bool {
+		field, ok := u.app.GetFocus().(*tview.InputField)
+		if !ok || !strings.HasPrefix(field.GetLabel(), "Name") {
+			return false
+		}
+		field.SetText(topic)
+		return true
+	})
+	key(tcell.KeyRune, 'r', tcell.ModAlt)
+	waitKeyboardState(t, u, "review did not show the defaults", func() bool {
+		view, ok := u.app.GetFocus().(*tview.TextView)
+		return ok && u.modalDepth == 2 && strings.Contains(view.GetText(false), "Settings use broker defaults.")
+	})
+	if writes.Load() != 0 || cluster.TopicInfo(topic) != nil {
+		t.Fatal("review wrote to Kafka")
+	}
+	key(tcell.KeyRune, 'a', tcell.ModAlt)
+	key(tcell.KeyRune, 'a', tcell.ModAlt)
+	waitKeyboardState(t, u, "acknowledged create did not return to Topics", func() bool {
+		return u.modalDepth == 0 && u.current().kind == "topics" && strings.Contains(u.message, "Created topic "+topic)
+	})
+	info := cluster.TopicInfo(topic)
+	if info == nil || writes.Load() != 1 || info.NumReplicas != 1 || len(info.Configs) != 0 ||
+		cluster.PartitionInfo(topic, 0) == nil || cluster.PartitionInfo(topic, 1) != nil {
+		t.Fatalf("expected one create with one partition, one replica and no overrides, got %+v", info)
+	}
+}
 
 func TestTopicOperationSelectionAndReview(t *testing.T) {
 	const topic = "audit-events"

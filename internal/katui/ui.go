@@ -708,7 +708,7 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 			}
 		case 'n':
 			if loc.kind == "topics" {
-				u.topicForm("", "Create topic")
+				u.createTopic()
 			}
 		case 'd':
 			if topic != "" && group == "" {

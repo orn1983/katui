@@ -47,16 +47,15 @@ func TestTopicDurationEditor(t *testing.T) {
 			return strings.Contains(out.String(), fragment) == want
 		})
 	}
-	reviewAndApply := func(operation, raw string, descriptions ...string) {
+	reviewAndApply := func(raw string, descriptions ...string) {
 		t.Helper()
 		alt('s')
 		visible("Staged "+setting+". Alt+R to review.", true)
-		if info := cluster.TopicInfo(topic); (operation == opCreate && info != nil) ||
-			(operation == opConfig && (info == nil || info.Configs[setting] == nil || *info.Configs[setting] == raw)) {
+		if info := cluster.TopicInfo(topic); info == nil || info.Configs[setting] == nil || *info.Configs[setting] == raw {
 			t.Fatal("staging changed the topic before review")
 		}
 		alt('r')
-		visible("Review · "+operation, true)
+		visible("Review · "+opConfig, true)
 		visible("Apply Alt+A", true)
 		for _, description := range descriptions {
 			visible(description, true)
@@ -69,17 +68,18 @@ func TestTopicDurationEditor(t *testing.T) {
 			return ok && field.GetText() == topic
 		})
 		alt('a')
-		visible("Kafka accepted "+strings.ToLower(operation), true)
+		visible("Kafka accepted "+strings.ToLower(opConfig), true)
 		if info := cluster.TopicInfo(topic); info == nil || info.Configs[setting] == nil || *info.Configs[setting] != raw {
-			t.Fatalf("%s did not write %s=%s to Kafka: %+v", operation, setting, raw, info)
+			t.Fatalf("Configure topic did not write %s=%s to Kafka: %+v", setting, raw, info)
 		}
 		clusterKey(t, screen, tcell.KeyEscape, 0, 0)
 	}
 
 	key('n')
-	visible("Stage Alt+S", true)
-	visible("Unstage Alt+U", true)
+	visible("Stage Alt+S", false)
+	visible("Unstage Alt+U", false)
 	visible("Review Alt+R", true)
+	visible("Overrides Alt+O", true)
 	visible("Alt+D", false)
 	for _, letter := range topic {
 		key(letter)
@@ -90,6 +90,9 @@ func TestTopicDurationEditor(t *testing.T) {
 	})
 	alt('f')
 	setField("Replicas", "1")
+	alt('o')
+	visible("Topic setting overrides", true)
+	key('n')
 	alt('k')
 	setField("Setting key", setting)
 	visible("1mo = 30d", true)
@@ -104,7 +107,35 @@ func TestTopicDurationEditor(t *testing.T) {
 	alt('v')
 	setField("Setting value", "6.5w")
 	visible("3931200000 ms", true)
-	reviewAndApply(opCreate, "3931200000", "mo", "3931200000 ms")
+	alt('s')
+	visible("These settings are part of the topic draft", true)
+	if cluster.TopicInfo(topic) != nil {
+		t.Fatal("saving an override created the topic before review")
+	}
+	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	alt('r')
+	visible("Review · Create topic", true)
+	visible("3931200000 ms", true)
+	visible("Exact target name", false)
+	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	waitKeyboardState(t, u, "back from review did not preserve the draft", func() bool {
+		return u.modalDepth == 1
+	})
+	alt('n')
+	waitKeyboardState(t, u, "back from review lost the topic name", func() bool {
+		field, ok := u.app.GetFocus().(*tview.InputField)
+		return ok && field.GetText() == topic
+	})
+	alt('r')
+	visible("3931200000 ms", true)
+	if cluster.TopicInfo(topic) != nil {
+		t.Fatal("review created the topic")
+	}
+	alt('a')
+	visible("Created topic "+topic, true)
+	if info := cluster.TopicInfo(topic); info == nil || info.Configs[setting] == nil || *info.Configs[setting] != "3931200000" {
+		t.Fatalf("Create topic did not apply %s: %+v", setting, info)
+	}
 
 	waitKeyboardState(t, u, "create review did not close", func() bool { return u.modalDepth == 0 })
 	// Open the same editor directly so the test does not depend on the
@@ -163,5 +194,5 @@ func TestTopicDurationEditor(t *testing.T) {
 	visible("No staged changes", true)
 	setField("Setting value", "1.2d")
 	visible("103680000 ms", true)
-	reviewAndApply(opConfig, "103680000", "3931200000 ms", "1.2d", "103680000 ms")
+	reviewAndApply("103680000", "3931200000 ms", "1.2d", "103680000 ms")
 }

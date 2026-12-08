@@ -70,13 +70,21 @@ Press `q` to quit with confirmation or Ctrl+C to interrupt and exit.
 
 **ISR/Replicas** totals in-sync replicas across a topic. **Affected P** counts partitions missing a replica or leader. Yellow means one replica is missing on at least one partition. Red means a partition has no leader, no in-sync replica, or at least two missing replicas. Open the topic to see which partition needs attention. A `?` marks incomplete metadata, `≥` gives a lower bound on affected partitions, and `stale` marks the last known observation.
 
+### Create a topic
+
+From Topics, press `n` and enter a name. Katui pre-fills one partition and one replica. Use Alt+O to add or edit optional setting overrides. Unspecified settings inherit the broker defaults.
+
+Press Alt+R to validate with Kafka and review the cluster, name, partition count, replica count, and overrides. Esc returns to the draft. Press Alt+A on the review to create the topic.
+
 ### Configure topic retention
 
 From Topics, press `a` and choose **Configure topic**. Press Alt+B, select `retention.ms`, then press Enter. In the example, **Display** shows `1w` and **Raw** shows `604800000`. Enter `2w` and press Alt+S to stage 1,209,600,000 milliseconds. You can also enter `90s`, `1h30m`, `1.2d`, or `6.5w`. Use `m` for minutes and `mo` for fixed 30-day months.
 
 ![The parcel.archive topic has a retention.ms value of 1w (604800000 milliseconds). A change to 2w (1209600000 milliseconds) is staged for review.](docs/screenshots/topic-settings.png)
 
-From Topics, `n` opens creation and `d` opens deletion. From Consumer Groups, `a` opens offset resets, group deletion, and rebalances. The group must be empty before you reset its offsets or delete it. Rebalancing removes the current members of a classic consumer group so they can rejoin. For any administrative change, press Alt+R to review, type the exact target name, and press Alt+A to apply. If a write times out or partially succeeds, check the resulting state before reviewing again.
+From Topics, `d` opens deletion for the selected topic. Press Alt+R to review, type the topic name exactly, then press Alt+A to delete it. Katui checks Kafka for confirmation. If you go back with Esc, the topic row stays red and shows **Deleting** until Kafka metadata confirms removal. Stage and Unstage apply to configuration changes.
+
+From Consumer Groups, `a` opens offset resets, group deletion, and rebalances. The group must be empty before you reset its offsets or delete it. Rebalancing removes the current members of a classic consumer group so they can rejoin. For changes to existing topics or groups, press Alt+R to review, type the exact topic or group name, and press Alt+A to apply. If a write times out or partially succeeds, check the resulting state before reviewing again.
 
 <details>
 <summary>Editing and confirming changes</summary>

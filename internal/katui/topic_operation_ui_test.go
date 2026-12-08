@@ -3,6 +3,7 @@ package katui
 import (
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +13,49 @@ import (
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
+func TestCreateTopicWithBrokerDefaults(t *testing.T) {
+	const topic = "create-with-defaults"
+	cluster := kfake.MustCluster(kfake.NumBrokers(1))
+	t.Cleanup(cluster.Close)
+	var writes atomic.Int32
+	cluster.ControlKey(int16(kmsg.CreateTopics), func(req kmsg.Request) (kmsg.Response, error, bool) {
+		cluster.KeepControl()
+		if request := req.(*kmsg.CreateTopicsRequest); !request.ValidateOnly {
+			writes.Add(1)
+		}
+		return nil, nil, false
+	})
+	u, screen, _ := startClusterUI(t, nil, "-b", cluster.ListenAddrs()[0])
+	key := func(k tcell.Key, r rune, mod tcell.ModMask) { clusterKey(t, screen, k, r, mod) }
+	key(tcell.KeyRune, 'n', 0)
+	waitKeyboardState(t, u, "new topic did not focus its name", func() bool {
+		field, ok := u.app.GetFocus().(*tview.InputField)
+		if !ok || !strings.HasPrefix(field.GetLabel(), "Name") {
+			return false
+		}
+		field.SetText(topic)
+		return true
+	})
+	key(tcell.KeyRune, 'r', tcell.ModAlt)
+	waitKeyboardState(t, u, "review did not show the defaults", func() bool {
+		view, ok := u.app.GetFocus().(*tview.TextView)
+		return ok && u.modalDepth == 2 && strings.Contains(view.GetText(false), "Settings use broker defaults.")
+	})
+	if writes.Load() != 0 || cluster.TopicInfo(topic) != nil {
+		t.Fatal("review wrote to Kafka")
+	}
+	key(tcell.KeyRune, 'a', tcell.ModAlt)
+	key(tcell.KeyRune, 'a', tcell.ModAlt)
+	waitKeyboardState(t, u, "acknowledged create did not return to Topics", func() bool {
+		return u.modalDepth == 0 && u.current().kind == "topics" && strings.Contains(u.message, "Created topic "+topic)
+	})
+	info := cluster.TopicInfo(topic)
+	if info == nil || writes.Load() != 1 || info.NumReplicas != 1 || len(info.Configs) != 0 ||
+		cluster.PartitionInfo(topic, 0) == nil || cluster.PartitionInfo(topic, 1) != nil {
+		t.Fatalf("expected one create with one partition, one replica and no overrides, got %+v", info)
+	}
+}
+
 func TestTopicOperationSelectionAndReview(t *testing.T) {
 	const topic = "audit-events"
 	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
@@ -19,28 +63,31 @@ func TestTopicOperationSelectionAndReview(t *testing.T) {
 	u, screen, _ := startClusterUI(t, nil, "-b", cluster.ListenAddrs()[0])
 	u.post(func() { u.topicForm(topic, opConfig) })
 	key := func(k tcell.Key) { clusterKey(t, screen, k, 0, 0) }
+	hasLine := func(words ...string) bool {
+		cells, width, height := screen.GetContents()
+		for y := range height {
+			var line strings.Builder
+			for _, cell := range cells[y*width : (y+1)*width] {
+				if len(cell.Runes) == 0 {
+					line.WriteByte(' ')
+				} else {
+					line.WriteRune(cell.Runes[0])
+				}
+			}
+			found := true
+			for _, word := range words {
+				found = found && strings.Contains(line.String(), word)
+			}
+			if found {
+				return true
+			}
+		}
+		return false
+	}
 	lineWith := func(words ...string) {
 		t.Helper()
 		waitKeyboardState(t, u, "screen missing line with "+strings.Join(words, ", "), func() bool {
-			cells, width, height := screen.GetContents()
-			for y := range height {
-				var line strings.Builder
-				for _, cell := range cells[y*width : (y+1)*width] {
-					if len(cell.Runes) == 0 {
-						line.WriteByte(' ')
-					} else {
-						line.WriteRune(cell.Runes[0])
-					}
-				}
-				found := true
-				for _, word := range words {
-					found = found && strings.Contains(line.String(), word)
-				}
-				if found {
-					return true
-				}
-			}
-			return false
+			return hasLine(words...)
 		})
 	}
 	cursor := func(want int) {
@@ -60,6 +107,7 @@ func TestTopicOperationSelectionAndReview(t *testing.T) {
 	}
 
 	lineWith(opConfig, topic)
+	lineWith("Stage", "Alt+S", "Unstage", "Alt+U")
 	key(tcell.KeyEnter)
 	key(tcell.KeyDown)
 	cursor(1)
@@ -72,6 +120,11 @@ func TestTopicOperationSelectionAndReview(t *testing.T) {
 	key(tcell.KeyEnter)
 	lineWith(opDeleteTopic, topic)
 	lineWith("permanently removes its records")
+	waitKeyboardState(t, u, "delete form shows configuration inputs or staging controls", func() bool {
+		return !hasLine("Setting key") && !hasLine("Setting value") &&
+			!hasLine("Stage") && !hasLine("Alt+S") && !hasLine("Alt+D") && !hasLine("Alt+U")
+	})
+	lineWith("Review", "Alt+R", "Cancel", "Esc")
 
 	// Hold the delete validation while the user switches back to Configure.
 	validating, proceed := make(chan struct{}), make(chan struct{})
@@ -95,6 +148,7 @@ func TestTopicOperationSelectionAndReview(t *testing.T) {
 	key(tcell.KeyUp)
 	key(tcell.KeyEnter)
 	lineWith(opConfig, topic)
+	lineWith("Stage", "Alt+S", "Unstage", "Alt+U")
 	resume()
 	lineWith("Choose Review again") // A stale response must not open a deletion review.
 
@@ -107,7 +161,7 @@ func TestTopicOperationSelectionAndReview(t *testing.T) {
 	clusterKey(t, screen, tcell.KeyRune, 'a', tcell.ModAlt)
 	waitKeyboardState(t, u, "empty confirmation should keep the review open", func() bool {
 		field, ok := u.app.GetFocus().(*tview.InputField)
-		return ok && strings.Contains(field.GetLabel(), "Exact target name") && field.GetText() == ""
+		return ok && strings.TrimSpace(field.GetLabel()) == "Topic name" && field.GetText() == ""
 	})
 	key(tcell.KeyEscape)
 	waitKeyboardState(t, u, "review did not close", func() bool { return u.modalDepth == 0 })

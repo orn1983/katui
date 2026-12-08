@@ -89,7 +89,8 @@ type ui struct {
 	relationshipAt                 time.Time
 	relationshipError              string
 	metrics                        map[observationKey]*measurement
-	deleted                        map[string]time.Time
+	pendingTopicDeletes            map[string]kadm.TopicID
+	deletedTopicIDs                map[kadm.TopicID]struct{}
 	epoch                          uint64
 	monitorCtx                     context.Context
 	monitorCancel                  context.CancelFunc
@@ -128,7 +129,8 @@ func newUI(ctx context.Context, b *broker) *ui {
 		updateEvent:   tcell.NewEventKey(tcell.KeyF64, 0, tcell.ModNone),
 		pickerHistory: map[string]*location{}, topics: map[string]topicSample{}, groups: map[string]groupSample{},
 		sizes: map[partKey]int64{}, metrics: map[observationKey]*measurement{}, groupErrors: map[string]string{}, cached: map[string]bool{},
-		deleted: map[string]time.Time{}, errors: map[string]string{}, sessionProfiles: map[string]profile{},
+		pendingTopicDeletes: map[string]kadm.TopicID{}, deletedTopicIDs: map[kadm.TopicID]struct{}{},
+		errors: map[string]string{}, sessionProfiles: map[string]profile{},
 		readers:       map[string]consumeOptions{},
 		bufferedByID:  map[recordID]*storedRecord{},
 		watchedGroups: map[string]*groupWatch{},
@@ -716,7 +718,7 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 			}
 		case 'n':
 			if loc.kind == "topics" {
-				u.topicForm("", "Create topic")
+				u.createTopic()
 			}
 		case 'd':
 			if topic != "" && group == "" {

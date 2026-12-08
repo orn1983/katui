@@ -321,16 +321,7 @@ func (u *ui) poll() {
 				}
 				at := time.Now()
 				return func() {
-					for name, deadline := range u.deleted {
-						if time.Now().Before(deadline) {
-							delete(topics, name)
-							continue
-						}
-						if _, exists := topics[name]; exists {
-							u.say("Kafka still lists " + name + " after accepting deletion")
-						}
-						delete(u.deleted, name)
-					}
+					u.reconcileTopicDeletions(topics)
 					maps.DeleteFunc(u.metrics, func(k observationKey, _ *measurement) bool {
 						_, exists := topics[k.Topic]
 						return k.group == "" && !exists
@@ -546,7 +537,6 @@ func cachePath(cluster string) string {
 }
 
 func (u *ui) eraseTopic(name string) {
-	u.deleted[name] = time.Now().Add(30 * time.Second)
 	// In-flight samplers retain the previous metadata snapshot.
 	u.metadata = maps.Clone(u.metadata)
 	delete(u.metadata, name)

@@ -16,10 +16,6 @@ func (u *ui) topicForm(topic, initial string) {
 	form := tview.NewForm().SetItemPadding(0)
 	operations := []string{opConfig, opDeleteTopic}
 	labels := []string{opConfig, opDeleteTopic + " (permanent)"}
-	if initial == opCreate {
-		operations = []string{opCreate}
-		labels = operations
-	}
 	operation := initial
 	op := dropdown(form, buttonLabel("Operation", "Alt+O"), labels, indexOf(operations, initial), nil)
 	cursor := tcell.StyleDefault.Foreground(tcell.ColorBlack).Background(tcell.ColorWhite).Bold(true).Underline(true)
@@ -30,17 +26,7 @@ func (u *ui) topicForm(topic, initial string) {
 		i, _ := op.GetCurrentOption()
 		op.SetCurrentOption(i)
 	})
-	createField := func(label, shortcut, text string) *tview.InputField {
-		if initial != opCreate {
-			shortcut = ""
-		}
-		input := field(form, buttonLabel(label, shortcut), text)
-		input.SetDisabled(initial != opCreate)
-		return input
-	}
-	name := createField("Name", "Alt+N", topic)
-	partitions := createField("Partitions", "Alt+P", "1")
-	replicas := createField("Replicas", "Alt+F", "1")
+	field(form, "Name", topic).SetDisabled(true)
 	key := field(form, buttonLabel("Setting key", "Alt+K"), "")
 	value := field(form, buttonLabel("Setting value", "Alt+V"), "")
 	search := tview.NewInputField().SetLabel(buttonLabel("Filter settings", "Alt+F") + " ")
@@ -54,29 +40,7 @@ func (u *ui) topicForm(topic, initial string) {
 		body.SetDirection(tview.FlexRow)
 	}
 	content := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(body, 0, 1, true)
-	durationHelp := tview.NewTextView().SetWordWrap(true)
-	updateDurationHelp := func() {
-		k := strings.TrimSpace(key.GetText())
-		if operation == opDeleteTopic || !strings.HasSuffix(k, ".ms") {
-			content.RemoveItem(durationHelp)
-			return
-		}
-		if content.GetItemCount() == 1 {
-			content.AddItem(durationHelp, 3, 0, false)
-		}
-		input := strings.TrimSpace(value.GetText())
-		preview := "Enter a duration or a whole number of milliseconds."
-		if input != "" {
-			if raw, err := configValue(k, input); err != nil {
-				preview = err.Error()
-			} else {
-				preview = describeConfigValue(k, raw)
-			}
-		}
-		durationHelp.SetText("Units  ms s m h d w mo   ·   1mo = 30d   ·   e.g. 1.2d, 6.5w, 1h30m\n" + preview)
-	}
-	key.SetChangedFunc(func(string) { updateDurationHelp() })
-	value.SetChangedFunc(func(string) { updateDurationHelp() })
+	updateDurationHelp := topicDurationHelp(content, key, value, func() bool { return operation != opDeleteTopic })
 	d := u.dialog(initial, content, form)
 	d.focusables = []tview.Primitive{form, search, table, stagedText}
 	settings := map[string]setting{}
@@ -162,7 +126,7 @@ func (u *ui) topicForm(topic, initial string) {
 		} else {
 			value.SetText("")
 		}
-		focusForm(u, form, 5)
+		focusForm(u, form, 3)
 	})
 	table.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(e, table, nil) })
 	stagedText.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(e, nil, stagedText) })
@@ -173,18 +137,12 @@ func (u *ui) topicForm(topic, initial string) {
 		}
 		k := strings.TrimSpace(key.GetText())
 		if k == "" {
-			if operation == opConfig {
-				d.say("Press Enter on a setting to edit it, or type a setting key.")
-			} else {
-				d.say("Enter a setting key and value to stage.")
-			}
+			d.say("Press Enter on a setting to edit it, or type a setting key.")
 			return
 		}
-		if operation == opConfig {
-			if err := modifiable(k, settings[k]); err != nil {
-				d.say(err.Error())
-				return
-			}
+		if err := modifiable(k, settings[k]); err != nil {
+			d.say(err.Error())
+			return
 		}
 		if remove {
 			staged[k] = nil
@@ -205,53 +163,70 @@ func (u *ui) topicForm(topic, initial string) {
 		if busy || d.closed {
 			return
 		}
-		in := adminInput{operation: operation, target: name.GetText(), settings: maps.Clone(staged)}
-		if operation == opCreate {
-			p, e := strconv.ParseInt(partitions.GetText(), 10, 32)
-			r, e2 := strconv.ParseInt(replicas.GetText(), 10, 16)
-			if e != nil || e2 != nil || p <= 0 || r <= 0 {
-				d.say("Use positive partitions and replication factor 1–32767")
-				return
-			}
-			in.partitions = int32(p)
-			in.replicas = int16(r)
+		in := adminInput{operation: operation, target: topic}
+		if operation == opConfig {
+			in.settings = maps.Clone(staged)
 		}
 		u.prepareReview(d, in, &busy, reviewButton, op)
 	}
 	d.button("Stage", "Alt+S", func() { stage(false) })
-	if initial != opCreate {
-		d.button("Default", "Alt+D", func() { stage(true) })
-	}
+	d.button("Default", "Alt+D", func() { stage(true) })
 	d.button("Unstage", "Alt+U", unstage)
-	settingButtons := d.buttons
+	settingButtons := len(d.buttons)
 	reviewButton = d.button("Review", "Alt+R", review)
 	d.button("Cancel", "Esc", d.close)
+	settingsRequested := false
+	readSettings := func() {
+		if settingsRequested {
+			return
+		}
+		settingsRequested = true
+		d.say("Reading current topic settings…")
+		go func() {
+			ctx, cancel := context.WithTimeout(u.ctx, u.b.timeout)
+			defer cancel()
+			s, err := u.b.settings(ctx, topic)
+			u.post(func() {
+				if d.closed {
+					return
+				}
+				if err == nil {
+					settings = s
+					drawSettings()
+				} else {
+					settingsRequested = false
+				}
+				if operation == opConfig && !busy {
+					if err != nil {
+						d.say(err.Error())
+					} else {
+						d.say("")
+					}
+				}
+			})
+		}()
+	}
 	render := func() {
 		title := operation
 		if topic != "" {
 			title += " · " + topic
 		}
 		d.root.SetTitle(" " + tview.Escape(safe(title, false)) + " ").SetBorderColor(u.accent)
-		edit := operation != opDeleteTopic
-		key.SetDisabled(!edit)
-		value.SetDisabled(!edit)
-		if edit {
-			key.SetLabel(buttonLabel("Setting key", "Alt+K"))
-			value.SetLabel(buttonLabel("Setting value", "Alt+V"))
-		} else {
-			key.SetLabel("Setting key")
-			value.SetLabel("Setting value")
+		edit := operation == opConfig
+		if edit && form.GetFormItemCount() == 2 {
+			form.AddFormItem(key).AddFormItem(value)
+		}
+		if !edit && form.GetFormItemCount() == 4 {
+			form.RemoveFormItem(3).RemoveFormItem(2)
 		}
 		updateDurationHelp()
 		body.Clear().AddItem(form, 0, 1, true)
 		side.Clear()
-		if operation == opConfig {
+		if edit {
 			side.AddItem(search, 1, 0, false).AddItem(table, 0, 2, true).AddItem(stagedText, 0, 1, false)
 			body.AddItem(side, 0, 1, false)
 			d.focusables = []tview.Primitive{form, search, table, stagedText}
-		} else if operation == opCreate {
-			body.AddItem(stagedText, 0, 1, false)
-			d.focusables = []tview.Primitive{form, stagedText}
+			readSettings()
 		} else {
 			d.root.SetBorderColor(tcell.ColorLightCoral)
 			notice := tview.NewTextView().SetWordWrap(true).SetTextColor(tcell.ColorLightCoral).
@@ -259,14 +234,22 @@ func (u *ui) topicForm(topic, initial string) {
 			body.AddItem(notice, 0, 1, false)
 			d.focusables = []tview.Primitive{form}
 		}
-		for _, button := range settingButtons {
-			button.SetDisabled(!edit)
+		d.footer.Clear()
+		for i, button := range d.buttons {
+			if i < settingButtons {
+				button.SetDisabled(!edit)
+				if !edit {
+					continue
+				}
+			}
+			d.footer.AddItem(button, tview.TaggedStringWidth(button.GetLabel())+2, 0, false)
 		}
 		updateStaged()
 	}
 	op.SetSelectedFunc(func(_ string, i int) {
 		if next := operations[i]; next != operation {
 			operation = next
+			d.say("")
 			render()
 		}
 	})
@@ -274,18 +257,8 @@ func (u *ui) topicForm(topic, initial string) {
 		switch alt(e) {
 		case 'o':
 			focusForm(u, form, 0)
-		case 'n':
-			if operation == opCreate {
-				focusForm(u, form, 1)
-			}
-		case 'p':
-			if operation == opCreate {
-				focusForm(u, form, 2)
-			}
 		case 'f':
-			if operation == opCreate {
-				focusForm(u, form, 3)
-			} else if operation == opConfig {
+			if operation == opConfig {
 				u.app.SetFocus(search)
 			}
 		case 'b':
@@ -294,11 +267,11 @@ func (u *ui) topicForm(topic, initial string) {
 			}
 		case 'k':
 			if operation != opDeleteTopic {
-				focusForm(u, form, 4)
+				focusForm(u, form, 2)
 			}
 		case 'v':
 			if operation != opDeleteTopic {
-				focusForm(u, form, 5)
+				focusForm(u, form, 3)
 			}
 		default:
 			return false
@@ -307,28 +280,34 @@ func (u *ui) topicForm(topic, initial string) {
 	})
 	render()
 	focusForm(u, form, 0)
-	if initial == opCreate {
-		focusForm(u, form, 1)
-		return
+}
+
+// topicDurationHelp adds a human-readable preview for millisecond settings.
+func topicDurationHelp(content *tview.Flex, key, value *tview.InputField, enabled func() bool) func() {
+	durationHelp := tview.NewTextView().SetWordWrap(true)
+	updateDurationHelp := func() {
+		k := strings.TrimSpace(key.GetText())
+		if !enabled() || !strings.HasSuffix(k, ".ms") {
+			content.RemoveItem(durationHelp)
+			return
+		}
+		if content.GetItemCount() == 1 {
+			content.AddItem(durationHelp, 3, 0, false)
+		}
+		input := strings.TrimSpace(value.GetText())
+		preview := "Enter a duration or a whole number of milliseconds."
+		if input != "" {
+			if raw, err := configValue(k, input); err != nil {
+				preview = err.Error()
+			} else {
+				preview = describeConfigValue(k, raw)
+			}
+		}
+		durationHelp.SetText("Units  ms s m h d w mo   ·   1mo = 30d   ·   e.g. 1.2d, 6.5w, 1h30m\n" + preview)
 	}
-	d.say("Reading current topic settings…")
-	go func() {
-		ctx, cancel := context.WithTimeout(u.ctx, u.b.timeout)
-		defer cancel()
-		s, err := u.b.settings(ctx, topic)
-		u.post(func() {
-			if d.closed {
-				return
-			}
-			if err != nil {
-				d.say(err.Error())
-				return
-			}
-			settings = s
-			drawSettings()
-			d.say("")
-		})
-	}()
+	key.SetChangedFunc(func(string) { updateDurationHelp() })
+	value.SetChangedFunc(func(string) { updateDurationHelp() })
+	return updateDurationHelp
 }
 
 func (u *ui) groupForm(group, scope, topic string, partition int32) {
@@ -449,6 +428,10 @@ func (u *ui) groupForm(group, scope, topic string, partition int32) {
 }
 
 func (u *ui) prepareReview(d *dialog, in adminInput, busy *bool, button *tview.Button, op *tview.DropDown) {
+	if _, pending := u.pendingTopicDeletes[in.target]; in.operation == opDeleteTopic && pending {
+		d.say("Kafka already accepted deletion of this topic. Katui is checking for confirmation.")
+		return
+	}
 	reviewed, _ := op.GetCurrentOption()
 	*busy = true
 	button.SetDisabled(true)
@@ -488,8 +471,10 @@ func (u *ui) adminReview(plan adminPlan, afterApply func()) {
 	}
 	if plan.operation == opDeleteTopic {
 		review.action, review.destructive = opDeleteTopic, true
+		review.field, review.prompt = "Topic name", "the topic name exactly"
 	}
-	u.confirmWrite(review, func(ctx context.Context) (string, func()) {
+	var reviewDialog *dialog
+	reviewDialog = u.confirmWrite(review, func(ctx context.Context) (string, func()) {
 		sent, err := u.b.applyAdmin(ctx, plan)
 		var outcome string
 		if err != nil {
@@ -502,7 +487,7 @@ func (u *ui) adminReview(plan adminPlan, afterApply func()) {
 			outcome = "Kafka accepted " + strings.ToLower(plan.operation) + " for " + plan.target
 			switch plan.operation {
 			case opDeleteTopic:
-				outcome += ". Waiting for metadata to confirm deletion."
+				outcome = "Kafka accepted deletion of " + plan.target + ". Esc to go back while Katui checks."
 			case opRebalance:
 				outcome += ". Group convergence is pending."
 			}
@@ -511,7 +496,7 @@ func (u *ui) adminReview(plan adminPlan, afterApply func()) {
 			if err == nil {
 				switch plan.operation {
 				case opDeleteTopic:
-					u.eraseTopic(plan.target)
+					u.trackTopicDeletion(plan, reviewDialog)
 				case opDeleteGroup:
 					u.removeGroups(func(name string) bool { return name == plan.target })
 					u.saveCache()

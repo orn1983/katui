@@ -159,7 +159,7 @@ message Dispatch { string destination = 1; }`
 			})
 			clusterKey(t, screen, tcell.KeyRune, ',', 0)
 			waitKeyboardState(t, u, "comma did not turn off colors in Protobuf JSON", func() bool {
-				return pane.viewer.jsonColorsOff && strings.Contains(pane.navigation.GetText(true), "Colors off")
+				return pane.viewer.jsonColorsOff && strings.Contains(pane.navigation.GetText(true), "Toggle color")
 			})
 			if view != "comparison" {
 				u.post(func() { pane.changeMode("proto-tree") })

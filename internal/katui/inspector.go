@@ -171,11 +171,7 @@ func (p *payloadPane) updateNavigation() {
 	k := keyHint
 	colorsHint := ""
 	if jsonColorMode(p.modeName) {
-		state := "on"
-		if p.u.jsonColorsOff {
-			state = "off"
-		}
-		colorsHint = k(string(toggleColorsKey)) + " Colors " + state + "   "
+		colorsHint = k(string(toggleColorsKey)) + " " + toggleColorText(p.u.jsonColorsOff) + "   "
 	}
 	schemaHint := ""
 	if protoMode(p.modeName) {

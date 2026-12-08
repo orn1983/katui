@@ -404,7 +404,7 @@ func (u *ui) help() {
 		k("w") + " Compare selected records  ·  In comparison, " + k("1") + " Payloads  " + k("2") + " Metadata",
 		k("o") + " CSV columns  " + k("d") + " Delimiter  " + k("Alt+H") + " Header",
 		k("u") + " Protobuf schema  " + k("T") + " Protobuf type  ·  Choose Auto to match a Kafka header",
-		k(string(toggleColorsKey)) + " Toggle syntax colors in JSON and Protobuf text and trees",
+		k(string(toggleColorsKey)) + " " + toggleColorLabel + " in JSON and Protobuf text and trees",
 		k(string(copyValueKey)) + " Copy Raw Value  " + k(string(copyViewKey)) + " Copy View  " + k("s") + " Save value to file",
 		"In Scroll mode, " + k("←/→") + " Pan 8 columns  " + k("↑/↓") + " Scroll 4 lines",
 		k("Arrows/hjkl") + " Navigate payload text and trees  ·  h left, j down, k up, l right",
@@ -464,11 +464,7 @@ func (d *dialog) addPayloadCommands(list *tview.List, p *payloadPane) {
 	list.AddItem("Copy Raw Value", "", copyValueKey, func() { d.close(); p.copyValue() })
 	list.AddItem("Copy View", "", copyViewKey, func() { d.close(); p.copyView() })
 	if jsonColorMode(p.modeName) {
-		label := "Hide syntax colors"
-		if p.u.jsonColorsOff {
-			label = "Show syntax colors"
-		}
-		list.AddItem(label, "", toggleColorsKey, func() { d.close(); p.toggleJSONColors() })
+		list.AddItem(toggleColorLabel, "", toggleColorsKey, func() { d.close(); p.toggleJSONColors() })
 	}
 }
 

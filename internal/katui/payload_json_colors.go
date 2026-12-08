@@ -2,6 +2,7 @@ package katui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
@@ -15,6 +16,16 @@ const (
 	jsonBoolColor   = tcell.ColorLightSalmon
 	jsonNullColor   = tcell.ColorSilver
 )
+
+const toggleColorLabel = "Toggle color"
+
+func toggleColorText(off bool) string {
+	if off {
+		return "[silver]" + toggleColorLabel + "[-]"
+	}
+	return fmt.Sprintf("[%s]To[%s]gg[%s]le [%s]co[%s]lor[-]",
+		jsonBoolColor, jsonNumberColor, jsonStringColor, jsonObjectColor, jsonArrayColor)
+}
 
 func jsonColorMode(mode string) bool {
 	mode = textMode(mode)

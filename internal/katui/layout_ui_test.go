@@ -229,18 +229,32 @@ func TestTreeDividerInSplitAndFullscreen(t *testing.T) {
 	u.post(func() { p = u.fullscreenRecord() })
 	checkDivider()
 	checkTreeFocus()
+	toggleColors := func() [2]tcell.Color {
+		x, y, _, _ := p.navigation.GetInnerRect()
+		_, _, first, _ := screen.GetContent(x+2, y) // After the comma keycap and space.
+		_, _, last, _ := screen.GetContent(x+1+len(toggleColorLabel), y)
+		fgFirst, _, _ := first.Decompose()
+		fgLast, _, _ := last.Decompose()
+		return [2]tcell.Color{fgFirst, fgLast}
+	}
+	var legendText string
+	waitKeyboardState(t, u, "the enabled toggle did not draw in multiple colors", func() bool {
+		legendText = p.navigation.GetText(true)
+		return strings.Contains(legendText, "Toggle color") &&
+			toggleColors() == [2]tcell.Color{jsonBoolColor, jsonArrayColor}
+	})
 	clusterKey(t, screen, tcell.KeyRune, ',', 0)
 	waitKeyboardState(t, u, "turning colors off changed the tree or missed an open pane", func() bool {
 		root, node := p.tree.GetRoot(), p.tree.GetCurrentNode()
 		return u.inspector.nodeView.jsonColorsOff && p.nodeView.jsonColorsOff && p.viewer.jsonColorsOff &&
 			root.IsExpanded() && strings.HasPrefix(node.GetText(), "order ") &&
-			node.GetColor() == tview.Styles.PrimaryTextColor &&
-			strings.Contains(p.navigation.GetText(true), "Colors off")
+			node.GetColor() == tview.Styles.PrimaryTextColor && p.navigation.GetText(true) == legendText &&
+			toggleColors() == [2]tcell.Color{tcell.ColorSilver, tcell.ColorSilver}
 	})
 	clusterKey(t, screen, tcell.KeyRune, ',', 0)
 	waitKeyboardState(t, u, "turning colors on did not restore the tree palette", func() bool {
 		return !p.nodeView.jsonColorsOff && p.tree.GetCurrentNode().GetColor() == tcell.ColorLightSkyBlue &&
-			strings.Contains(p.navigation.GetText(true), "Colors on")
+			p.navigation.GetText(true) == legendText && toggleColors() == [2]tcell.Color{jsonBoolColor, jsonArrayColor}
 	})
 	checkFooter := func(legendRows, noticeRows int) {
 		t.Helper()

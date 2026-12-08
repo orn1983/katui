@@ -202,7 +202,7 @@ func TestMessageNavigationEntersPayloadBeforeFormatControls(t *testing.T) {
 		}
 		for i := range list.GetItemCount() {
 			label, _ := list.GetItemText(i)
-			if label == "Hide syntax colors" {
+			if label == "Toggle color" {
 				return true
 			}
 		}

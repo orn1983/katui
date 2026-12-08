@@ -404,6 +404,7 @@ func (u *ui) help() {
 		k("w") + " Compare selected records  ·  In comparison, " + k("1") + " Payloads  " + k("2") + " Metadata",
 		k("o") + " CSV columns  " + k("d") + " Delimiter  " + k("Alt+H") + " Header",
 		k("u") + " Protobuf schema  " + k("T") + " Protobuf type  ·  Choose Auto to match a Kafka header",
+		k("C") + " Toggle syntax colors in JSON and Protobuf text and trees",
 		k(string(copyValueKey)) + " Copy Raw Value  " + k(string(copyViewKey)) + " Copy View  " + k("s") + " Save value to file",
 		"In Scroll mode, " + k("←/→") + " Pan 8 columns  " + k("↑/↓") + " Scroll 4 lines",
 		k("Arrows/hjkl") + " Navigate payload text and trees  ·  h left, j down, k up, l right",
@@ -412,7 +413,7 @@ func (u *ui) help() {
 		"In Cursor and Selection, " + k("0") + " Line start  " + k("$") + " Line end",
 		"In Selection, " + k("Arrows/hjkl") + " Extend or shrink  " + k("Esc") + " Return to Cursor",
 		k("Shift+arrows") + " Extend selection  " + k("Ctrl+A") + " Select all  " + k("Ctrl+C") + " Copy selected text",
-		k("y") + " Yank and exit Selection  ·  In Scroll or Cursor, copy the selected text or the rendered view",
+		k("y") + " Copy and exit Selection  ·  In Scroll or Cursor, copy the selected text or the rendered view",
 		"In the tree, " + k("←/→") + " Collapse or expand nodes",
 		k("/") + " Search payload in Fullscreen  " + k("Enter") + " Return to payload  " + k("n") + " Next  " + k("p") + " Previous",
 		k("Alt+L") + " Load full if available  " + k("Enter") + " Confirm  " + k("Esc") + " Cancel",
@@ -444,7 +445,7 @@ func (u *ui) palette() {
 		add("Clear message buffer", 'l', u.clearBuffer)
 	}
 	if u.workspace == 2 && u.inspector != nil && u.pinned != nil {
-		d.addCopyCommands(list, u.inspector)
+		d.addPayloadCommands(list, u.inspector)
 	}
 	add("Change color theme", 't', u.theme)
 	add("Keyboard shortcuts", '?', u.help)
@@ -454,14 +455,21 @@ func (u *ui) palette() {
 func (p *payloadPane) commands() {
 	list := p.u.newList().ShowSecondaryText(false)
 	d := p.u.dialog("Payload Help & Commands", list, list)
-	d.addCopyCommands(list, p)
+	d.addPayloadCommands(list, p)
 	list.AddItem("Keyboard shortcuts", "", '?', func() { d.close(); p.u.help() })
 	d.hint(keyHint("Enter") + " Run selected command  " + keyHint("Esc") + " Back")
 }
 
-func (d *dialog) addCopyCommands(list *tview.List, p *payloadPane) {
+func (d *dialog) addPayloadCommands(list *tview.List, p *payloadPane) {
 	list.AddItem("Copy Raw Value", "", copyValueKey, func() { d.close(); p.copyValue() })
 	list.AddItem("Copy View", "", copyViewKey, func() { d.close(); p.copyView() })
+	if jsonColorMode(p.modeName) {
+		label := "Hide syntax colors"
+		if p.u.jsonColorsOff {
+			label = "Show syntax colors"
+		}
+		list.AddItem(label, "", 'C', func() { d.close(); p.toggleJSONColors() })
+	}
 }
 
 func (u *ui) theme() {

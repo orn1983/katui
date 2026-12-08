@@ -165,6 +165,7 @@ type payloadText struct {
 	cursor, anchor int
 	match          [2]int
 	dragging       bool
+	jsonColorsOff  bool
 	mode           payloadTextMode
 	modeChanged    func()
 	onSelect       func()
@@ -313,10 +314,13 @@ func (v *payloadText) Draw(screen tcell.Screen) {
 	selectionLow, selectionHigh := min(v.anchor, v.cursor), max(v.anchor, v.cursor)
 	for row := v.top; row < min(v.top+h, len(v.doc.lines)); row++ {
 		start, end := v.line(row)
-		colors := v.doc.longJSONLines[row]
-		if end-start <= columnCheckpointBytes {
-			if line := v.doc.formattedJSONLine(start, end); line != "" {
-				colors = colorJSONLine(context.Background(), line)
+		var colors jsonLineColors
+		if !v.jsonColorsOff {
+			colors = v.doc.longJSONLines[row]
+			if end-start <= columnCheckpointBytes {
+				if line := v.doc.formattedJSONLine(start, end); line != "" {
+					colors = colorJSONLine(context.Background(), line)
+				}
 			}
 		}
 		pos := v.doc.position(row, v.doc.text[start:end], v.left, true)

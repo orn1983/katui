@@ -77,6 +77,7 @@ func (u *ui) newPayloadPane(full, comparison bool, records []*storedRecord) *pay
 	}
 	p.viewer = newPayloadText(p.copyText)
 	p.nodeView = newPayloadText(p.copyText)
+	p.viewer.jsonColorsOff, p.nodeView.jsonColorsOff = u.jsonColorsOff, u.jsonColorsOff
 	p.nodeView.SetDrawFunc(func(screen tcell.Screen, x, y, w, h int) (int, int, int, int) {
 		if h < 2 {
 			return x, y, w, h
@@ -168,12 +169,20 @@ func (p *payloadPane) newTreeView() *tview.TreeView {
 
 func (p *payloadPane) updateNavigation() {
 	k := keyHint
+	colorsHint := ""
+	if jsonColorMode(p.modeName) {
+		state := "on"
+		if p.u.jsonColorsOff {
+			state = "off"
+		}
+		colorsHint = k("C") + " Colors " + state + "   "
+	}
 	schemaHint := ""
 	if protoMode(p.modeName) {
 		schemaHint = k("u") + " Schema editor → " + k("Alt+B") + " Browse files\n"
 	}
 	if p.tree.HasFocus() {
-		p.navigation.SetText(schemaHint + "[::b]Tree[-:-:-]  " + k("Arrows/hjkl") + " Navigate   " +
+		p.navigation.SetText(schemaHint + colorsHint + "[::b]Tree[-:-:-]  " + k("Arrows/hjkl") + " Navigate   " +
 			k("←/h") + " Collapse or parent   " + k("→/l") + " Expand or child")
 		return
 	}
@@ -192,8 +201,34 @@ func (p *payloadPane) updateNavigation() {
 	case payloadSelection:
 		line = "Selection · " + k("Arrows/hjkl") + " Extend  " + k("0/$") + " Line"
 	}
-	p.navigation.SetText(schemaHint + viewHint + line + "  " + k("y") + " Yank   " +
+	p.navigation.SetText(schemaHint + colorsHint + viewHint + line + "  " + k("y") + " Copy   " +
 		k("Alt+←/→") + " Pan 8  " + k("Ctrl+←/→") + " Pan half  " + k("Esc") + " Back")
+}
+
+func (p *payloadPane) toggleJSONColors() {
+	u := p.u
+	u.jsonColorsOff = !u.jsonColorsOff
+	if u.inspector != nil {
+		u.inspector.applyJSONColors()
+	}
+	for _, pane := range u.modalPayloads {
+		pane.applyJSONColors()
+	}
+	if err := u.prefs.saveJSONColors(u.jsonColorsOff); err != nil {
+		p.notice("Saving preferences: " + err.Error())
+	}
+}
+
+func (p *payloadPane) applyJSONColors() {
+	off := p.u.jsonColorsOff
+	p.viewer.jsonColorsOff, p.nodeView.jsonColorsOff = off, off
+	if root := p.tree.GetRoot(); root != nil {
+		root.Walk(func(w, _ *tview.TreeNode) bool {
+			w.SetColor(w.GetReference().(*payloadNode).treeColor(off))
+			return true
+		})
+	}
+	p.updateNavigation()
 }
 
 func (p *payloadPane) sizeViewerFooter(frame *tview.Flex, notice *tview.TextView) {
@@ -605,7 +640,7 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 			if !p.metadataTab {
 				p.viewer.setDocument(doc)
 				if result.tree != nil {
-					root := result.tree.treeWidget()
+					root := result.tree.treeWidget(p.u.jsonColorsOff)
 					p.tree.SetRoot(root).SetCurrentNode(root)
 					root.Expand()
 					p.showNode(result.tree)
@@ -631,38 +666,43 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 		go run()
 	}
 }
-func (n *payloadNode) treeWidget() *tview.TreeNode {
-	if n.widget == nil {
-		color := tview.Styles.PrimaryTextColor
+func (n *payloadNode) treeColor(off bool) tcell.Color {
+	if !off {
 		switch n.value.(type) {
 		case map[string]any, objectRange:
-			color = tcell.ColorLightSkyBlue
+			return jsonObjectColor
 		case []any:
-			color = tcell.ColorThistle
+			return jsonArrayColor
 		case string:
-			color = tcell.ColorPaleGreen
+			return jsonStringColor
 		case json.Number:
-			color = tcell.ColorWheat
+			return jsonNumberColor
 		case bool:
-			color = tcell.ColorLightSalmon
+			return jsonBoolColor
 		case nil:
 			if len(n.children) == 0 {
-				color = tcell.ColorSilver
+				return jsonNullColor
 			}
 		}
+	}
+	return tview.Styles.PrimaryTextColor
+}
+
+func (n *payloadNode) treeWidget(colorsOff bool) *tview.TreeNode {
+	if n.widget == nil {
 		label := tview.Escape(shortened(safe(n.label, false), 240))
-		n.widget = tview.NewTreeNode(label).SetColor(color).SetReference(n).SetExpanded(false)
+		n.widget = tview.NewTreeNode(label).SetColor(n.treeColor(colorsOff)).SetReference(n).SetExpanded(false)
 	}
 	return n.widget
 }
 
 func (p *payloadPane) materialize(n *payloadNode) {
-	w := n.treeWidget()
+	w := n.treeWidget(p.u.jsonColorsOff)
 	if len(w.GetChildren()) == 0 {
 		for _, child := range n.childNodes() {
 			child.widgetDepth = n.widgetDepth + 1
 			p.deepestWidget = max(p.deepestWidget, child.widgetDepth)
-			w.AddChild(child.treeWidget())
+			w.AddChild(child.treeWidget(p.u.jsonColorsOff))
 		}
 	}
 }
@@ -922,6 +962,11 @@ func (p *payloadPane) shortcut(key rune) bool {
 	switch key {
 	case 'm':
 		action = p.chooseFormat
+	case 'C':
+		if !jsonColorMode(p.modeName) {
+			return false
+		}
+		action = p.toggleJSONColors
 	case 'd':
 		if !csvMode(p.modeName) {
 			return false

@@ -122,6 +122,8 @@ func TestFormattedJSONColorsWhilePanningAndCopying(t *testing.T) {
 		}
 	}
 	check(tcell.ColorPaleGreen, tcell.ColorDefault)
+	view.jsonColorsOff = true
+	check(tcell.ColorDefault, tcell.ColorDefault)
 	at := view.offsetAt(1, 0)
 	view.match = [2]int{at, at + len("é")}
 	check(tcell.ColorBlack, tcell.ColorYellow)
@@ -131,6 +133,10 @@ func TestFormattedJSONColorsWhilePanningAndCopying(t *testing.T) {
 	if copied != "é" {
 		t.Fatalf("copied %q from colored text", copied)
 	}
+	view.match = [2]int{}
+	view.anchor = view.cursor
+	view.jsonColorsOff = false
+	check(tcell.ColorPaleGreen, tcell.ColorDefault)
 }
 
 func TestRenderTextKeepsUTF8AndHonorsBudget(t *testing.T) {

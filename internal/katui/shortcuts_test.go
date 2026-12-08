@@ -197,7 +197,16 @@ func TestMessageNavigationEntersPayloadBeforeFormatControls(t *testing.T) {
 	clusterKey(t, screen, tcell.KeyRune, '?', tcell.ModShift)
 	wait("? did not open Fullscreen commands", func() bool {
 		list, ok := u.app.GetFocus().(*tview.List)
-		return ok && u.modalDepth == 2 && list.GetItemCount() == 3
+		if !ok || u.modalDepth != 2 {
+			return false
+		}
+		for i := range list.GetItemCount() {
+			label, _ := list.GetItemText(i)
+			if label == "Hide syntax colors" {
+				return true
+			}
+		}
+		return false
 	})
 	clusterKey(t, screen, tcell.KeyRune, '?', tcell.ModShift)
 	wait("the keyboard reference did not open from Fullscreen commands", func() bool {
@@ -206,7 +215,8 @@ func TestMessageNavigationEntersPayloadBeforeFormatControls(t *testing.T) {
 			return false
 		}
 		help := view.GetText(true)
-		return strings.HasPrefix(help, "Navigation") && strings.Contains(help, "Arrows/hjkl") && strings.Contains(help, "Copy Raw Value")
+		return strings.HasPrefix(help, "Navigation") && strings.Contains(help, "Arrows/hjkl") &&
+			strings.Contains(help, "Copy Raw Value") && strings.Contains(help, "Copy and exit Selection")
 	})
 	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
 	wait("closing the keyboard reference did not return to Fullscreen", func() bool { return u.modalDepth == 1 })

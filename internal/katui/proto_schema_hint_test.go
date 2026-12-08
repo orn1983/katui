@@ -157,6 +157,24 @@ message Dispatch { string destination = 1; }`
 				return !pane.rendering && u.profile(topic).protoOverride == "" &&
 					strings.Contains(pane.result.text, `"destination": "Harbor"`)
 			})
+			clusterKey(t, screen, tcell.KeyRune, 'C', tcell.ModShift)
+			waitKeyboardState(t, u, "C did not turn off colors in Protobuf JSON", func() bool {
+				return pane.viewer.jsonColorsOff && strings.Contains(pane.navigation.GetText(true), "Colors off")
+			})
+			if view != "comparison" {
+				u.post(func() { pane.changeMode("proto-tree") })
+				waitKeyboardState(t, u, "Protobuf tree did not inherit the saved color setting", func() bool {
+					if pane.rendering || !pane.showingTree() {
+						return false
+					}
+					children := pane.tree.GetRoot().GetChildren()
+					return len(children) == 1 && children[0].GetColor() == tview.Styles.PrimaryTextColor
+				})
+				clusterKey(t, screen, tcell.KeyRune, 'C', tcell.ModShift)
+				waitKeyboardState(t, u, "Protobuf tree did not restore the string color", func() bool {
+					return pane.tree.GetRoot().GetChildren()[0].GetColor() == tcell.ColorPaleGreen
+				})
+			}
 			u.post(func() {
 				saved := u.prefs.file.Clusters[u.prefs.cluster].Topics[topic].Protobuf
 				if saved == nil || saved.Message != "parcel.Audit" {

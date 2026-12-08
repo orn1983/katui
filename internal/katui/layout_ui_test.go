@@ -229,6 +229,19 @@ func TestTreeDividerInSplitAndFullscreen(t *testing.T) {
 	u.post(func() { p = u.fullscreenRecord() })
 	checkDivider()
 	checkTreeFocus()
+	clusterKey(t, screen, tcell.KeyRune, 'C', tcell.ModShift)
+	waitKeyboardState(t, u, "turning colors off changed the tree or missed an open pane", func() bool {
+		root, node := p.tree.GetRoot(), p.tree.GetCurrentNode()
+		return u.inspector.nodeView.jsonColorsOff && p.nodeView.jsonColorsOff && p.viewer.jsonColorsOff &&
+			root.IsExpanded() && strings.HasPrefix(node.GetText(), "order ") &&
+			node.GetColor() == tview.Styles.PrimaryTextColor &&
+			strings.Contains(p.navigation.GetText(true), "Colors off")
+	})
+	clusterKey(t, screen, tcell.KeyRune, 'C', tcell.ModShift)
+	waitKeyboardState(t, u, "turning colors on did not restore the tree palette", func() bool {
+		return !p.nodeView.jsonColorsOff && p.tree.GetCurrentNode().GetColor() == tcell.ColorLightSkyBlue &&
+			strings.Contains(p.navigation.GetText(true), "Colors on")
+	})
 	checkFooter := func(legendRows, noticeRows int) {
 		t.Helper()
 		waitKeyboardState(t, u, "viewer legend was not directly above the buttons", func() bool {

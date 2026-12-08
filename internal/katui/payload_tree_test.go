@@ -73,7 +73,7 @@ func TestTreeShowsTypeColorsAndLiteralText(t *testing.T) {
 	colors := []tcell.Color{tcell.ColorLightSkyBlue, tcell.ColorThistle, tcell.ColorPaleGreen,
 		tcell.ColorWheat, tcell.ColorLightSalmon, tcell.ColorSilver}
 	root, _ := buildTree(t.Context(), "Record", nodes, true)
-	pane := &payloadPane{}
+	pane := &payloadPane{u: &ui{}}
 	tree := pane.newTreeView().SetChangedFunc(nil)
 	pane.materialize(root)
 	tree.SetRoot(root.widget.Expand()).SetCurrentNode(root.widget)
@@ -110,10 +110,10 @@ func TestDeepFullTreeVisibleAfterResize(t *testing.T) {
 	if limited {
 		t.Fatal("full tree was limited")
 	}
-	pane := &payloadPane{}
+	pane := &payloadPane{u: &ui{}}
 	tree := pane.newTreeView()
 	tree.SetChangedFunc(nil) // Isolate rendering from the asynchronous node text view.
-	tree.SetRoot(root.treeWidget())
+	tree.SetRoot(root.treeWidget(false))
 	n := root
 	for {
 		pane.materialize(n)

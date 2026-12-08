@@ -52,3 +52,25 @@ func TestPreferencesSaveAfterRepair(t *testing.T) {
 		t.Fatalf("unrelated profile = %+v", other)
 	}
 }
+
+func TestJSONColorsPersistAcrossClusters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inspectors.json")
+	prefs := loadPreferences(path, "first")
+	if err := prefs.save("events", profile{Mode: "tree"}, "mode"); err != nil {
+		t.Fatal(err)
+	}
+	other := loadPreferences(path, "second")
+	if other.err != nil || other.file.JSONColorsOff {
+		t.Fatalf("colors should default to on: %+v", other)
+	}
+	if err := other.saveJSONColors(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := prefs.save("events", profile{Mode: "pretty"}, "mode"); err != nil {
+		t.Fatal(err)
+	}
+	saved := loadPreferences(path, "first")
+	if saved.err != nil || !saved.file.JSONColorsOff || saved.file.Clusters["first"].Topics["events"].Mode != "pretty" {
+		t.Fatalf("saving a format overwrote the color setting: %+v", saved)
+	}
+}

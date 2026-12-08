@@ -7,6 +7,20 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
+const (
+	jsonObjectColor = tcell.ColorLightSkyBlue
+	jsonArrayColor  = tcell.ColorThistle
+	jsonStringColor = tcell.ColorPaleGreen
+	jsonNumberColor = tcell.ColorWheat
+	jsonBoolColor   = tcell.ColorLightSalmon
+	jsonNullColor   = tcell.ColorSilver
+)
+
+func jsonColorMode(mode string) bool {
+	mode = textMode(mode)
+	return mode == "pretty" || mode == "proto-pretty"
+}
+
 // The ranges identify successfully formatted JSON within the displayed text.
 // A comparison can also contain record labels and undecodable raw payloads.
 type payloadJSONRange struct{ start, end int }
@@ -33,8 +47,8 @@ func (colors jsonLineColors) at(offset int) tcell.Color {
 func colorJSONLine(ctx context.Context, line string) jsonLineColors {
 	start := len(line) - len(strings.TrimLeft(line, " \t"))
 	first := jsonTokenColor(ctx, line, start)
-	if first.color == tcell.ColorPaleGreen && first.end < len(line) && line[first.end] == ':' {
-		first.color = tcell.ColorLightSkyBlue
+	if first.color == jsonStringColor && first.end < len(line) && line[first.end] == ':' {
+		first.color = jsonObjectColor
 		value := len(line) - len(strings.TrimLeft(line[first.end+1:], " \t"))
 		return jsonLineColors{first, jsonTokenColor(ctx, line, value)}
 	}
@@ -50,26 +64,26 @@ func jsonTokenColor(ctx context.Context, line string, start int) jsonColorSpan {
 	var color tcell.Color
 	switch text[0] {
 	case '"':
-		color = tcell.ColorPaleGreen
+		color = jsonStringColor
 		size = quotedJSONLength(ctx, text)
 	case '{', '}':
-		color = tcell.ColorLightSkyBlue
+		color = jsonObjectColor
 		if strings.HasPrefix(text, "{}") {
 			size = 2
 		}
 	case '[', ']':
-		color = tcell.ColorThistle
+		color = jsonArrayColor
 		if strings.HasPrefix(text, "[]") {
 			size = 2
 		}
 	case 't':
-		color, size = tcell.ColorLightSalmon, len("true")
+		color, size = jsonBoolColor, len("true")
 	case 'f':
-		color, size = tcell.ColorLightSalmon, len("false")
+		color, size = jsonBoolColor, len("false")
 	case 'n':
-		color, size = tcell.ColorSilver, len("null")
+		color, size = jsonNullColor, len("null")
 	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
-		color = tcell.ColorWheat
+		color = jsonNumberColor
 		size = strings.IndexAny(text, " \t\r,]}\\")
 		if size < 0 {
 			size = len(text)

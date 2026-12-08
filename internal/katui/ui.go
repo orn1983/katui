@@ -98,6 +98,7 @@ type ui struct {
 	retry                          map[string]time.Duration
 	errors                         map[string]string
 	prefs                          preferences
+	jsonColorsOff                  bool
 	sessionProfiles                map[string]profile
 	readers                        map[string]consumeOptions
 	reader                         *readerSession
@@ -161,6 +162,7 @@ func newUI(ctx context.Context, b *broker) *ui {
 	if len(b.brokers) != 0 {
 		u.loadCache()
 		u.prefs = loadPreferences(expandHome(b.inspector), b.cluster)
+		u.jsonColorsOff = u.prefs.file.JSONColorsOff
 		u.message = errorText(u.prefs.err)
 	}
 	return u

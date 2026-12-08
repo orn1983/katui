@@ -32,8 +32,9 @@ type topicProfiles struct {
 	Topics map[string]profile `json:"topics"`
 }
 type preferenceFile struct {
-	Version  int                      `json:"version"`
-	Clusters map[string]topicProfiles `json:"clusters"`
+	Version       int                      `json:"version"`
+	Clusters      map[string]topicProfiles `json:"clusters"`
+	JSONColorsOff bool                     `json:"json_colors_off,omitempty"`
 }
 type preferences struct {
 	path, cluster string
@@ -139,6 +140,19 @@ func (p *preferences) save(topic string, value profile, field string) error {
 	}
 	cluster.Topics[topic] = persisted
 	current.file.Clusters[p.cluster] = cluster
+	return p.write(current)
+}
+
+func (p *preferences) saveJSONColors(off bool) error {
+	current := loadPreferences(p.path, p.cluster)
+	if current.err != nil {
+		return current.err
+	}
+	current.file.JSONColorsOff = off
+	return p.write(current)
+}
+
+func (p *preferences) write(current preferences) error {
 	data, err := json.MarshalIndent(current.file, "", "  ")
 	if err != nil {
 		return err

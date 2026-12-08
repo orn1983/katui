@@ -208,11 +208,12 @@ func TestPayloadTextSelectsWithKeyboardAndMouse(t *testing.T) {
 	key := func(k tcell.Key, mod tcell.ModMask) {
 		view.InputHandler()(tcell.NewEventKey(k, 0, mod), nil)
 	}
+	copySelection := func() { view.InputHandler()(tcell.NewEventKey(tcell.KeyRune, 'y', 0), nil) }
 	key(tcell.KeyHome, 0)
 	for range 4 {
 		key(tcell.KeyRight, tcell.ModShift)
 	}
-	key(tcell.KeyCtrlC, tcell.ModCtrl)
+	copySelection()
 	if copied != "abcé" {
 		t.Fatalf("keyboard selection: copied %q", copied)
 	}
@@ -222,12 +223,12 @@ func TestPayloadTextSelectsWithKeyboardAndMouse(t *testing.T) {
 	mouse(0, 1, tview.MouseLeftDown, tcell.Button1)
 	mouse(6, 1, tview.MouseMove, tcell.Button1)
 	mouse(6, 1, tview.MouseLeftUp, tcell.ButtonNone)
-	key(tcell.KeyCtrlC, tcell.ModCtrl)
+	copySelection()
 	if copied != "second" {
 		t.Fatalf("mouse selection: copied %q", copied)
 	}
 	key(tcell.KeyCtrlA, tcell.ModCtrl)
-	key(tcell.KeyCtrlC, tcell.ModCtrl)
+	copySelection()
 	if copied != doc.text {
 		t.Fatalf("select all: copied %q", copied)
 	}
@@ -248,7 +249,7 @@ func TestSelectionMovesByWholeCharacters(t *testing.T) {
 	key(tcell.NewEventKey(tcell.KeyRune, ' ', 0), nil)
 	key(tcell.NewEventKey(tcell.KeyRune, 'v', 0), nil)
 	key(tcell.NewEventKey(tcell.KeyRight, 0, 0), nil)
-	key(tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModCtrl), nil)
+	key(tcell.NewEventKey(tcell.KeyRune, 'y', 0), nil)
 	if copied != "e\u0301" {
 		t.Fatalf("selecting one character copied %q", copied)
 	}
@@ -491,6 +492,7 @@ func TestPayloadTextPansWithoutChangingSelection(t *testing.T) {
 	key := func(k tcell.Key, mod tcell.ModMask) {
 		view.InputHandler()(tcell.NewEventKey(k, 0, mod), nil)
 	}
+	copySelection := func() { view.InputHandler()(tcell.NewEventKey(tcell.KeyRune, 'y', 0), nil) }
 	key(tcell.KeyRight, tcell.ModAlt)
 	if view.left != 8 || view.cursor != 0 || view.anchor != view.cursor {
 		t.Fatal("Alt+Right did not pan eight columns while keeping the unselected cursor")
@@ -516,7 +518,7 @@ func TestPayloadTextPansWithoutChangingSelection(t *testing.T) {
 	if char, _, _, _ := screen.GetContent(0, 1); char != '8' || view.left != 28 {
 		t.Fatalf("drawing snapped back or drew the wrong column: %q at left=%d", char, view.left)
 	}
-	key(tcell.KeyCtrlC, tcell.ModCtrl)
+	copySelection()
 	if copied != "12" {
 		t.Fatalf("copy after pan returned %q", copied)
 	}
@@ -556,13 +558,13 @@ func TestPayloadTextPansWithoutChangingSelection(t *testing.T) {
 	mouse(3, tview.MouseMove, tcell.Button1)
 	mouse(3, tview.MouseLeftUp, tcell.ButtonNone)
 	key(tcell.KeyLeft, tcell.ModShift)
-	key(tcell.KeyCtrlC, tcell.ModCtrl)
+	copySelection()
 	if copied != "89" {
 		t.Fatalf("mouse selection and Shift+Left after pan copied %q", copied)
 	}
 	key(tcell.KeyCtrlA, tcell.ModCtrl)
 	key(tcell.KeyLeft, tcell.ModAlt)
-	key(tcell.KeyCtrlC, tcell.ModCtrl)
+	copySelection()
 	if copied != doc.text {
 		t.Fatal("pan changed the Select All region")
 	}

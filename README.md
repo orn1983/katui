@@ -63,6 +63,8 @@ Omit fields you do not use. By default, a native JSON configuration adds `ca_fil
 
 Press `1` for Topics, `2` for Consumer Groups, `3` for Messages, `4` for Clusters, and `5` for ACLs on the connected cluster. Use `/` to search, Enter to open, Esc to go back, and Tab to move focus. Press `?` for commands and `?` again for keyboard shortcuts. In Clusters, Enter connects, `e` edits a profile, and `n` starts a new connection.
 
+Press `q` to quit with confirmation or Ctrl+C to interrupt and exit.
+
 ### Check topic replication
 
 **ISR/Replicas** totals in-sync replicas across a topic. **Affected P** counts partitions missing a replica or leader. Yellow means one replica is missing on at least one partition. Red means a partition has no leader, no in-sync replica, or at least two missing replicas. Open the topic to see which partition needs attention. A `?` marks incomplete metadata, `≥` gives a lower bound on affected partitions, and `stale` marks the last known observation.
@@ -128,7 +130,7 @@ An import folder is optional. Katui searches beside the selected `.proto` and su
 
 The split inspector previews the first 64 KiB. Press `z` for Fullscreen, where you can expand and search the entire JSON tree, including collapsed branches. Fullscreen starts with an 8 MiB structured-input budget and a 32 MiB rendered-output budget. If the payload exceeds either, press Alt+L and Enter to load the retained value using available memory. Use `--structured-input-mib` and `--rendered-output-mib` to change the initial budgets. CSV displays up to 50,000 rows and 256 columns.
 
-Use `--payload-storage-mib` to change the 128 MiB temporary storage quota. **Preview only** identifies a record whose complete value could not be retained. For text selection, drag with the mouse or press Space for Cursor mode, then `v` and the arrows to extend a selection. Ctrl+C copies the selected text. When using the terminal clipboard over SSH, use `s` to save values larger than 64 KiB.
+Use `--payload-storage-mib` to change the 128 MiB temporary storage quota. **Preview only** identifies a record whose complete value could not be retained. For text selection, drag with the mouse or press Space for Cursor mode, then `v` and the arrows to extend a selection. Press `y` to copy the selected text. When using the terminal clipboard over SSH, use `s` to save values larger than 64 KiB.
 
 Alt+Left/Right pans eight columns. Ctrl+Left/Right pans half a viewport. In Cursor mode, `0` and `$` jump to the beginning and end of a line. Selecting text pins the current record while new messages arrive. Press `f` to follow again.
 

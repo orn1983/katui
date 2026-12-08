@@ -2,6 +2,7 @@ package katui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestInternalTopicsToggleNamesNextAction(t *testing.T) {
 	}
 }
 
-func TestUIUpdatesAndModalCopy(t *testing.T) {
+func TestUIUpdatesAndInterruptFromModal(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	u := newUI(ctx, &broker{options: options{noCache: true, interval: time.Second}})
@@ -37,19 +38,11 @@ func TestUIUpdatesAndModalCopy(t *testing.T) {
 	stopped := make(chan error, 1)
 	go func() { stopped <- u.run() }()
 
-	clipboardKey := make(chan struct{}, 1)
 	posted := make(chan bool, 1)
 	go func() {
 		posted <- u.post(func() {
-			text := tview.NewTextView()
-			dialog := u.dialog("Payload", text, text)
-			dialog.keymap(func(event *tcell.EventKey) bool {
-				if event.Key() == tcell.KeyCtrlC {
-					clipboardKey <- struct{}{}
-					return true
-				}
-				return false
-			})
+			input := tview.NewInputField()
+			u.dialog("Input", input, input)
 		})
 	}()
 	select {
@@ -64,21 +57,12 @@ func TestUIUpdatesAndModalCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case <-clipboardKey:
 	case err := <-stopped:
-		t.Fatalf("Ctrl+C stopped the app while the modal was open: %v", err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Ctrl+C did not reach the modal")
-	}
-
-	cancel()
-	select {
-	case err := <-stopped:
-		if err != nil {
-			t.Fatal(err)
+		if !errors.Is(err, errInterrupted) {
+			t.Fatalf("Ctrl+C in a modal returned %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("the UI did not stop on cancellation")
+		t.Fatal("Ctrl+C did not exit the UI with a modal open")
 	}
 	go func() {
 		posted <- u.post(func() { t.Error("an update ran after UI shutdown") })

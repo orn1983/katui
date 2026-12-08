@@ -198,7 +198,7 @@ func (u *ui) run() error {
 			u.focus(u.mainPane())
 		}
 	})
-	u.table = tview.NewTable().SetFixed(1, 0).SetSelectable(true, false)
+	u.table = newRowTable(1)
 	u.table.SetSelectedStyle(tcell.StyleDefault.Foreground(tcell.ColorBlack).Background(u.accent).Bold(true))
 	u.table.SetSelectionChangedFunc(func(row, _ int) { u.selectRow(row) })
 	u.table.SetSelectedFunc(func(row, _ int) {
@@ -466,6 +466,22 @@ func (u *ui) back() {
 	}
 }
 
+func newRowTable(headers int) *tview.Table {
+	table := tview.NewTable().SetFixed(headers, 0)
+	table.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		if action == tview.MouseLeftClick && table.InRect(event.Position()) {
+			row, col := table.CellAt(event.Position())
+			// tview can record negative indices for blank space and then
+			// loop searching for a selectable cell on the next keypress.
+			if row < headers || col < 0 {
+				return tview.MouseConsumed, nil
+			}
+		}
+		return action, event
+	})
+	return table
+}
+
 func (u *ui) viewerKeys(event *tcell.EventKey, table *tview.Table, view *tview.TextView) *tcell.EventKey {
 	switch shortcutRune(event) {
 	case 'j':
@@ -514,6 +530,11 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 		u.applyUpdates()
 		return nil
 	}
+	if ev.Key() == tcell.KeyCtrlC {
+		u.interrupted = true
+		u.app.Stop()
+		return nil
+	}
 	if alt(ev) == 'q' {
 		u.quit()
 		return nil
@@ -548,11 +569,6 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 			return tcell.NewEventKey(tcell.KeyRight, 0, ev.Modifiers())
 		}
 	}
-	if ev.Key() == tcell.KeyCtrlC {
-		if _, ok := u.app.GetFocus().(*payloadText); ok {
-			return tcell.NewEventKey(ev.Key(), ev.Rune(), ev.Modifiers())
-		}
-	}
 	if ev.Key() == tcell.KeyEscape && u.modalDepth == 0 {
 		if u.workspace == 2 && u.tableZoom {
 			if u.search.HasFocus() {
@@ -566,28 +582,8 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 			return nil
 		}
 	}
-	if u.modalDepth == 0 && u.connectionPending() {
-		switch {
-		case ev.Key() == tcell.KeyEscape:
-			u.cancelConnection()
-			return nil
-		case ev.Key() == tcell.KeyCtrlC:
-			u.interrupted = true
-			u.app.Stop()
-			return nil
-		}
-	}
-	if ev.Key() == tcell.KeyCtrlC {
-		switch {
-		case u.modalDepth > 0 || u.search.HasFocus():
-			// tview stops the app when the capture returns the original Ctrl+C.
-			return tcell.NewEventKey(ev.Key(), ev.Rune(), ev.Modifiers())
-		case u.workspace == 2 && u.inspector != nil && u.inspector.root.HasFocus():
-			u.say("Focus payload text to copy a selection")
-		default:
-			u.interrupted = true
-			u.app.Stop()
-		}
+	if u.modalDepth == 0 && ev.Key() == tcell.KeyEscape && u.connectionPending() {
+		u.cancelConnection()
 		return nil
 	}
 	if u.modalDepth > 0 {
@@ -1013,6 +1009,7 @@ func (u *ui) renderTable(header []string, width []int, rows []tableRow) {
 	}
 	u.table.SetContent(u.tableContent)
 	u.rows = rows
+	u.table.SetSelectable(len(rows) > 0, false)
 	if len(rows) > 0 {
 		loc.selected = rows[row].id
 		loc.row = row

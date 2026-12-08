@@ -194,11 +194,6 @@ func (u *ui) showClusters() {
 		d.hint(idleHint)
 	}
 	d.keymap(func(e *tcell.EventKey) bool {
-		if e.Key() == tcell.KeyCtrlC && starting {
-			u.interrupted = true
-			u.app.Stop()
-			return true
-		}
 		if picker.cancelAttempt != nil {
 			return true
 		}
@@ -313,10 +308,6 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 		title += " · " + name
 	}
 	d := u.dialog(title, form, form)
-	stop := func() {
-		d.closed = true
-		u.app.Stop()
-	}
 	if starting && u.modalDepth == 1 {
 		d.cancel = u.quit
 	}
@@ -572,11 +563,6 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 		'm': mechanism.GetLabel(), 'u': username.GetLabel(), 'p': passwordLabel,
 	}
 	d.keymap(func(e *tcell.EventKey) bool {
-		if e.Key() == tcell.KeyCtrlC {
-			u.interrupted = true
-			stop()
-			return true
-		}
 		if checking {
 			if shortcutRune(e) == 'q' {
 				u.quit()

@@ -2,12 +2,14 @@ package katui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
@@ -17,7 +19,7 @@ func (u *ui) showACLs() {
 	}
 	search := tview.NewInputField().SetLabel(buttonLabel("Filter", "/") + " ").
 		SetPlaceholder("Principal, resource, operation…")
-	table := tview.NewTable().SetFixed(1, 0).SetSelectable(true, false)
+	table := newRowTable(1)
 	table.SetSelectedStyle(tcell.StyleDefault.Foreground(tcell.ColorBlack).Background(u.accent).Bold(true))
 	body := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(search, 1, 0, false).AddItem(table, 0, 1, true)
 	target := u.b.profileName
@@ -39,9 +41,21 @@ func (u *ui) showACLs() {
 	var add, edit, remove, reload *tview.Button
 	updateButtons := func() {
 		_, ok := selected()
-		add.SetDisabled(busy || !loaded)
-		edit.SetDisabled(busy || !loaded || !ok)
-		remove.SetDisabled(busy || !loaded || !ok)
+		for _, action := range []struct {
+			button     *tview.Button
+			label, key string
+			disabled   bool
+		}{
+			{add, "New ACL", "n", busy || !loaded},
+			{edit, "Edit", "e", busy || !loaded || !ok},
+			{remove, "Delete", "d", busy || !loaded || !ok},
+		} {
+			label := action.label
+			if !action.disabled {
+				label = buttonLabel(label, action.key)
+			}
+			action.button.SetDisabled(action.disabled).SetLabel(label)
+		}
 		reload.SetDisabled(busy)
 	}
 	draw := func() {
@@ -84,7 +98,7 @@ func (u *ui) showACLs() {
 				table.SetCell(len(visible), col, cell)
 			}
 		}
-		table.Select(min(row, len(visible)), 0).SetOffset(top, left)
+		table.SetSelectable(len(visible) > 0, false).Select(min(row, len(visible)), 0).SetOffset(top, left)
 		updateButtons()
 		if loaded && !busy {
 			switch {
@@ -116,7 +130,10 @@ func (u *ui) showACLs() {
 				busy, loaded = false, err == nil
 				all = rows
 				draw()
-				if err != nil {
+				switch {
+				case errors.Is(err, kerr.SecurityDisabled):
+					d.say("Kafka has no authorizer configured. ACLs are unavailable on this cluster. Press Esc to go back.")
+				case err != nil:
 					d.say("Reading ACLs: " + err.Error())
 				}
 			})
@@ -150,9 +167,10 @@ func (u *ui) showACLs() {
 			u.adminReview(plan, refresh)
 		})
 	}
-	add = d.button("New ACL", "n", func() { u.aclEditor(aclBinding{}, refresh) })
-	edit = d.button("Edit", "e", editSelected)
-	remove = d.button("Delete", "d", deleteSelected)
+	disabledStyle := tcell.StyleDefault.Foreground(tcell.ColorGray).Background(tcell.ColorBlack)
+	add = d.button("New ACL", "n", func() { u.aclEditor(aclBinding{}, refresh) }).SetDisabledStyle(disabledStyle)
+	edit = d.button("Edit", "e", editSelected).SetDisabledStyle(disabledStyle)
+	remove = d.button("Delete", "d", deleteSelected).SetDisabledStyle(disabledStyle)
 	reload = d.button("Refresh", "r", refresh)
 	d.button("Back", "Esc", d.close)
 

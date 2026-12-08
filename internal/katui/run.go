@@ -80,7 +80,7 @@ func run(ctx context.Context, args []string) error {
 		u := newUI(ctx, b)
 		screen, err := tcell.NewScreen()
 		if err == nil {
-			err = u.runOnScreen(screen)
+			err = u.runOnScreen(screen, os.Stdin)
 		}
 		b.close()
 		if err != nil || u.nextBroker == nil {

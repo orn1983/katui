@@ -200,7 +200,7 @@ type partitionSelector struct {
 }
 
 func newPartitionSelector(u *ui) *partitionSelector {
-	s := &partitionSelector{list: tview.NewTable().SetSelectable(true, false), checked: map[partKey]bool{}}
+	s := &partitionSelector{list: newRowTable(0), checked: map[partKey]bool{}}
 	s.list.SetBorder(true).SetTitle(" Partitions · " + keyHint("Alt+P") + " · " + keyHint("Space") + " ")
 	s.list.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey {
 		if e.Key() == tcell.KeyRune && e.Rune() == ' ' {
@@ -248,7 +248,7 @@ func (s *partitionSelector) draw() {
 		}
 		s.list.SetCell(i, 0, tview.NewTableCell(state).SetTextColor(color)).SetCell(i, 1, tview.NewTableCell(tview.Escape(safe(id.String(), false))))
 	}
-	s.list.Select(max(0, min(row, len(s.ids)-1)), col).SetOffset(top, left)
+	s.list.SetSelectable(len(s.ids) > 0, false).Select(max(0, min(row, len(s.ids)-1)), col).SetOffset(top, left)
 	if s.changed != nil {
 		s.changed()
 	}

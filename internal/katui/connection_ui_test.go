@@ -44,7 +44,7 @@ func startClusterUIWithScreen(t *testing.T, profiles map[string]connectionProfil
 	done := make(chan struct{})
 	var runErr error
 	go func() {
-		runErr = u.runOnScreen(screen)
+		runErr = u.runOnScreen(screen, nil)
 		close(done)
 	}()
 	t.Cleanup(func() {

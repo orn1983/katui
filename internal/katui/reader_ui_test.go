@@ -307,7 +307,7 @@ func TestInspectorSelectionKeepsOriginalRecord(t *testing.T) {
 					}
 				}
 			}
-			clusterKey(t, screen, tcell.KeyCtrlC, 0, tcell.ModCtrl)
+			clusterKey(t, screen, tcell.KeyRune, 'y', 0)
 			select {
 			case copied := <-screen.copied:
 				if copied != tc.want {

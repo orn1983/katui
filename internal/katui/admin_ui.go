@@ -44,7 +44,7 @@ func (u *ui) topicForm(topic, initial string) {
 	key := field(form, buttonLabel("Setting key", "Alt+K"), "")
 	value := field(form, buttonLabel("Setting value", "Alt+V"), "")
 	search := tview.NewInputField().SetLabel(buttonLabel("Filter settings", "Alt+F") + " ")
-	table := tview.NewTable().SetFixed(1, 0).SetSelectable(true, false)
+	table := newRowTable(1)
 	table.SetBorder(true).SetTitle(" " + buttonLabel("Current settings", "Alt+B") + " ")
 	stagedText := tview.NewTextView().SetScrollable(true).SetWrap(false)
 	stagedText.SetBorder(true).SetTitle(" Staged settings ")
@@ -142,7 +142,7 @@ func (u *ui) topicForm(topic, initial string) {
 				table.SetCell(i, j, tableCell(text, widths[j]))
 			}
 		}
-		table.Select(active, col).SetOffset(top, left)
+		table.SetSelectable(len(visible) > 0, false).Select(min(active, len(visible)), col).SetOffset(top, left)
 	}
 	search.SetChangedFunc(func(string) { drawSettings() })
 	search.SetDoneFunc(func(e tcell.Key) {

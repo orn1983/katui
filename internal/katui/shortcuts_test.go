@@ -95,7 +95,7 @@ func TestMessageNavigationEntersPayloadBeforeFormatControls(t *testing.T) {
 	wait("Space did not enter Cursor mode and pin the current record", func() bool {
 		return p.viewer.mode == payloadCursor && p.viewer.cursor == 1 && p.viewer.anchor == 1 && !u.followLatest
 	})
-	clusterKey(t, screen, tcell.KeyRune, 'y', 0)
+	clusterKey(t, screen, tcell.KeyRune, copyViewKey, 0)
 	checkClipboard(value)
 	clusterKey(t, screen, tcell.KeyRune, 'h', 0)
 	wait("h did not move the cursor left", func() bool { return p.viewer.cursor == 0 && p.viewer.anchor == 0 })
@@ -160,7 +160,7 @@ func TestMessageNavigationEntersPayloadBeforeFormatControls(t *testing.T) {
 	if rendered == value {
 		t.Fatal("formatted view should differ from the original value")
 	}
-	clusterKey(t, screen, tcell.KeyRune, 'y', 0)
+	clusterKey(t, screen, tcell.KeyRune, copyViewKey, 0)
 	checkClipboard(rendered)
 	clusterKey(t, screen, tcell.KeyRight, 0, tcell.ModShift)
 	wait("Shift+Right did not select part of the formatted view", func() bool {

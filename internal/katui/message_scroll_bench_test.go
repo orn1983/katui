@@ -27,7 +27,7 @@ func BenchmarkBufferedMessageScroll(b *testing.B) {
 
 			screen := tcell.NewSimulationScreen("UTF-8")
 			exit := make(chan error, 1)
-			go func() { exit <- u.runOnScreen(screen) }()
+			go func() { exit <- u.runOnScreen(screen, nil) }()
 			defer func() {
 				u.app.Stop()
 				if err := <-exit; err != nil {

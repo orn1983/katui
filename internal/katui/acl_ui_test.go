@@ -6,8 +6,51 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/twmb/franz-go/pkg/kfake"
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
+
+func TestACLBrowserRemainsResponsiveWithoutAuthorizer(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(1))
+	t.Cleanup(cluster.Close)
+	u, screen, _ := startClusterUI(t, nil, "-b", cluster.ListenAddrs()[0])
+	u.post(func() { screen.SetSize(160, 42) })
+	clusterKey(t, screen, tcell.KeyRune, '5', 0)
+	var x, y int
+	waitKeyboardState(t, u, "ACL browser did not show the missing authorizer", func() bool {
+		table, ok := u.app.GetFocus().(*tview.Table)
+		if !ok || u.modalDepth != 1 {
+			return false
+		}
+		rows, _ := table.GetSelectable()
+		if rows || table.GetRowCount() != 1 {
+			return false
+		}
+		tx, ty, tw, th := table.GetRect()
+		if tw < 10 || th < 5 {
+			return false
+		}
+		cells, width, _ := screen.GetContents()
+		var status strings.Builder
+		for _, cell := range cells[(ty+th)*width : (ty+th+1)*width] {
+			status.WriteString(string(cell.Runes))
+		}
+		x, y = tx+tw-2, ty+th-2
+		return strings.Contains(status.String(), "Kafka has no authorizer configured")
+	})
+	clusterKey(t, screen, tcell.KeyRune, 'n', 0)
+	for _, button := range []tcell.ButtonMask{tcell.Button1, tcell.ButtonNone} {
+		if err := screen.PostEvent(tcell.NewEventMouse(x, y, button, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clusterKey(t, screen, tcell.KeyDown, 0, 0)
+	clusterKey(t, screen, tcell.KeyUp, 0, 0)
+	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	waitKeyboardState(t, u, "blank ACL table blocked navigation or Back", func() bool {
+		return u.modalDepth == 0 && u.table.HasFocus()
+	})
+}
 
 func TestACLBrowserCreateEditAndDelete(t *testing.T) {
 	cluster, config := aclTestCluster(t)

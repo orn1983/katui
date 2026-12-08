@@ -400,7 +400,7 @@ func (u *ui) fileBrowser(picker filePicker, pick func(string)) {
 	folderMode := picker.accept == nil
 	path := tview.NewInputField().SetLabel(buttonLabel("Path", "Alt+P") + " ")
 	filter := tview.NewInputField().SetLabel(buttonLabel("Filter", "/") + " ")
-	table := tview.NewTable().SetFixed(1, 0).SetSelectable(true, false)
+	table := newRowTable(1)
 	table.SetBorder(true).SetTitle(" " + buttonLabel("Files", "Alt+B") + " ")
 	preview := tview.NewTextView().SetScrollable(true)
 	body := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(path, 1, 0, false).AddItem(filter, 1, 0, false).AddItem(table, 0, 1, true).AddItem(preview, 2, 0, false)
@@ -443,7 +443,7 @@ func (u *ui) fileBrowser(picker filePicker, pick func(string)) {
 		if len(visible) == 0 {
 			selected = 0
 		}
-		table.Select(selected, 0)
+		table.SetSelectable(len(visible) > 0, false).Select(selected, 0)
 	}
 	openPath := func(name string, chooseDirectory bool) {
 		generation++

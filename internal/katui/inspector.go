@@ -197,7 +197,7 @@ func (p *payloadPane) updateNavigation() {
 	case payloadSelection:
 		line = "Selection · " + k("Arrows/hjkl") + " Extend  " + k("0/$") + " Line"
 	}
-	p.navigation.SetText(schemaHint + colorsHint + viewHint + line + "  " + k("y") + " Copy   " +
+	p.navigation.SetText(schemaHint + colorsHint + viewHint + line + "  " + k("y") + " Copy selection   " +
 		k("Alt+←/→") + " Pan 8  " + k("Ctrl+←/→") + " Pan half  " + k("Esc") + " Back")
 }
 
@@ -994,18 +994,6 @@ func (p *payloadPane) shortcut(key rune) bool {
 			p.u.app.SetFocus(p.protoType)
 			p.sendProtoTypeKey(tcell.NewEventKey(tcell.KeyEnter, 0, 0))
 		}
-	case 'y':
-		for _, view := range []*payloadText{p.viewer, p.nodeView} {
-			if view.HasFocus() && (view.mode == payloadSelection || view.anchor != view.cursor) {
-				view.copy(view.selectedText())
-				if view.mode == payloadSelection {
-					view.anchor = view.cursor
-					view.exitMode()
-				}
-				return true
-			}
-		}
-		fallthrough
 	case copyViewKey:
 		p.copyView()
 		return true

@@ -1,6 +1,7 @@
 package katui
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"testing"
@@ -118,7 +119,7 @@ func TestFrameScreenLifecycle(t *testing.T) {
 	backend := &broker{options: options{noCache: true, interval: time.Hour}}
 	u := newUI(t.Context(), backend)
 	bad := &observedTerminal{initErr: errors.New("terminal setup failed")}
-	if err := u.runOnScreen(bad); !errors.Is(err, bad.initErr) || bad.starts != 1 || bad.stops != 0 {
+	if err := u.runOnScreen(bad, nil); !errors.Is(err, bad.initErr) || bad.starts != 1 || bad.stops != 0 {
 		t.Fatalf("failed terminal initialization: err=%v starts=%d stops=%d", err, bad.starts, bad.stops)
 	}
 	u = newUI(t.Context(), backend)
@@ -126,7 +127,7 @@ func TestFrameScreenLifecycle(t *testing.T) {
 	u.workspace = 2
 	terminal := &observedTerminal{SimulationScreen: tcell.NewSimulationScreen("UTF-8")}
 	done := make(chan error, 1)
-	go func() { done <- u.runOnScreen(terminal) }()
+	go func() { done <- u.runOnScreen(terminal, nil) }()
 	u.post(func() {
 		u.screen.SetClipboard([]byte("payload"))
 		u.app.Stop()
@@ -136,5 +137,29 @@ func TestFrameScreenLifecycle(t *testing.T) {
 	}
 	if terminal.starts != 1 || terminal.stops != 1 || !terminal.mouse || !terminal.paste || terminal.clipboard != "payload" {
 		t.Fatalf("terminal lifecycle: init=%d fini=%d mouse=%v paste=%v clipboard=%q", terminal.starts, terminal.stops, terminal.mouse, terminal.paste, terminal.clipboard)
+	}
+}
+
+func TestInterruptWatchdogExitsWhenScreenCleanupStalls(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	finished, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	fallback := make(chan struct{})
+	status := make(chan int, 1)
+	go watchTerminalInterrupt(ctx, finished, func() { <-release }, func() { close(fallback) }, func(code int) { status <- code })
+	cancel()
+	select {
+	case code := <-status:
+		if code != 130 {
+			t.Fatalf("interrupt exit code = %d, want 130", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("interrupt waited for a stuck screen")
+	}
+	select {
+	case <-fallback:
+	default:
+		t.Fatal("interrupt exited before restoring the saved terminal settings")
 	}
 }

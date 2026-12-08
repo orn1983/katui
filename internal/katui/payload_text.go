@@ -374,8 +374,14 @@ func (v *payloadText) InputHandler() func(*tcell.EventKey, func(tview.Primitive)
 			return
 		}
 		switch {
-		case key == tcell.KeyCtrlC:
-			v.copy(v.selectedText())
+		case letter == 'y':
+			if v.anchor != v.cursor {
+				v.copy(v.selectedText())
+			}
+			if v.mode == payloadSelection {
+				v.anchor = v.cursor
+				v.exitMode()
+			}
 			return
 		case key == tcell.KeyCtrlA:
 			v.selectRange(0, len(v.doc.text))

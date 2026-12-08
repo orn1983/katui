@@ -122,6 +122,11 @@ func TestFormattedJSONColorsWhilePanningAndCopying(t *testing.T) {
 		}
 	}
 	check(tcell.ColorPaleGreen, tcell.ColorDefault)
+	copySelection := func() { view.InputHandler()(tcell.NewEventKey(tcell.KeyRune, 'y', 0), nil) }
+	copySelection()
+	if copied != "" {
+		t.Fatalf("copied %q without a selection", copied)
+	}
 	view.jsonColorsOff = true
 	check(tcell.ColorDefault, tcell.ColorDefault)
 	at := view.offsetAt(1, 0)
@@ -129,7 +134,7 @@ func TestFormattedJSONColorsWhilePanningAndCopying(t *testing.T) {
 	check(tcell.ColorBlack, tcell.ColorYellow)
 	view.selectRange(at, at+len("é"))
 	check(tcell.ColorBlack, tcell.ColorLightSkyBlue)
-	view.InputHandler()(tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModCtrl), nil)
+	copySelection()
 	if copied != "é" {
 		t.Fatalf("copied %q from colored text", copied)
 	}

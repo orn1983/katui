@@ -7,6 +7,7 @@ Katui is a terminal UI for Apache Kafka.
 - **Manage connections.** Save broker addresses in cluster profiles and switch between them. Connect with TLS, client certificates, or SASL authentication.
 - **Monitor topics and groups.** Check replica health, disk usage, per-partition lag, throughput history, and catch-up estimates.
 - **Read records.** Follow live messages or start at a timestamp or offset. Search, compare, copy, and export records.
+- **Produce records.** Compose a message with an optional key and choose a partition or let the producer route it.
 - **Inspect payloads.** Read syntax-colored JSON or explore it as a tree. View CSV as a table or pivot, and decode Protobuf using local schemas.
 - **Administer Kafka.** Manage ACLs and topics, set retention in human-readable units, reset group offsets, and request rebalances. Review changes before applying them.
 
@@ -137,6 +138,12 @@ Alt+Left/Right pans eight columns. Ctrl+Left/Right pans half a viewport. In Curs
 Saved profiles and inspector preferences live in `$XDG_CONFIG_HOME/katui/` (default `~/.config/katui/`). Use `--inspector-config` to choose another inspector settings file. Cached group snapshots live in `$XDG_CACHE_HOME/katui/` (default `~/.cache/katui/`). Use `--no-cache` to disable them.
 
 </details>
+
+### Produce a message
+
+From a topic or partition, press `p`. Type or paste a multiline UTF-8 value and optionally enter a key. Leave **Partition** blank for automatic routing. An empty value sends a zero-byte record.
+
+Press Alt+R to review the message and destination. Type the exact topic name and press Alt+A to send one record. Katui rechecks the cluster and topic before sending and shows Kafka’s acknowledged partition and offset. If delivery is unconfirmed, check the destination before sending again.
 
 ## Verification
 

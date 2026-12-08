@@ -78,35 +78,43 @@ func kafkaError(code int16, message *string) error {
 }
 
 func (b *broker) identity(ctx context.Context, name string) (topicIdentity, error) {
+	_, topic, err := describeTopic(ctx, b.client, name)
+	if err != nil {
+		return topicIdentity{}, err
+	}
+	if topic.TopicID == ([16]byte{}) || len(topic.Partitions) == 0 {
+		return topicIdentity{}, errors.New("Kafka did not provide a usable topic ID and partition layout")
+	}
+	sort.Slice(topic.Partitions, func(i, j int) bool { return topic.Partitions[i].Partition < topic.Partitions[j].Partition })
+	var layout strings.Builder
+	for _, p := range topic.Partitions {
+		if err := kerr.ErrorForCode(p.ErrorCode); err != nil {
+			return topicIdentity{}, err
+		}
+		fmt.Fprintf(&layout, "%d=%v;", p.Partition, p.Replicas)
+	}
+	return topicIdentity{topic.TopicID, layout.String(), len(topic.Partitions)}, nil
+}
+
+func describeTopic(ctx context.Context, client kmsg.Requestor, name string) (*kmsg.MetadataResponse, kmsg.MetadataResponseTopic, error) {
 	// Reviews must observe the broker's current topic ID, even when the
 	// monitoring client's metadata cache still has the previous topic.
 	req := kmsg.NewPtrMetadataRequest()
 	req.Topics = []kmsg.MetadataRequestTopic{{Topic: &name}}
-	md, err := req.RequestWith(ctx, b.client)
+	md, err := req.RequestWith(ctx, client)
 	if err != nil {
-		return topicIdentity{}, err
+		return nil, kmsg.MetadataResponseTopic{}, err
 	}
 	for _, t := range md.Topics {
 		if t.Topic == nil || *t.Topic != name {
 			continue
 		}
 		if err := kerr.ErrorForCode(t.ErrorCode); err != nil {
-			return topicIdentity{}, err
+			return nil, kmsg.MetadataResponseTopic{}, err
 		}
-		if t.TopicID == ([16]byte{}) || len(t.Partitions) == 0 {
-			return topicIdentity{}, errors.New("Kafka did not provide a usable topic ID and partition layout")
-		}
-		sort.Slice(t.Partitions, func(i, j int) bool { return t.Partitions[i].Partition < t.Partitions[j].Partition })
-		var layout strings.Builder
-		for _, p := range t.Partitions {
-			if err := kerr.ErrorForCode(p.ErrorCode); err != nil {
-				return topicIdentity{}, err
-			}
-			fmt.Fprintf(&layout, "%d=%v;", p.Partition, p.Replicas)
-		}
-		return topicIdentity{t.TopicID, layout.String(), len(t.Partitions)}, nil
+		return md, t, nil
 	}
-	return topicIdentity{}, fmt.Errorf("%s is missing from the metadata response", name)
+	return nil, kmsg.MetadataResponseTopic{}, fmt.Errorf("%s is missing from the metadata response", name)
 }
 
 func (b *broker) settings(ctx context.Context, name string) (map[string]setting, error) {

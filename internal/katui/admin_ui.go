@@ -477,97 +477,50 @@ func (u *ui) prepareReview(d *dialog, in adminInput, busy *bool, button *tview.B
 	}()
 }
 func (u *ui) adminReview(plan adminPlan, afterApply func()) {
-	preview := tview.NewTextView().SetText(safe(plan.review, true)).SetScrollable(true).SetWordWrap(true)
-	preview.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(e, nil, preview) })
-	phrase, label, prompt := plan.target, "Exact target name  ", "the exact target name"
+	review := writeReview{
+		title: plan.operation, preview: plan.review, action: "Apply",
+		phrase: plan.target, field: "Exact target name", prompt: "the exact target name",
+	}
 	if plan.acl != nil {
-		phrase, label = strings.ToUpper(plan.operation), "Confirmation  "
-		prompt = phrase
+		review.phrase, review.field = strings.ToUpper(plan.operation), "Confirmation"
+		review.prompt = review.phrase
+		review.destructive = plan.acl.before != (aclBinding{})
 	}
-	confirmation := tview.NewInputField().SetLabel(label)
-	body := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(preview, 0, 1, false).AddItem(confirmation, 1, 0, true)
-	d := u.dialog("Review · "+plan.operation, body, confirmation)
-	d.focusables = []tview.Primitive{confirmation, preview}
-	action := "Apply"
 	if plan.operation == opDeleteTopic {
-		action = opDeleteTopic
+		review.action, review.destructive = opDeleteTopic, true
 	}
-	if plan.operation == opDeleteTopic || plan.acl != nil && plan.acl.before != (aclBinding{}) {
-		d.root.SetBorderColor(tcell.ColorLightCoral)
-	}
-	d.say("Type " + prompt + ", then choose " + action + ". One attempt is allowed.")
-	var applyButton, cancelButton *tview.Button
-	attempted, inFlight := false, false
-	apply := func() {
-		if attempted || d.closed || confirmation.GetText() != phrase {
-			return
-		}
-		attempted = true
-		inFlight = true
-		applyButton.SetDisabled(true)
-		cancelButton.SetDisabled(true)
-		confirmation.SetDisabled(true)
-		d.say("Revalidating reviewed state and applying once…")
-		go func() {
-			ctx, cancel := context.WithTimeout(u.ctx, u.b.timeout)
-			defer cancel()
-			sent, err := u.b.applyAdmin(ctx, plan)
-			u.postDialogUpdate(func() {
-				inFlight = false
-				cancelButton.SetDisabled(false).SetLabel(buttonLabel("Back", "Esc"))
-				u.app.SetFocus(cancelButton)
-				if err != nil {
-					outcome := "Review rejected. "
-					if sent {
-						outcome = "Apply failed. Kafka may have changed some state. "
-					}
-					outcome += err.Error() + " · A new review is required."
-					d.say(outcome)
-					u.say(outcome)
-				} else {
-					outcome := "Kafka accepted " + strings.ToLower(plan.operation) + " for " + plan.target
-					if plan.operation == opDeleteTopic {
-						u.eraseTopic(plan.target)
-						outcome += ". Waiting for metadata to confirm deletion."
-					}
-					if plan.operation == opRebalance {
-						outcome += ". Group convergence is pending."
-					}
-					if plan.operation == opDeleteGroup {
-						u.removeGroups(func(name string) bool { return name == plan.target })
-						u.saveCache()
-					}
-					d.say(outcome)
-					u.say(outcome)
-				}
-				if plan.acl == nil {
-					u.invalidateMonitor()
-					u.resetGroupPoll()
-				}
-			})
-		}()
-	}
-	d.cancel = func() {
-		if !inFlight {
-			d.close()
-			if attempted && afterApply != nil {
-				afterApply()
+	u.confirmWrite(review, func(ctx context.Context) (string, func()) {
+		sent, err := u.b.applyAdmin(ctx, plan)
+		var outcome string
+		if err != nil {
+			outcome = "Review rejected. "
+			if sent {
+				outcome = "Apply failed. Kafka may have changed some state. "
+			}
+			outcome += err.Error() + " · A new review is required."
+		} else {
+			outcome = "Kafka accepted " + strings.ToLower(plan.operation) + " for " + plan.target
+			switch plan.operation {
+			case opDeleteTopic:
+				outcome += ". Waiting for metadata to confirm deletion."
+			case opRebalance:
+				outcome += ". Group convergence is pending."
 			}
 		}
-	}
-	applyButton = d.button(action, "Alt+A", apply).SetDisabled(true)
-	cancelButton = d.button("Cancel", "Esc", d.cancel)
-	confirmation.SetChangedFunc(func(value string) {
-		if !attempted {
-			applyButton.SetDisabled(value != phrase)
+		return outcome, func() {
+			if err == nil {
+				switch plan.operation {
+				case opDeleteTopic:
+					u.eraseTopic(plan.target)
+				case opDeleteGroup:
+					u.removeGroups(func(name string) bool { return name == plan.target })
+					u.saveCache()
+				}
+			}
+			if plan.acl == nil {
+				u.invalidateMonitor()
+				u.resetGroupPoll()
+			}
 		}
-	})
-	confirmation.SetDoneFunc(func(key tcell.Key) {
-		if key == tcell.KeyEnter && !applyButton.IsDisabled() {
-			u.app.SetFocus(applyButton)
-		}
-	})
-	d.keymap(func(e *tcell.EventKey) bool {
-		return inFlight && e.Key() == tcell.KeyEnter
-	})
+	}, afterApply)
 }

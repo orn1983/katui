@@ -163,38 +163,70 @@ func (u *ui) topicForm(topic, initial string) {
 		if busy || d.closed {
 			return
 		}
-		in := adminInput{operation: operation, target: topic, settings: maps.Clone(staged)}
+		in := adminInput{operation: operation, target: topic}
+		if operation == opConfig {
+			in.settings = maps.Clone(staged)
+		}
 		u.prepareReview(d, in, &busy, reviewButton, op)
 	}
 	d.button("Stage", "Alt+S", func() { stage(false) })
 	d.button("Default", "Alt+D", func() { stage(true) })
 	d.button("Unstage", "Alt+U", unstage)
-	settingButtons := d.buttons
+	settingButtons := len(d.buttons)
 	reviewButton = d.button("Review", "Alt+R", review)
 	d.button("Cancel", "Esc", d.close)
+	settingsRequested := false
+	readSettings := func() {
+		if settingsRequested {
+			return
+		}
+		settingsRequested = true
+		d.say("Reading current topic settings…")
+		go func() {
+			ctx, cancel := context.WithTimeout(u.ctx, u.b.timeout)
+			defer cancel()
+			s, err := u.b.settings(ctx, topic)
+			u.post(func() {
+				if d.closed {
+					return
+				}
+				if err == nil {
+					settings = s
+					drawSettings()
+				} else {
+					settingsRequested = false
+				}
+				if operation == opConfig && !busy {
+					if err != nil {
+						d.say(err.Error())
+					} else {
+						d.say("")
+					}
+				}
+			})
+		}()
+	}
 	render := func() {
 		title := operation
 		if topic != "" {
 			title += " · " + topic
 		}
 		d.root.SetTitle(" " + tview.Escape(safe(title, false)) + " ").SetBorderColor(u.accent)
-		edit := operation != opDeleteTopic
-		key.SetDisabled(!edit)
-		value.SetDisabled(!edit)
-		if edit {
-			key.SetLabel(buttonLabel("Setting key", "Alt+K"))
-			value.SetLabel(buttonLabel("Setting value", "Alt+V"))
-		} else {
-			key.SetLabel("Setting key")
-			value.SetLabel("Setting value")
+		edit := operation == opConfig
+		if edit && form.GetFormItemCount() == 2 {
+			form.AddFormItem(key).AddFormItem(value)
+		}
+		if !edit && form.GetFormItemCount() == 4 {
+			form.RemoveFormItem(3).RemoveFormItem(2)
 		}
 		updateDurationHelp()
 		body.Clear().AddItem(form, 0, 1, true)
 		side.Clear()
-		if operation == opConfig {
+		if edit {
 			side.AddItem(search, 1, 0, false).AddItem(table, 0, 2, true).AddItem(stagedText, 0, 1, false)
 			body.AddItem(side, 0, 1, false)
 			d.focusables = []tview.Primitive{form, search, table, stagedText}
+			readSettings()
 		} else {
 			d.root.SetBorderColor(tcell.ColorLightCoral)
 			notice := tview.NewTextView().SetWordWrap(true).SetTextColor(tcell.ColorLightCoral).
@@ -202,14 +234,22 @@ func (u *ui) topicForm(topic, initial string) {
 			body.AddItem(notice, 0, 1, false)
 			d.focusables = []tview.Primitive{form}
 		}
-		for _, button := range settingButtons {
-			button.SetDisabled(!edit)
+		d.footer.Clear()
+		for i, button := range d.buttons {
+			if i < settingButtons {
+				button.SetDisabled(!edit)
+				if !edit {
+					continue
+				}
+			}
+			d.footer.AddItem(button, tview.TaggedStringWidth(button.GetLabel())+2, 0, false)
 		}
 		updateStaged()
 	}
 	op.SetSelectedFunc(func(_ string, i int) {
 		if next := operations[i]; next != operation {
 			operation = next
+			d.say("")
 			render()
 		}
 	})
@@ -240,24 +280,6 @@ func (u *ui) topicForm(topic, initial string) {
 	})
 	render()
 	focusForm(u, form, 0)
-	d.say("Reading current topic settings…")
-	go func() {
-		ctx, cancel := context.WithTimeout(u.ctx, u.b.timeout)
-		defer cancel()
-		s, err := u.b.settings(ctx, topic)
-		u.post(func() {
-			if d.closed {
-				return
-			}
-			if err != nil {
-				d.say(err.Error())
-				return
-			}
-			settings = s
-			drawSettings()
-			d.say("")
-		})
-	}()
 }
 
 // topicDurationHelp adds a human-readable preview for millisecond settings.
@@ -445,6 +467,7 @@ func (u *ui) adminReview(plan adminPlan, afterApply func()) {
 	}
 	if plan.operation == opDeleteTopic {
 		review.action, review.destructive = opDeleteTopic, true
+		review.field, review.prompt = "Topic name", "the topic name exactly"
 	}
 	u.confirmWrite(review, func(ctx context.Context) (string, func()) {
 		sent, err := u.b.applyAdmin(ctx, plan)

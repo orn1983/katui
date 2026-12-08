@@ -63,28 +63,31 @@ func TestTopicOperationSelectionAndReview(t *testing.T) {
 	u, screen, _ := startClusterUI(t, nil, "-b", cluster.ListenAddrs()[0])
 	u.post(func() { u.topicForm(topic, opConfig) })
 	key := func(k tcell.Key) { clusterKey(t, screen, k, 0, 0) }
+	hasLine := func(words ...string) bool {
+		cells, width, height := screen.GetContents()
+		for y := range height {
+			var line strings.Builder
+			for _, cell := range cells[y*width : (y+1)*width] {
+				if len(cell.Runes) == 0 {
+					line.WriteByte(' ')
+				} else {
+					line.WriteRune(cell.Runes[0])
+				}
+			}
+			found := true
+			for _, word := range words {
+				found = found && strings.Contains(line.String(), word)
+			}
+			if found {
+				return true
+			}
+		}
+		return false
+	}
 	lineWith := func(words ...string) {
 		t.Helper()
 		waitKeyboardState(t, u, "screen missing line with "+strings.Join(words, ", "), func() bool {
-			cells, width, height := screen.GetContents()
-			for y := range height {
-				var line strings.Builder
-				for _, cell := range cells[y*width : (y+1)*width] {
-					if len(cell.Runes) == 0 {
-						line.WriteByte(' ')
-					} else {
-						line.WriteRune(cell.Runes[0])
-					}
-				}
-				found := true
-				for _, word := range words {
-					found = found && strings.Contains(line.String(), word)
-				}
-				if found {
-					return true
-				}
-			}
-			return false
+			return hasLine(words...)
 		})
 	}
 	cursor := func(want int) {
@@ -104,6 +107,7 @@ func TestTopicOperationSelectionAndReview(t *testing.T) {
 	}
 
 	lineWith(opConfig, topic)
+	lineWith("Stage", "Alt+S", "Unstage", "Alt+U")
 	key(tcell.KeyEnter)
 	key(tcell.KeyDown)
 	cursor(1)
@@ -116,6 +120,11 @@ func TestTopicOperationSelectionAndReview(t *testing.T) {
 	key(tcell.KeyEnter)
 	lineWith(opDeleteTopic, topic)
 	lineWith("permanently removes its records")
+	waitKeyboardState(t, u, "delete form shows configuration inputs or staging controls", func() bool {
+		return !hasLine("Setting key") && !hasLine("Setting value") &&
+			!hasLine("Stage") && !hasLine("Alt+S") && !hasLine("Alt+D") && !hasLine("Alt+U")
+	})
+	lineWith("Review", "Alt+R", "Cancel", "Esc")
 
 	// Hold the delete validation while the user switches back to Configure.
 	validating, proceed := make(chan struct{}), make(chan struct{})
@@ -139,6 +148,7 @@ func TestTopicOperationSelectionAndReview(t *testing.T) {
 	key(tcell.KeyUp)
 	key(tcell.KeyEnter)
 	lineWith(opConfig, topic)
+	lineWith("Stage", "Alt+S", "Unstage", "Alt+U")
 	resume()
 	lineWith("Choose Review again") // A stale response must not open a deletion review.
 
@@ -151,7 +161,7 @@ func TestTopicOperationSelectionAndReview(t *testing.T) {
 	clusterKey(t, screen, tcell.KeyRune, 'a', tcell.ModAlt)
 	waitKeyboardState(t, u, "empty confirmation should keep the review open", func() bool {
 		field, ok := u.app.GetFocus().(*tview.InputField)
-		return ok && strings.Contains(field.GetLabel(), "Exact target name") && field.GetText() == ""
+		return ok && strings.TrimSpace(field.GetLabel()) == "Topic name" && field.GetText() == ""
 	})
 	key(tcell.KeyEscape)
 	waitKeyboardState(t, u, "review did not close", func() bool { return u.modalDepth == 0 })

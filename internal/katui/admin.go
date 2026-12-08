@@ -57,6 +57,7 @@ type adminPlan struct {
 	group                              groupIdentity
 	offsets                            map[partKey]int64
 	changes                            []offsetChange
+	acl                                *aclChange
 }
 type adminInput struct {
 	operation, target string
@@ -604,6 +605,9 @@ func (b *broker) applyAdmin(ctx context.Context, p adminPlan) (bool, error) {
 	}
 	if cluster != p.cluster {
 		return false, errors.New("cluster identity changed; review again")
+	}
+	if p.acl != nil {
+		return b.applyACL(ctx, brokerID, *p.acl)
 	}
 	for _, topic := range sortedKeys(p.topics) {
 		identity, err := b.identity(ctx, topic)

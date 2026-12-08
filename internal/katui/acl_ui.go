@@ -1,0 +1,236 @@
+package katui
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
+	"github.com/twmb/franz-go/pkg/kmsg"
+)
+
+func (u *ui) showACLs() {
+	search := tview.NewInputField().SetLabel(buttonLabel("Filter", "/") + " ")
+	table := tview.NewTable().SetFixed(1, 0).SetSelectable(true, false)
+	body := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(search, 1, 0, false).AddItem(table, 0, 1, true)
+	d := u.dialog("Kafka ACLs", body, table)
+	d.focusables = []tview.Primitive{table, search}
+
+	var all, visible []aclBinding
+	busy, loaded := false, false
+	selected := func() (aclBinding, bool) {
+		r, _ := table.GetSelection()
+		if r < 1 || r > len(visible) {
+			return aclBinding{}, false
+		}
+		return visible[r-1], true
+	}
+	var add, edit, remove, reload *tview.Button
+	updateButtons := func() {
+		_, ok := selected()
+		add.SetDisabled(busy || !loaded)
+		edit.SetDisabled(busy || !loaded || !ok)
+		remove.SetDisabled(busy || !loaded || !ok)
+		reload.SetDisabled(busy)
+	}
+	draw := func() {
+		previous, _ := selected()
+		top, left := table.GetOffset()
+		table.Clear()
+		visible = visible[:0]
+		headers := [...]string{"Type", "Resource", "Pattern", "Principal", "Host", "Operation", "Permission"}
+		widths := [...]int{17, 25, 9, 24, 17, 17, 10}
+		for col, title := range headers {
+			table.SetCell(0, col, tableCell(title, widths[col]).SetSelectable(false))
+		}
+		row := 1
+		query := strings.ToLower(search.GetText())
+		for _, acl := range all {
+			values := [...]string{acl.kind.String(), acl.resource, acl.pattern.String(), acl.principal, acl.host,
+				aclOperationName(acl.operation), acl.permission.String()}
+			if !strings.Contains(strings.ToLower(strings.Join(values[:], " ")), query) {
+				continue
+			}
+			visible = append(visible, acl)
+			if acl == previous {
+				row = len(visible)
+			}
+			for col, value := range values {
+				table.SetCell(len(visible), col, tableCell(value, widths[col]))
+			}
+		}
+		table.Select(min(row, len(visible)), 0).SetOffset(top, left)
+		updateButtons()
+		if loaded && !busy {
+			d.say(fmt.Sprintf("%d of %d ACL bindings", len(visible), len(all)))
+		}
+	}
+	refresh := func() {
+		if busy {
+			return
+		}
+		busy = true
+		updateButtons()
+		d.say("Reading Kafka ACLs…")
+		go func() {
+			ctx, cancel := context.WithTimeout(u.ctx, u.b.timeout)
+			defer cancel()
+			rows, err := u.b.listACLs(ctx)
+			slices.SortFunc(rows, compareACL)
+			u.post(func() {
+				if d.closed {
+					return
+				}
+				busy, loaded = false, err == nil
+				all = rows
+				draw()
+				if err != nil {
+					d.say("Reading ACLs: " + err.Error())
+				}
+			})
+		}()
+	}
+	editSelected := func() {
+		if a, ok := selected(); !busy && loaded && ok {
+			u.aclEditor(a, refresh)
+		}
+	}
+	deleteSelected := func() {
+		a, ok := selected()
+		if busy || !loaded || !ok {
+			return
+		}
+		busy = true
+		updateButtons()
+		d.say("Checking the selected ACL…")
+		u.prepareACLReview(d, aclChange{before: a}, func(plan adminPlan, err error) {
+			busy = false
+			updateButtons()
+			if current, ok := selected(); !ok || current != a {
+				d.say("Selection changed. Review the selected binding again.")
+				return
+			}
+			if err != nil {
+				d.say(err.Error())
+				return
+			}
+			d.say("")
+			u.adminReview(plan, refresh)
+		})
+	}
+	add = d.button("New", "n", func() { u.aclEditor(aclBinding{}, refresh) })
+	edit = d.button("Edit", "e", editSelected)
+	remove = d.button("Delete", "d", deleteSelected)
+	reload = d.button("Refresh", "r", refresh)
+	d.button("Back", "Esc", d.close)
+
+	search.SetChangedFunc(func(string) { draw() })
+	search.SetDoneFunc(func(key tcell.Key) {
+		if key == tcell.KeyEnter {
+			u.app.SetFocus(table)
+		}
+	})
+	d.cancel = func() {
+		if search.HasFocus() {
+			u.app.SetFocus(table)
+		} else {
+			d.close()
+		}
+	}
+	d.keymap(func(e *tcell.EventKey) bool {
+		if shortcutRune(e) == '/' && !isEditing(u.app.GetFocus()) {
+			u.app.SetFocus(search)
+			return true
+		}
+		return false
+	})
+	table.SetSelectionChangedFunc(func(_, _ int) { updateButtons() })
+	table.SetSelectedFunc(func(_, _ int) { editSelected() })
+	table.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(e, table, nil) })
+	draw()
+	refresh()
+}
+
+func (u *ui) aclEditor(before aclBinding, refresh func()) {
+	title, initial := "Edit ACL", before
+	if before == (aclBinding{}) {
+		title = "New ACL"
+		initial.kind, initial.pattern = kmsg.ACLResourceTypeTopic, kmsg.ACLResourcePatternTypeLiteral
+	}
+	form := tview.NewForm().SetItemPadding(0)
+	choices := func(label, key string, options []string, value string) *tview.DropDown {
+		return dropdown(form, buttonLabel(label, key), options, slices.Index(options, value), nil).
+			SetTextOptions("", "", "", "", "Choose…")
+	}
+	kind := choices("Resource type", "Alt+T", kmsg.ACLResourceTypeStrings()[1:], initial.kind.String())
+	name := field(form, buttonLabel("Resource", "Alt+N"), initial.resource)
+	pattern := choices("Pattern", "Alt+P", []string{"LITERAL", "PREFIXED"}, initial.pattern.String())
+	principal := field(form, buttonLabel("Principal", "Alt+U"), initial.principal)
+	host := field(form, buttonLabel("Host", "Alt+H"), initial.host)
+	operations := append(kmsg.ACLOperationStrings()[1:], aclOperationName(aclTwoPhaseCommit))
+	operation := choices("Operation", "Alt+O", operations, aclOperationName(initial.operation))
+	permission := choices("Permission", "Alt+E", []string{"ALLOW", "DENY"}, initial.permission.String())
+	d := u.dialog(title, form, form)
+	focusForm(u, form, 0)
+	read := func() aclBinding {
+		_, kindName := kind.GetCurrentOption()
+		_, patternName := pattern.GetCurrentOption()
+		_, opName := operation.GetCurrentOption()
+		_, permissionName := permission.GetCurrentOption()
+		resourceType, _ := kmsg.ParseACLResourceType(kindName)
+		patternType, _ := kmsg.ParseACLResourcePatternType(patternName)
+		effect, _ := kmsg.ParseACLPermissionType(permissionName)
+		op, _ := kmsg.ParseACLOperation(opName)
+		if opName == aclOperationName(aclTwoPhaseCommit) {
+			op = aclTwoPhaseCommit
+		}
+		return aclBinding{kind: resourceType, resource: name.GetText(), pattern: patternType,
+			principal: principal.GetText(), host: host.GetText(), operation: op, permission: effect}
+	}
+	var review *tview.Button
+	review = d.button("Review", "Alt+R", func() {
+		change := aclChange{before: before, after: read()}
+		review.SetDisabled(true)
+		d.say("Checking ACL bindings…")
+		u.prepareACLReview(d, change, func(plan adminPlan, err error) {
+			review.SetDisabled(false)
+			if read() != change.after || d.dropdownOpen() {
+				d.say("Choose Review again for the current ACL fields.")
+				return
+			}
+			if err != nil {
+				d.say(err.Error())
+				return
+			}
+			d.say("")
+			u.adminReview(plan, func() {
+				d.close()
+				refresh()
+			})
+		})
+	})
+	d.button("Cancel", "Esc", d.close)
+	d.say("Principal example: User:alice. Use * for every host. For CLUSTER, use LITERAL kafka-cluster.")
+	d.keymap(func(e *tcell.EventKey) bool {
+		if i := strings.IndexRune("tnpuhoe", alt(e)); i >= 0 {
+			focusForm(u, form, i)
+			return true
+		}
+		return false
+	})
+}
+
+func (u *ui) prepareACLReview(d *dialog, change aclChange, ready func(adminPlan, error)) {
+	go func() {
+		ctx, cancel := context.WithTimeout(u.ctx, u.b.timeout)
+		defer cancel()
+		plan, err := u.b.prepareACL(ctx, change)
+		u.postDialogUpdate(func() {
+			if !d.closed {
+				ready(plan, err)
+			}
+		})
+	}()
+}

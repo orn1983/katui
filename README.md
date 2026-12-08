@@ -8,7 +8,7 @@ Katui is a terminal UI for Apache Kafka.
 - **Monitor topics and groups.** Check replica health, disk usage, per-partition lag, throughput history, and catch-up estimates.
 - **Read records.** Follow live messages or start at a timestamp or offset. Search, compare, copy, and export records.
 - **Inspect payloads.** Read syntax-colored JSON or explore it as a tree. View CSV as a table or pivot, and decode Protobuf using local schemas.
-- **Administer Kafka.** Create, configure, or delete topics, set retention in human-readable units, reset group offsets, and request rebalances. Review changes before applying them.
+- **Administer Kafka.** Manage ACLs and topics, set retention in human-readable units, reset group offsets, and request rebalances. Review changes before applying them.
 
 ![Katui’s Topics view shows partition counts, message rates, and disk usage. The parcel.scans row is yellow because 35 of its 36 replicas are in sync.](docs/screenshots/topics.png)
 
@@ -83,6 +83,14 @@ In **Configure topic**, Alt+F filters the settings list and Alt+B focuses the re
 Review and Apply check the cluster identity and the state of the target. If either has changed since review, open a fresh review before applying.
 
 </details>
+
+### Manage Kafka ACLs
+
+Open **Commands** with `?` and select **Kafka ACLs** with `a`. Press `/` to filter the bindings, `n` to add one, `e` to edit the selected binding, or `d` to review its deletion. Press `r` to reload from Kafka.
+
+For a new or edited binding, Alt+R opens a review of the exact principal, host, resource pattern, operation, and permission. Type the confirmation phrase shown and press Alt+A to apply. Editing creates the replacement before removing the original. If removal fails, both bindings can remain. Check the list before trying again.
+
+The configured Kafka identity needs permission to describe cluster ACLs and to alter them for writes. Katui uses Kafka's ACL APIs and requires a broker with an authorizer and support for resource patterns. [Apache Kafka ACL documentation](https://kafka.apache.org/43/security/authorization-and-acls/).
 
 ### Monitor consumer rates
 

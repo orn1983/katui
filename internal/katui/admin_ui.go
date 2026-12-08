@@ -472,27 +472,34 @@ func (u *ui) prepareReview(d *dialog, in adminInput, busy *bool, button *tview.B
 				return
 			}
 			d.close()
-			u.adminReview(plan)
+			u.adminReview(plan, nil)
 		})
 	}()
 }
-func (u *ui) adminReview(plan adminPlan) {
+func (u *ui) adminReview(plan adminPlan, afterApply func()) {
 	preview := tview.NewTextView().SetText(safe(plan.review, true)).SetScrollable(true).SetWordWrap(true)
 	preview.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(e, nil, preview) })
-	confirmation := tview.NewInputField().SetLabel("Exact target name  ")
+	phrase, label, prompt := plan.target, "Exact target name  ", "the exact target name"
+	if plan.acl != nil {
+		phrase, label = strings.ToUpper(plan.operation), "Confirmation  "
+		prompt = phrase
+	}
+	confirmation := tview.NewInputField().SetLabel(label)
 	body := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(preview, 0, 1, false).AddItem(confirmation, 1, 0, true)
 	d := u.dialog("Review · "+plan.operation, body, confirmation)
 	d.focusables = []tview.Primitive{confirmation, preview}
 	action := "Apply"
 	if plan.operation == opDeleteTopic {
 		action = opDeleteTopic
+	}
+	if plan.operation == opDeleteTopic || plan.acl != nil && plan.acl.before != (aclBinding{}) {
 		d.root.SetBorderColor(tcell.ColorLightCoral)
 	}
-	d.say("Type the exact target name, then choose " + action + ". One attempt is allowed.")
+	d.say("Type " + prompt + ", then choose " + action + ". One attempt is allowed.")
 	var applyButton, cancelButton *tview.Button
 	attempted, inFlight := false, false
 	apply := func() {
-		if attempted || d.closed || confirmation.GetText() != plan.target {
+		if attempted || d.closed || confirmation.GetText() != phrase {
 			return
 		}
 		attempted = true
@@ -533,21 +540,26 @@ func (u *ui) adminReview(plan adminPlan) {
 					d.say(outcome)
 					u.say(outcome)
 				}
-				u.invalidateMonitor()
-				u.resetGroupPoll()
+				if plan.acl == nil {
+					u.invalidateMonitor()
+					u.resetGroupPoll()
+				}
 			})
 		}()
 	}
 	d.cancel = func() {
 		if !inFlight {
 			d.close()
+			if attempted && afterApply != nil {
+				afterApply()
+			}
 		}
 	}
 	applyButton = d.button(action, "Alt+A", apply).SetDisabled(true)
 	cancelButton = d.button("Cancel", "Esc", d.cancel)
 	confirmation.SetChangedFunc(func(value string) {
 		if !attempted {
-			applyButton.SetDisabled(value != plan.target)
+			applyButton.SetDisabled(value != phrase)
 		}
 	})
 	confirmation.SetDoneFunc(func(key tcell.Key) {

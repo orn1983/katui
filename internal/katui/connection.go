@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
+	"github.com/twmb/franz-go/pkg/kversion"
 	"github.com/twmb/franz-go/pkg/sasl/plain"
 	"github.com/twmb/franz-go/pkg/sasl/scram"
 )
@@ -170,11 +172,18 @@ func (c *securityConfig) tlsConfig() (*tls.Config, error) {
 }
 
 func (o options) kafkaOptions(path string) ([]kgo.Opt, error) {
+	// ACL v0 cannot carry the resource pattern. In particular, dropping
+	// that field on a prefixed delete could change the binding it matches.
+	aclVersions := new(kversion.Versions)
+	for _, key := range []kmsg.Key{kmsg.DescribeACLs, kmsg.CreateACLs, kmsg.DeleteACLs} {
+		aclVersions.SetMaxKeyVersion(int16(key), 1)
+	}
 	opts := []kgo.Opt{
 		kgo.SeedBrokers(o.brokers...),
 		kgo.ClientID("katui"),
 		kgo.DialTimeout(o.timeout),
 		kgo.RequestRetries(0),
+		kgo.MinVersions(aclVersions),
 		kgo.RequestTimeoutOverhead(o.timeout),
 	}
 	c := o.security

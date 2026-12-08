@@ -81,7 +81,7 @@ From Topics, press `a` and choose **Configure topic**. Press Alt+B, select `rete
 
 ![The parcel.archive topic has a retention.ms value of 1w (604800000 milliseconds). A change to 2w (1209600000 milliseconds) is staged for review.](docs/screenshots/topic-settings.png)
 
-From Topics, `d` opens deletion for the selected topic. Press Alt+R to review, type the topic name exactly, then press Alt+A to delete it. Stage and Unstage apply to configuration changes.
+From Topics, `d` opens deletion for the selected topic. Press Alt+R to review, type the topic name exactly, then press Alt+A to delete it. Katui checks Kafka for confirmation. If you go back with Esc, the topic row stays red and shows **Deleting** until Kafka metadata confirms removal. Stage and Unstage apply to configuration changes.
 
 From Consumer Groups, `a` opens offset resets, group deletion, and rebalances. The group must be empty before you reset its offsets or delete it. Rebalancing removes the current members of a classic consumer group so they can rejoin. For changes to existing topics or groups, press Alt+R to review, type the exact topic or group name, and press Alt+A to apply. If a write times out or partially succeeds, check the resulting state before reviewing again.
 

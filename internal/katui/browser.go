@@ -178,8 +178,12 @@ func (u *ui) browserRows(loc *location) ([]string, []int, []tableRow) {
 				sampleError = u.errors["offsets"]
 			}
 			ratio, affected, color := u.topicISR(md).overview()
+			freshness := u.freshness(t.At, sampleError, max(5*time.Second, 3*u.b.interval))
+			if id, pending := u.pendingTopicDeletes[name]; pending && id == md.ID {
+				color, freshness = tcell.ColorRed, "Deleting"
+			}
 			rows = append(rows, tableRow{id: name, topic: name, partition: -1, rank: rateRank, rankInteger: rank, alertColor: color, cells: []string{
-				name, ratio, affected, u.freshness(t.At, sampleError, max(5*time.Second, 3*u.b.interval)), u.relationshipLabel(name), fmt.Sprint(len(md.Partitions)),
+				name, ratio, affected, freshness, u.relationshipLabel(name), fmt.Sprint(len(md.Partitions)),
 				number(retained), binarySize(replicaBytes), speed(now, known), clock(m.lastAdvance),
 			}})
 		}

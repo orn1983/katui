@@ -428,6 +428,10 @@ func (u *ui) groupForm(group, scope, topic string, partition int32) {
 }
 
 func (u *ui) prepareReview(d *dialog, in adminInput, busy *bool, button *tview.Button, op *tview.DropDown) {
+	if _, pending := u.pendingTopicDeletes[in.target]; in.operation == opDeleteTopic && pending {
+		d.say("Kafka already accepted deletion of this topic. Katui is checking for confirmation.")
+		return
+	}
 	reviewed, _ := op.GetCurrentOption()
 	*busy = true
 	button.SetDisabled(true)
@@ -469,7 +473,8 @@ func (u *ui) adminReview(plan adminPlan, afterApply func()) {
 		review.action, review.destructive = opDeleteTopic, true
 		review.field, review.prompt = "Topic name", "the topic name exactly"
 	}
-	u.confirmWrite(review, func(ctx context.Context) (string, func()) {
+	var reviewDialog *dialog
+	reviewDialog = u.confirmWrite(review, func(ctx context.Context) (string, func()) {
 		sent, err := u.b.applyAdmin(ctx, plan)
 		var outcome string
 		if err != nil {
@@ -482,7 +487,7 @@ func (u *ui) adminReview(plan adminPlan, afterApply func()) {
 			outcome = "Kafka accepted " + strings.ToLower(plan.operation) + " for " + plan.target
 			switch plan.operation {
 			case opDeleteTopic:
-				outcome += ". Waiting for metadata to confirm deletion."
+				outcome = "Kafka accepted deletion of " + plan.target + ". Esc to go back while Katui checks."
 			case opRebalance:
 				outcome += ". Group convergence is pending."
 			}
@@ -491,7 +496,7 @@ func (u *ui) adminReview(plan adminPlan, afterApply func()) {
 			if err == nil {
 				switch plan.operation {
 				case opDeleteTopic:
-					u.eraseTopic(plan.target)
+					u.trackTopicDeletion(plan, reviewDialog)
 				case opDeleteGroup:
 					u.removeGroups(func(name string) bool { return name == plan.target })
 					u.saveCache()

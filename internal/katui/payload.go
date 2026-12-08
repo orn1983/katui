@@ -58,6 +58,7 @@ type payloadResult struct {
 	incomplete, canExpand bool
 	tree                  *payloadNode
 	schemas               map[string]*loadedSchema
+	jsonRanges            []payloadJSONRange
 }
 type payloadNode struct {
 	label, search string
@@ -698,11 +699,15 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 		remainingRows = maxFullCSVRows
 	}
 	remainingBytes := max(limits.structured, limits.rendered)
-	write := func(id, text string) {
+	write := func(id, text string, formattedJSON bool) {
 		if combined {
 			fmt.Fprintf(&out, "%s\n", id)
 		}
+		start := out.builder.Len()
 		out.writeSafe(ctx, text)
+		if end := out.builder.Len(); formattedJSON && end > start {
+			result.jsonRanges = append(result.jsonRanges, payloadJSONRange{start, end})
+		}
 		if combined {
 			out.WriteString("\n\n")
 		}
@@ -722,13 +727,13 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 		if !r.fullAvailable() {
 			result.incomplete = true
 			notices = append(notices, id+": "+errPayloadQuota.Error())
-			write(id, string(value))
+			write(id, string(value), false)
 			continue
 		}
 		if !full && r.truncated() {
 			result.incomplete = true
 			notices = append(notices, id+" preview truncated. Press z in the payload pane for Fullscreen.")
-			write(id, string(value))
+			write(id, string(value), false)
 			continue
 		}
 		if full {
@@ -748,7 +753,7 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 			if err != nil {
 				result.incomplete = true
 				notices = append(notices, id+": "+err.Error())
-				write(id, err.Error())
+				write(id, err.Error(), false)
 				continue
 			}
 			if limited {
@@ -757,11 +762,11 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 		}
 		remainingBytes -= len(value)
 		if r.value == nil && r.valueSize == 0 {
-			write(id, "<tombstone>")
+			write(id, "<tombstone>", false)
 			continue
 		}
 		if !structured {
-			write(id, string(value))
+			write(id, string(value), false)
 			continue
 		}
 		if csvMode(mode) {
@@ -770,7 +775,7 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 			if err != nil {
 				result.incomplete = true
 				notices = append(notices, id+": CSV: "+err.Error())
-				write(id, string(value))
+				write(id, string(value), false)
 				continue
 			}
 			if combined {
@@ -788,7 +793,7 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 				if body == "" {
 					body = strings.Join(warnings, " ")
 				}
-				write(id, body)
+				write(id, body, false)
 			}
 			continue
 		}
@@ -837,9 +842,9 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 			result.incomplete = true
 			result.canExpand = result.canExpand || errors.Is(err, errRenderLimit)
 			notices = append(notices, id+": "+err.Error())
-			write(id, string(raw))
+			write(id, string(raw), false)
 		} else {
-			write(id, formatted)
+			write(id, formatted, true)
 		}
 	}
 	if len(tableSets) > 0 && ctx.Err() == nil {

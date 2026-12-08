@@ -552,7 +552,7 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 	run := func() {
 		defer cancel()
 		result := p.u.preparePayload(ctx, records, preferences, mode, p.full, len(records) > 1 || p.comparison, limits)
-		doc := indexPayloadText(ctx, result.text)
+		doc := indexPayloadText(ctx, result.text, result.jsonRanges...)
 		var metadata string
 		if inspector {
 			if ctx.Err() != nil {
@@ -694,7 +694,11 @@ func (p *payloadPane) showNode(n *payloadNode) {
 		}
 		out := renderText{limit: limit}
 		out.writeSafe(ctx, text)
-		doc := indexPayloadText(ctx, out.String())
+		var jsonRanges []payloadJSONRange
+		if err == nil {
+			jsonRanges = []payloadJSONRange{{0, out.builder.Len()}}
+		}
+		doc := indexPayloadText(ctx, out.String(), jsonRanges...)
 		p.u.post(func() {
 			if p.nodeRevision == generation && ctx.Err() == nil {
 				p.nodeView.setDocument(doc)

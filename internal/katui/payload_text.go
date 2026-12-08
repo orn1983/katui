@@ -23,11 +23,13 @@ type payloadDocument struct {
 	lines []int // byte offsets of physical line starts
 	width int
 	// Only long lines that require grapheme measurement need checkpoints.
-	columns map[int][]payloadColumn
+	columns       map[int][]payloadColumn
+	jsonRanges    []payloadJSONRange
+	longJSONLines map[int]jsonLineColors
 }
 
-func indexPayloadText(ctx context.Context, text string) payloadDocument {
-	d := payloadDocument{text: text, lines: []int{0}}
+func indexPayloadText(ctx context.Context, text string, jsonRanges ...payloadJSONRange) payloadDocument {
+	d := payloadDocument{text: text, lines: []int{0}, jsonRanges: jsonRanges}
 	for from := 0; ; {
 		if ctx.Err() != nil {
 			return payloadDocument{}
@@ -46,13 +48,37 @@ func indexPayloadText(ctx context.Context, text string) payloadDocument {
 			}
 			d.columns[row] = points
 		}
+		if end-from > columnCheckpointBytes {
+			if line := d.formattedJSONLine(from, end); line != "" {
+				colors := colorJSONLine(ctx, line)
+				if colors[0].color != tcell.ColorDefault {
+					if d.longJSONLines == nil {
+						d.longJSONLines = map[int]jsonLineColors{}
+					}
+					d.longJSONLines[row] = colors
+				}
+			}
+		}
 		if newline < 0 {
 			break
 		}
 		from = end + 1
 		d.lines = append(d.lines, from)
 	}
+	if ctx.Err() != nil {
+		return payloadDocument{}
+	}
 	return d
+}
+
+func (d payloadDocument) formattedJSONLine(start, end int) string {
+	i := sort.Search(len(d.jsonRanges), func(i int) bool {
+		return d.jsonRanges[i].end > start
+	})
+	if i == len(d.jsonRanges) || start < d.jsonRanges[i].start {
+		return ""
+	}
+	return d.text[start:min(end, d.jsonRanges[i].end)]
 }
 
 func graphemeWidth(g *uniseg.Graphemes) int {
@@ -287,13 +313,19 @@ func (v *payloadText) Draw(screen tcell.Screen) {
 	selectionLow, selectionHigh := min(v.anchor, v.cursor), max(v.anchor, v.cursor)
 	for row := v.top; row < min(v.top+h, len(v.doc.lines)); row++ {
 		start, end := v.line(row)
+		colors := v.doc.longJSONLines[row]
+		if end-start <= columnCheckpointBytes {
+			if line := v.doc.formattedJSONLine(start, end); line != "" {
+				colors = colorJSONLine(context.Background(), line)
+			}
+		}
 		pos := v.doc.position(row, v.doc.text[start:end], v.left, true)
 		at := start + pos.byteOffset
 		g := uniseg.NewGraphemes(v.doc.text[at:end])
 		col := pos.cell - v.left
 		for col < w && g.Next() {
 			a, b := g.Positions()
-			style := tcell.StyleDefault
+			style := tcell.StyleDefault.Foreground(colors.at(pos.byteOffset + a))
 			matched := at+a < v.match[1] && at+b > v.match[0]
 			selected := at+a < selectionHigh && at+b > selectionLow
 			switch {

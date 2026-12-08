@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/gdamore/tcell/v2"
 )
 
 func TestPrettyJSONKeepsStructureAndLiteralsWithinBudget(t *testing.T) {
@@ -41,6 +43,93 @@ func TestPrettyJSONBeyondStandardNesting(t *testing.T) {
 	}
 	if _, err := prettyJSON(t.Context(), raw[:len(raw)-1], math.MaxInt); err == nil || errors.Is(err, errRenderLimit) {
 		t.Fatalf("incomplete JSON accepted as valid: %v", err)
+	}
+}
+
+func TestFormattedJSONTokenColors(t *testing.T) {
+	for _, tc := range []struct {
+		line, token string
+		color       tcell.Color
+	}{
+		{`  "a\":b": "escaped \\\\ \"quote\" {}",`, `"a\":b"`, tcell.ColorLightSkyBlue},
+		{`  "a\":b": "escaped \\\\ \"quote\" {}",`, `"escaped \\\\ \"quote\" {}"`, tcell.ColorPaleGreen},
+		{`  "count": -1.2e+05,`, "-1.2e+05", tcell.ColorWheat},
+		{`  "valid": false,`, "false", tcell.ColorLightSalmon},
+		{`  "absent": null`, "null", tcell.ColorSilver},
+		{`  "items": [],`, "[]", tcell.ColorThistle},
+		{`  "nested": {},`, "{}", tcell.ColorLightSkyBlue},
+		{"  ],", ",", tcell.ColorDefault},
+	} {
+		colors := colorJSONLine(t.Context(), tc.line)
+		start := strings.Index(tc.line, tc.token)
+		if start < 0 {
+			t.Fatalf("test token %q missing in %q", tc.token, tc.line)
+		}
+		for at := start; at < start+len(tc.token); at++ {
+			if got := colors.at(at); got != tc.color {
+				t.Fatalf("%q at byte %d of %q has color %v, want %v", tc.token, at, tc.line, got, tc.color)
+			}
+		}
+	}
+}
+
+func TestFormattedJSONScopesColorsToDecodedRecords(t *testing.T) {
+	u := newUI(t.Context(), &broker{})
+	records := []*storedRecord{
+		retainedRecord(t, nil, []byte(`{"good":true}`)),
+		retainedRecord(t, nil, []byte(`{"broken":false`)),
+	}
+	profiles := map[string]profile{}
+	limits := u.b.inspectionLimits(false, false)
+	result := u.preparePayload(t.Context(), records, profiles, "pretty", false, true, limits)
+	if !result.incomplete || len(result.jsonRanges) != 1 {
+		t.Fatalf("expected one colored JSON document in a mixed comparison, got %+v", result)
+	}
+	span := result.jsonRanges[0]
+	if got := result.text[span.start:span.end]; got != "{\n  \"good\": true\n}" {
+		t.Fatalf("colored unexpected text %q", got)
+	}
+	if raw := u.preparePayload(t.Context(), records[:1], profiles, "raw", false, false, limits); len(raw.jsonRanges) != 0 {
+		t.Fatalf("raw mode returned syntax colors: %+v", raw.jsonRanges)
+	}
+}
+
+func TestFormattedJSONColorsWhilePanningAndCopying(t *testing.T) {
+	text := "{\n  \"name\": \"" + strings.Repeat("é", 300) + "\"\n}"
+	doc := indexPayloadText(t.Context(), text, payloadJSONRange{0, len(text)})
+	if len(doc.longJSONLines) != 1 {
+		t.Fatal("expected the long JSON line to have its color offsets indexed")
+	}
+	var copied string
+	view := newPayloadText(func(s string) { copied = s })
+	view.setDocument(doc)
+	view.SetRect(0, 0, 10, 3)
+	const pan = 256
+	view.left = pan
+
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	check := func(wantFG, wantBG tcell.Color) {
+		t.Helper()
+		view.Draw(screen)
+		r, _, style, _ := screen.GetContent(0, 1)
+		fg, bg, _ := style.Decompose()
+		if r != 'é' || fg != wantFG || bg != wantBG {
+			t.Fatalf("panned cell %q has style %v/%v, want é with %v/%v", r, fg, bg, wantFG, wantBG)
+		}
+	}
+	check(tcell.ColorPaleGreen, tcell.ColorDefault)
+	at := view.offsetAt(1, 0)
+	view.match = [2]int{at, at + len("é")}
+	check(tcell.ColorBlack, tcell.ColorYellow)
+	view.selectRange(at, at+len("é"))
+	check(tcell.ColorBlack, tcell.ColorLightSkyBlue)
+	view.InputHandler()(tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModCtrl), nil)
+	if copied != "é" {
+		t.Fatalf("copied %q from colored text", copied)
 	}
 }
 

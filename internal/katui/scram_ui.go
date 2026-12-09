@@ -14,10 +14,11 @@ import (
 )
 
 func (u *ui) showSCRAMUsers() {
-	if u.b.client == nil || u.connectionPending() {
+	if u.b.client == nil || (u.clusters != nil && u.clusters.cancelAttempt != nil) {
 		return
 	}
 	b := u.b
+	usesTLS := b.scramUsesTLS()
 	target := b.profileName
 	if target == "" {
 		target = b.cluster
@@ -41,10 +42,10 @@ func (u *ui) showSCRAMUsers() {
 	}
 	buttons := func() {
 		credential, ok := selected()
-		add.SetDisabled(busy || !loaded)
-		disabled := add.IsDisabled() || !ok || !credential.supported()
-		rotate.SetDisabled(disabled)
-		revoke.SetDisabled(disabled)
+		add.SetDisabled(busy || !loaded || !usesTLS)
+		selectionUnavailable := busy || !loaded || !ok || !credential.supported()
+		rotate.SetDisabled(selectionUnavailable || !usesTLS)
+		revoke.SetDisabled(selectionUnavailable)
 		reload.SetDisabled(busy)
 	}
 	draw := func() {
@@ -75,7 +76,11 @@ func (u *ui) showSCRAMUsers() {
 		table.SetSelectable(len(visible) != 0, false).Select(min(row, len(visible)), 0).SetOffset(top, left)
 		buttons()
 		if loaded && !busy {
-			d.say(fmt.Sprintf("%d of %d SCRAM credentials", len(visible), len(all)))
+			status := fmt.Sprintf("%d of %d SCRAM credentials", len(visible), len(all))
+			if !usesTLS {
+				status += " · Connect with TLS to add or rotate passwords."
+			}
+			d.say(status)
 		}
 	}
 	refresh := func(outcome string) {
@@ -252,10 +257,15 @@ func (u *ui) confirmSCRAMWrite(b *broker, plan scramPlan, password string, appli
 	target := plan.target
 	preview := fmt.Sprintf("Cluster    %s (%s)\nUsername   %q\nMechanism  %s\nIterations %d",
 		b.cluster, plan.cluster, target.user, target.mechanism, target.iterations)
-	review := writeReview{title: string(plan.operation), preview: preview, action: string(plan.operation), backToDraft: plan.operation != scramRevoke}
-	if plan.operation != scramAdd {
-		review.destructive = true
-		review.phrase, review.field, review.prompt = target.user, "Exact username", "the exact username"
+	review := writeReview{
+		title: string(plan.operation), preview: preview, action: string(plan.operation),
+		phrase: target.user, field: "Exact username", prompt: "the exact username",
+		destructive: true, backToDraft: plan.operation != scramRevoke,
+	}
+	if plan.operation == scramAdd {
+		review.action = "Add or replace credential"
+		review.preview += "\n\nKafka can replace an existing password for this username and mechanism if its metadata is stale or a credential is added concurrently."
+	} else {
 		review.preview += "\n\nClients using this credential will need updated credentials to reconnect."
 	}
 

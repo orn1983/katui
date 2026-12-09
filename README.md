@@ -117,7 +117,7 @@ The configured Kafka identity needs permission to describe cluster ACLs and to a
 
 Press `6` to open **SCRAM Users**. Each row shows one user's mechanism and iteration count. Press `/` to filter by username or mechanism, or `r` to refresh.
 
-Press `n` to add a credential, `e` or Enter to rotate the selected password, or `d` to revoke the selected mechanism. New credentials default to SCRAM-SHA-512. Password entry is masked, with Alt+P for the password and Alt+C to repeat it. Press Alt+R to review, then Alt+A to apply. For rotations and revocations, type the exact username in review. Each change targets one mechanism. Use the ACLs view for the user's permissions.
+Press `n` to add a credential, `e` or Enter to rotate the selected password, or `d` to revoke the selected mechanism. TLS is required to add or rotate passwords. New credentials default to SCRAM-SHA-512. Password entry is masked, with Alt+P for the password and Alt+C to repeat it. Press Alt+R to review password changes. Type the exact username in review, then press Alt+A to apply. Kafka can replace an existing password during an add if its metadata is stale or the same user and mechanism are added concurrently. Each change targets one mechanism. Use the ACLs view for the user's permissions.
 
 Katui uses the connected profile. On a cluster with ACLs, the profile needs cluster `Describe` to list and review credentials and cluster `Alter` to apply changes. [Apache Kafka authorization documentation](https://kafka.apache.org/43/security/authorization-and-acls/).
 

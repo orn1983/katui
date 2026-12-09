@@ -392,7 +392,7 @@ func (u *ui) help() {
 		"Relative resets add a signed change, such as -100 or +50, to each selected partition's committed offset.",
 		k(string(aclBrowserKey)) + " Kafka ACLs  ·  " + k("/") + " Filter  " + k("n") + " New ACL  " + k("e") + " Edit  " + k("d") + " Delete  " + k("r") + " Refresh",
 		k(string(scramBrowserKey)) + " SCRAM Users  ·  " + k("/") + " Filter  " + k("n") + " Add credential  " + k("e") + " Rotate password  " + k("d") + " Revoke credential  " + k("r") + " Refresh",
-		"In the password editor, " + k("Alt+R") + " Review. In review, " + k("Alt+A") + " Apply. Type the exact username for rotations and revocations.",
+		"In the password editor, " + k("Alt+R") + " Review. Type the exact username in review, then press " + k("Alt+A") + " Apply. Adding or rotating a password requires TLS.",
 		"",
 		"Consume",
 		k("c") + " Open Consume  " + k("Alt+P") + " Focus partitions in the dialog",

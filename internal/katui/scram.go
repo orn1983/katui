@@ -10,9 +10,12 @@ import (
 
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
+	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 const scramDefaultIterations = 8192
+
+var errSCRAMRequiresTLS = errors.New("a TLS connection is required to add or rotate SCRAM credentials")
 
 type scramCredential struct {
 	user       string
@@ -36,6 +39,14 @@ type scramPlan struct {
 	cluster   string
 	operation scramOperation
 	target    scramCredential
+}
+
+func (b *broker) scramUsesTLS() bool {
+	if b.client == nil {
+		return false
+	}
+	enabled, _ := b.client.OptValue(kgo.DialTLS).(bool)
+	return enabled
 }
 
 func (b *broker) listSCRAMCredentials(ctx context.Context) ([]scramCredential, error) {
@@ -89,6 +100,9 @@ func (b *broker) checkSCRAMTarget(ctx context.Context, p scramPlan) error {
 }
 
 func (b *broker) prepareSCRAM(ctx context.Context, operation scramOperation, target scramCredential) (scramPlan, error) {
+	if (operation == scramAdd || operation == scramRotate) && !b.scramUsesTLS() {
+		return scramPlan{}, errSCRAMRequiresTLS
+	}
 	if strings.TrimSpace(target.user) == "" {
 		return scramPlan{}, errors.New("enter the Kafka username")
 	}
@@ -108,6 +122,10 @@ func (b *broker) applySCRAM(ctx context.Context, p scramPlan, password string) (
 	var upsert []kadm.UpsertSCRAM
 	switch p.operation {
 	case scramAdd, scramRotate:
+		// The upsert sends password-equivalent material, even with SCRAM authentication.
+		if !b.scramUsesTLS() {
+			return false, errSCRAMRequiresTLS
+		}
 		if password == "" {
 			return false, errors.New("enter a password")
 		}

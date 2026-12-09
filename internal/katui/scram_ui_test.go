@@ -16,7 +16,7 @@ import (
 func TestSCRAMUsersAddRotateAndRevoke(t *testing.T) {
 	const user, otherPassword = "visitor-fixture", "existing-sha256-fixture"
 	const firstPassword, nextPassword = "new-sha512-fixture", "rotated-sha512-fixture"
-	cluster, config := aclTestCluster(t, kfake.Superuser("SCRAM-SHA-256", user, otherPassword))
+	cluster, config, clientTLS := scramTLSTestCluster(t, kfake.Superuser("SCRAM-SHA-256", user, otherPassword))
 	u, screen, _ := startClusterUI(t, nil, "-b", cluster.ListenAddrs()[0], "--client-config", config)
 	key := func(k tcell.Key, r rune, mod tcell.ModMask) { clusterKey(t, screen, k, r, mod) }
 	waitInput := func(label string) {
@@ -61,7 +61,7 @@ func TestSCRAMUsersAddRotateAndRevoke(t *testing.T) {
 		if sha512 {
 			mechanism = auth.AsSha512Mechanism()
 		}
-		client, err := kgo.NewClient(kgo.SeedBrokers(cluster.ListenAddrs()...), kgo.SASL(mechanism), kgo.RequestRetries(0))
+		client, err := kgo.NewClient(kgo.SeedBrokers(cluster.ListenAddrs()...), kgo.DialTLSConfig(clientTLS), kgo.SASL(mechanism), kgo.RequestRetries(0))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,12 +92,22 @@ func TestSCRAMUsersAddRotateAndRevoke(t *testing.T) {
 	setInput(user)
 	setPassword(firstPassword)
 	key(tcell.KeyRune, 'r', tcell.ModAlt)
+	waitInput("Exact username")
+	key(tcell.KeyRune, 'a', tcell.ModAlt)
+	key(tcell.KeyTab, 0, 0)
 	waitKeyboardState(t, u, "add review did not show the mechanism without the password", func() bool {
 		preview, ok := u.app.GetFocus().(*tview.TextView)
-		return ok && u.modalDepth == 3 && strings.Contains(preview.GetText(true), "SCRAM-SHA-512") &&
-			strings.Contains(preview.GetText(true), user) && !strings.Contains(preview.GetText(true), firstPassword)
+		if !ok || u.modalDepth != 3 {
+			return false
+		}
+		text := preview.GetText(true)
+		return strings.Contains(text, "SCRAM-SHA-512") && strings.Contains(text, user) &&
+			strings.Contains(text, "can replace an existing password") && !strings.Contains(text, firstPassword)
 	})
 	login(firstPassword, true, false)
+	key(tcell.KeyBacktab, 0, 0)
+	waitInput("Exact username")
+	setInput(user)
 	key(tcell.KeyRune, 'a', tcell.ModAlt)
 	waitTable(2)
 	login(firstPassword, true, true)
@@ -131,4 +141,45 @@ func TestSCRAMUsersAddRotateAndRevoke(t *testing.T) {
 	waitTable(1)
 	login(nextPassword, true, false)
 	login(otherPassword, false, true)
+}
+
+func TestSCRAMUsersIgnoresMonitoringErrorsButWaitsForClusterSwitch(t *testing.T) {
+	cluster, config := aclTestCluster(t)
+	u, screen, _ := startClusterUI(t, nil, "-b", cluster.ListenAddrs()[0], "--client-config", config)
+	u.post(func() {
+		u.focus(u.table)
+		u.monitorPaused = false
+		u.errors[u.monitorRequest()] = "fixture monitor error"
+		u.keys(tcell.NewEventKey(tcell.KeyRune, '6', 0))
+		if u.modalDepth != 1 {
+			t.Error("monitor error blocked the SCRAM Users shortcut")
+		}
+	})
+	waitKeyboardState(t, u, "plaintext SCRAM listing did not load", func() bool {
+		table, ok := u.app.GetFocus().(*tview.Table)
+		return ok && u.modalDepth == 1 && table.GetRowCount() == 2
+	})
+	for _, key := range "ned" {
+		clusterKey(t, screen, tcell.KeyRune, key, 0)
+	}
+	waitKeyboardState(t, u, "plaintext must offer Revoke but keep Add and Rotate disabled", func() bool {
+		input, ok := u.app.GetFocus().(*tview.InputField)
+		return ok && u.modalDepth == 2 && strings.HasPrefix(input.GetLabel(), "Exact username")
+	})
+	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	waitKeyboardState(t, u, "could not close SCRAM Users", func() bool { return u.modalDepth == 0 })
+	u.post(func() {
+		u.showClusters()
+		if u.clusters == nil {
+			t.Error("could not open the cluster picker")
+			return
+		}
+		u.clusters.cancelAttempt = func() {}
+		u.keys(tcell.NewEventKey(tcell.KeyRune, '6', 0))
+		u.clusters.cancelAttempt = nil
+		if u.modalDepth != 0 {
+			t.Error("opened SCRAM Users while switching clusters")
+		}
+	})
 }

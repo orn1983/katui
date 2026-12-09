@@ -14,6 +14,7 @@ const (
 	copyViewKey     = '.'
 	toggleColorsKey = ','
 	aclBrowserKey   = '5'
+	scramBrowserKey = '6'
 )
 
 func keyHint(key string) string {

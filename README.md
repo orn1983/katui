@@ -9,7 +9,7 @@ katui is a terminal UI for Apache Kafka.
 - **Read records.** Follow live messages or start at a timestamp or offset. Search, compare, copy, and export records.
 - **Produce records.** Send text or Protobuf with an optional key and headers. Choose a partition or let the producer route it.
 - **Inspect payloads.** Read syntax-colored JSON or explore it as a tree. View CSV as a table or pivot, and decode Protobuf using local schemas.
-- **Administer Kafka.** Manage ACLs and topics, set retention in human-readable units, reset group offsets, and request rebalances. Review changes before applying them.
+- **Administer Kafka.** Manage topics, ACLs, and SCRAM credentials, set retention in human-readable units, reset group offsets, and request rebalances. Review changes before applying them.
 
 ![katui’s Topics view shows partition counts, message rates, and disk usage. The parcel.scans row is yellow because 35 of its 36 replicas are in sync.](docs/screenshots/topics.png)
 
@@ -62,7 +62,7 @@ Omit fields you do not use. By default, a native JSON configuration adds `ca_fil
 
 ## Use
 
-Press `1` for Topics, `2` for Consumer Groups, `3` for Messages, `4` for Clusters, and `5` for ACLs on the connected cluster. Use `/` to search, Enter to open, Esc to go back, and Tab to move focus. Press `?` for commands and `?` again for keyboard shortcuts. In Clusters, Enter connects, `e` edits a profile, and `n` starts a new connection.
+Press `1` for Topics, `2` for Consumer Groups, `3` for Messages, `4` for Clusters, `5` for ACLs, and `6` for SCRAM Users. Use `/` to search, Enter to open, Esc to go back, and Tab to move focus. Press `?` for commands and `?` again for keyboard shortcuts. In Clusters, Enter connects, `e` edits a profile, and `n` starts a new connection.
 
 Press `q` to quit with confirmation or Ctrl+C to interrupt and exit.
 
@@ -112,6 +112,14 @@ Press `5` to open **Kafka ACLs** for the connected cluster. Press `/` to filter 
 For a new or edited binding, Alt+R opens a review of the exact principal, host, resource pattern, operation, and permission. Type the confirmation phrase shown and press Alt+A to apply. Editing creates the replacement before removing the original. If removal fails, both bindings can remain. Check the list before trying again.
 
 The configured Kafka identity needs permission to describe cluster ACLs and to alter them for writes. Katui uses Kafka's ACL APIs and requires a broker with an authorizer and support for resource patterns. [Apache Kafka ACL documentation](https://kafka.apache.org/43/security/authorization-and-acls/).
+
+### Manage SCRAM credentials
+
+Press `6` to open **SCRAM Users**. Each row shows one user's mechanism and iteration count. Press `/` to filter by username or mechanism, or `r` to refresh.
+
+Press `n` to add a credential, `e` or Enter to rotate the selected password, or `d` to revoke the selected mechanism. New credentials default to SCRAM-SHA-512. Password entry is masked, with Alt+P for the password and Alt+C to repeat it. Press Alt+R to review, then Alt+A to apply. For rotations and revocations, type the exact username in review. Each change targets one mechanism. Use the ACLs view for the user's permissions.
+
+Katui uses the connected profile. On a cluster with ACLs, the profile needs cluster `Describe` to list and review credentials and cluster `Alter` to apply changes. [Apache Kafka authorization documentation](https://kafka.apache.org/43/security/authorization-and-acls/).
 
 ### Monitor consumer rates
 

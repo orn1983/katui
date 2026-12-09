@@ -54,7 +54,39 @@ func seedMigrationOffsets(t *testing.T, ctx context.Context, b *broker, producer
 }
 
 func migrationReset() adminInput {
-	return adminInput{operation: opReset, target: migrationGroup, mode: 2, selected: []partKey{{migrationTopic, 0}, {migrationTopic, 1}}}
+	return adminInput{operation: opReset, target: migrationGroup, mode: resetEarliest, selected: []partKey{{migrationTopic, 0}, {migrationTopic, 1}}}
+}
+
+func TestRelativeResetRejectsTargetsOutsideTheLog(t *testing.T) {
+	b, _, producer := migrationBroker(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	seedMigrationOffsets(t, ctx, b, producer)
+	input := migrationReset()
+	input.mode = resetRelative
+
+	for _, test := range []struct{ change, reason string }{
+		{"-2", "outside retained"},
+		{"+2", "outside retained"},
+		{"+9223372036854775807", "exceeds Kafka's offset range"},
+		{"-9223372036854775808", "outside retained"},
+		{"2.5", "signed integer"},
+	} {
+		input.value = test.change
+		if _, err := b.prepareAdmin(ctx, input); err == nil || !strings.Contains(err.Error(), test.reason) {
+			t.Errorf("relative change %q returned %v, want %q", test.change, err, test.reason)
+		}
+	}
+	input.value = "+1"
+	plan, err := b.prepareAdmin(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range plan.changes {
+		if change.old != 1 || change.target != 2 {
+			t.Errorf("relative change did not target the log end: %+v", change)
+		}
+	}
 }
 
 func TestAdminRequiresClusterIdentity(t *testing.T) {
@@ -102,6 +134,9 @@ func TestApplyRevalidatesReviewedState(t *testing.T) {
 			b, c, producer := migrationBroker(t)
 			seedMigrationOffsets(t, ctx, b, producer)
 			input := migrationReset()
+			if change.name == "committed offset" {
+				input.mode, input.value = resetRelative, "-1"
+			}
 			var member atomic.Pointer[string]
 			member.Store(ptr("reviewed-member"))
 			if change.name == "membership" {

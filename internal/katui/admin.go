@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/twmb/franz-go/pkg/kadm"
@@ -26,6 +27,16 @@ const (
 )
 
 var topicName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,249}$`)
+
+type offsetResetMode int
+
+const (
+	resetTimestamp offsetResetMode = iota
+	resetAbsolute
+	resetRelative
+	resetEarliest
+	resetLatest
+)
 
 type setting struct {
 	value, source                  string
@@ -65,7 +76,7 @@ type adminInput struct {
 	replicas          int16
 	settings          map[string]*string
 	selected          []partKey
-	mode              int
+	mode              offsetResetMode
 	value             string
 }
 
@@ -531,8 +542,9 @@ func (b *broker) prepareAdmin(ctx context.Context, in adminInput) (adminPlan, er
 			return p, err
 		}
 		var at map[partKey]int64
-		var absolute *int64
-		if in.mode == 0 {
+		var offset int64
+		switch in.mode {
+		case resetTimestamp:
 			t, e := timestamp(in.value)
 			if e != nil {
 				return p, e
@@ -541,12 +553,21 @@ func (b *broker) prepareAdmin(ctx context.Context, in adminInput) (adminPlan, er
 			if err != nil {
 				return p, err
 			}
-		}
-		if in.mode == 1 {
-			absolute = nonnegative(in.value)
+		case resetAbsolute:
+			absolute := nonnegative(in.value)
 			if absolute == nil {
 				return p, errors.New("absolute offset must be a nonnegative integer")
 			}
+			offset = *absolute
+		case resetRelative:
+			offset, err = strconv.ParseInt(strings.TrimSpace(in.value), 10, 64)
+			if err != nil {
+				return p, errors.New("relative change must be a signed integer such as -100 or +50")
+			}
+			fmt.Fprintf(&preview, "Relative change %+d from each committed offset.\n", offset)
+		case resetEarliest, resetLatest:
+		default:
+			return p, errors.New("choose an offset reset mode")
 		}
 		preview.WriteString("Offsets identify the next record to read. Moving backward replays records. Moving forward skips them.\n\n")
 		for _, name := range names {
@@ -563,15 +584,20 @@ func (b *broker) prepareAdmin(ctx context.Context, in adminInput) (adminPlan, er
 			}
 			c := offsetChange{key: key, old: p.offsets[key], low: *low, high: *high, target: *high}
 			switch in.mode {
-			case 0:
+			case resetTimestamp:
 				c.target = at[key]
 				if c.target < 0 {
 					c.target = *high
 					c.fallback = true
 				}
-			case 1:
-				c.target = *absolute
-			case 2:
+			case resetAbsolute:
+				c.target = offset
+			case resetRelative:
+				if offset > math.MaxInt64-c.old {
+					return p, fmt.Errorf("%s relative target exceeds Kafka's offset range", key)
+				}
+				c.target = c.old + offset
+			case resetEarliest:
 				c.target = *low
 			}
 			if c.target < *low || c.target > *high {

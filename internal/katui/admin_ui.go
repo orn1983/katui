@@ -374,7 +374,7 @@ func topicDurationHelp(content *tview.Flex, key, value *tview.InputField, enable
 
 func (u *ui) groupForm(group, scope, topic string, partition int32) {
 	form := tview.NewForm().SetItemPadding(0)
-	selector := newPartitionSelector(u)
+	selector := newPartitionSelector(u, true)
 	body := tview.NewFlex().SetDirection(tview.FlexRow)
 	if u.width >= 100 {
 		body.SetDirection(tview.FlexColumn)
@@ -385,13 +385,28 @@ func (u *ui) groupForm(group, scope, topic string, partition int32) {
 			render()
 		}
 	})
-	var value *tview.InputField
-	mode := dropdown(form, buttonLabel("Mode", "Alt+M"), []string{"Timestamp", "Absolute offset", "Earliest retained", "Latest"}, 0, func(i int) {
-		if value != nil {
-			value.SetDisabled(i >= 2)
+	mode := dropdown(form, buttonLabel("Mode", "Alt+M"),
+		[]string{"Timestamp", "Absolute offset", "Relative offset", "Earliest retained", "Latest"}, int(resetTimestamp), nil)
+	value := field(form, buttonLabel("Value", "Alt+V"), "").SetPlaceholder("Timestamp")
+	lastMode := resetTimestamp
+	updateValue := func(active bool, mode offsetResetMode) {
+		if mode != lastMode {
+			value.SetText("")
+			lastMode = mode
 		}
-	})
-	value = field(form, buttonLabel("Value", "Alt+V"), "")
+		value.SetDisabled(!active || mode >= resetEarliest)
+		switch mode {
+		case resetTimestamp:
+			value.SetPlaceholder("Timestamp")
+		case resetAbsolute:
+			value.SetPlaceholder("Absolute offset")
+		case resetRelative:
+			value.SetPlaceholder("Change from each commit, e.g. -100 or +50")
+		default:
+			value.SetPlaceholder("")
+		}
+	}
+	mode.SetSelectedFunc(func(_ string, i int) { updateValue(true, offsetResetMode(i)) })
 	d := u.dialog("Manage group · "+group, body, form)
 	notice := tview.NewTextView().SetWordWrap(true)
 	selector.changed = func() {
@@ -405,26 +420,34 @@ func (u *ui) groupForm(group, scope, topic string, partition int32) {
 		}
 		_, operation := op.GetCurrentOption()
 		m, _ := mode.GetCurrentOption()
-		in := adminInput{operation: operation, target: group, selected: selector.selected(), mode: m, value: value.GetText()}
+		in := adminInput{operation: operation, target: group, selected: selector.selected(), mode: offsetResetMode(m), value: value.GetText()}
 		if operation == opReset && len(in.selected) == 0 {
 			d.say("Select at least one committed partition")
 			return
 		}
 		u.prepareReview(d, in, &busy, reviewButton, op, func(plan adminPlan) {
+			if in.operation == opReset {
+				currentMode, _ := mode.GetCurrentOption()
+				if mode.IsOpen() || offsetResetMode(currentMode) != in.mode || value.GetText() != in.value ||
+					!slices.Equal(selector.selected(), in.selected) {
+					d.say("Reset settings changed. Review the current values.")
+					return
+				}
+			}
 			d.close()
 			u.adminReview(plan, nil, nil)
 		})
 	}
-	all := d.button("All", "a", func() { selector.every(true) })
-	none := d.button("None", "n", func() { selector.every(false) })
-	reviewButton = d.button("Review", "r", review)
+	all := d.button("All", "Alt+A", func() { selector.every(true) })
+	none := d.button("None", "Alt+N", func() { selector.every(false) })
+	reviewButton = d.button("Review", "Alt+R", review)
 	d.button("Cancel", "Esc", d.close)
 	render = func() {
 		_, operation := op.GetCurrentOption()
 		reset := operation == opReset
 		mode.SetDisabled(!reset)
 		index, _ := mode.GetCurrentOption()
-		value.SetDisabled(!reset || index >= 2)
+		updateValue(reset, offsetResetMode(index))
 		all.SetDisabled(!reset)
 		none.SetDisabled(!reset)
 		body.Clear().AddItem(form, 0, 1, true)
@@ -456,11 +479,10 @@ func (u *ui) groupForm(group, scope, topic string, partition int32) {
 				focusForm(u, form, 1)
 			}
 		case 'v':
-			if reset {
+			index, _ := mode.GetCurrentOption()
+			if reset && offsetResetMode(index) < resetEarliest {
 				focusForm(u, form, 2)
 			}
-		case 'g':
-			review()
 		default:
 			return false
 		}
@@ -479,6 +501,7 @@ func (u *ui) groupForm(group, scope, topic string, partition int32) {
 				d.say(err.Error())
 				return
 			}
+			selector.commits = offsets
 			for k := range offsets {
 				if scope != "" && k.Topic != scope {
 					continue

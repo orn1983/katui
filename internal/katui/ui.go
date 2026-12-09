@@ -50,6 +50,7 @@ type ui struct {
 	table                          *tview.Table
 	tableContent                   *browserTableContent
 	detail                         *tview.TextView
+	groupOffsets                   *tview.TextView
 	rows                           []tableRow
 	layout                         string
 	workspace                      int
@@ -211,6 +212,9 @@ func (u *ui) run() error {
 	u.table.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(event, u.table, nil) })
 	u.detail = tview.NewTextView().SetScrollable(true).SetWrap(false).SetDynamicColors(true)
 	u.detail.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(event, nil, u.detail) })
+	u.groupOffsets = tview.NewTextView().SetScrollable(true).SetWrap(false)
+	u.groupOffsets.SetBorder(true).SetBorderColor(tcell.ColorDarkSlateGray)
+	u.groupOffsets.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(event, nil, u.groupOffsets) })
 	u.body = tview.NewFlex()
 	u.shell = tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(u.header, 1, 0, false).AddItem(u.tabs, 1, 0, false).
@@ -379,6 +383,9 @@ func (u *ui) focus(p tview.Primitive) {
 	if u.detail != nil {
 		u.detail.SetBorderColor(tcell.ColorDarkSlateGray)
 	}
+	if u.groupOffsets != nil {
+		u.groupOffsets.SetBorderColor(tcell.ColorDarkSlateGray)
+	}
 	if u.inspector != nil {
 		u.inspector.root.Box.SetBorderColor(tcell.ColorDarkSlateGray)
 	}
@@ -387,6 +394,8 @@ func (u *ui) focus(p tview.Primitive) {
 		u.table.SetBorderColor(u.accent)
 	case u.detail:
 		u.detail.SetBorderColor(u.accent)
+	case u.groupOffsets:
+		u.groupOffsets.SetBorderColor(u.accent)
 	}
 	u.app.SetFocus(p)
 }
@@ -614,7 +623,11 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 	}
 	if u.search.HasFocus() {
 		if ev.Key() == tcell.KeyTab || ev.Key() == tcell.KeyBacktab {
-			u.focus(u.mainPane())
+			if ev.Key() == tcell.KeyBacktab && u.showGroupOffsets() {
+				u.focus(u.groupOffsets)
+			} else {
+				u.focus(u.mainPane())
+			}
 			return nil
 		}
 		return ev
@@ -670,7 +683,7 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 		}
 		u.tableZoom = !u.tableZoom
 		u.refreshView()
-		if !u.tableZoom {
+		if !u.tableZoom || u.groupOffsets.HasFocus() {
 			u.focus(u.mainPane())
 		}
 	case 'b':
@@ -740,6 +753,17 @@ func (u *ui) cycleFocus(reverse bool) {
 		}
 		return
 	}
+	if u.showGroupOffsets() {
+		switch {
+		case u.groupOffsets.HasFocus() && reverse:
+			u.focus(u.table)
+		case u.groupOffsets.HasFocus() || reverse:
+			u.focus(u.search)
+		default:
+			u.focus(u.groupOffsets)
+		}
+		return
+	}
 	if u.workspace == 2 && u.inspector != nil {
 		if u.inspector.root.HasFocus() {
 			if u.inspector.cycle(reverse) {
@@ -799,6 +823,9 @@ func (u *ui) selectRow(row int) {
 	}
 	loc.selected = u.rows[row-1].id
 	loc.row = row - 1
+	if u.showGroupOffsets() {
+		u.updateGroupOffsets()
+	}
 	if u.workspace == 2 {
 		if rec := u.rows[row-1].record; rec != nil {
 			u.pin(rec)
@@ -852,9 +879,9 @@ func (u *ui) updateControls(kind string) string {
 		}
 		actions = append(actions, k("g")+" Consumers", k("c")+" Consume", k("a")+" Manage", k("d")+" Delete")
 	case "groups":
-		actions = []string{k("Enter") + " Open group", k("a") + " Manage", k("s") + " Sort", k("r") + " Refresh"}
+		actions = []string{k("Enter") + " Open group", k("Tab") + " Offsets", k("a") + " Manage", k("s") + " Sort", k("r") + " Refresh"}
 	case "picker":
-		actions = []string{k("Esc") + " Back", k("Enter") + " Open group", k("/") + " Search", k("s") + " Sort", k("r") + " Refresh"}
+		actions = []string{k("Esc") + " Back", k("Enter") + " Open group", k("Tab") + " Offsets", k("a") + " Manage", k("/") + " Search", k("s") + " Sort", k("r") + " Refresh"}
 	case "group", "group-detail":
 		actions = []string{k("Esc") + " Back"}
 		if kind == "group" {
@@ -885,6 +912,8 @@ func (u *ui) refreshView() {
 	}
 	loc := u.current()
 	showInspector := loc.kind == "messages" && !u.tableZoom
+	showOffsets := u.showGroupOffsets()
+	offsetsBeside := showOffsets && u.width >= 175
 	if !showInspector && u.inspector != nil {
 		u.inspector.setPreviewVisible(false)
 	}
@@ -919,7 +948,7 @@ func (u *ui) refreshView() {
 	if u.width > 0 && tview.TaggedStringWidth(controls) > u.width {
 		controlRows = len(tview.WordWrap(controls, u.width))
 	}
-	layout := fmt.Sprintf("%s/%t/%t/%d", loc.kind, u.tableZoom, u.width < 100, controlRows)
+	layout := fmt.Sprintf("%s/%t/%t/%d/%t", loc.kind, u.tableZoom, u.width < 100, controlRows, offsetsBeside)
 	if layout != u.layout {
 		u.layout = layout
 		u.body.Clear()
@@ -945,6 +974,12 @@ func (u *ui) refreshView() {
 				u.body.SetDirection(tview.FlexColumn)
 			}
 			u.body.AddItem(&messageList{u.table, u}, 0, 1, true).AddItem(u.inspector.root, 0, 1, false)
+		} else if showOffsets {
+			if offsetsBeside {
+				u.body.SetDirection(tview.FlexColumn).AddItem(u.table, 0, 1, true).AddItem(u.groupOffsets, 54, 0, false)
+			} else {
+				u.body.SetDirection(tview.FlexRow).AddItem(u.table, 0, 1, true).AddItem(u.groupOffsets, 6, 0, false)
+			}
 		} else {
 			pane := u.mainPane()
 			if loc.kind == "messages" {
@@ -979,6 +1014,9 @@ func (u *ui) refreshView() {
 	} else {
 		header, width, rows := u.browserRows(loc)
 		u.renderTable(header, width, rows)
+		if showOffsets {
+			u.updateGroupOffsets()
+		}
 	}
 	if loc.kind == "messages" {
 		if showInspector {

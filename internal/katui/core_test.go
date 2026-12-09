@@ -220,7 +220,7 @@ func TestKafkaIntegration(t *testing.T) {
 	if err != nil || old[key] != 1 {
 		t.Fatalf("reader changed group offsets: %v %v", old, err)
 	}
-	reset := adminInput{operation: opReset, target: group, selected: []partKey{key}, mode: 0, value: "2099-01-01T00:00:00Z"}
+	reset := adminInput{operation: opReset, target: group, selected: []partKey{key}, mode: resetTimestamp, value: "2099-01-01T00:00:00Z"}
 	plan, err = b.prepareAdmin(ctx, reset)
 	if err != nil || len(plan.changes) != 1 || !plan.changes[0].fallback || plan.changes[0].target != 3 {
 		t.Fatalf("review offset reset: %+v %v", plan.changes, err)

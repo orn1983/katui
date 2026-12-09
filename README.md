@@ -87,6 +87,14 @@ From Topics, `d` opens deletion for the selected topic. Press Alt+R to review, t
 
 From Consumer Groups, `a` opens offset resets, group deletion, and rebalances. The group must be empty before you reset its offsets or delete it. Rebalancing removes the current members of a classic consumer group so they can rejoin. Press Alt+R to review group changes, type the exact group name, and press Alt+A to apply. If a write times out or partially succeeds, check the resulting state before reviewing again.
 
+### Reset consumer group offsets
+
+Highlight a group to see each partition’s committed offset. Tab focuses the offsets pane for scrolling. The group’s partition list also includes a **Committed** column.
+
+Press `a` to manage the group. The reset picker displays each partition’s committed offset from Kafka. Use Alt+P to focus the list, Space to toggle a partition, Alt+A to select all, or Alt+N to clear the selection. Use Alt+M to choose a reset mode and Alt+V to edit its value.
+
+**Relative offset** adds a signed change to each selected partition’s committed offset. For example, `-100` moves each partition back 100 offsets and `+50` advances each by 50. Alt+R shows the exact current and proposed offsets. Each target must be between the retained start and log end.
+
 <details>
 <summary>Editing and confirming changes</summary>
 

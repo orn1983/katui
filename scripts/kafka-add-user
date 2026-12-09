@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+
+set +x
+set -e
+
+die() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+if [[ ${1:-} == -h || ${1:-} == --help ]]; then
+    cat <<'EOF'
+Usage: kafka-add-user
+
+Interactively set a Kafka user's SCRAM credentials. You'll need an existing
+admin client properties file and kafka-configs.sh or kafka-configs on PATH.
+Set KAFKA_CONFIGS to use a specific copy of the Kafka tool.
+Set KAFKA_BOOTSTRAP_SERVERS and KAFKA_ADMIN_CONFIG to prefill the prompts.
+EOF
+    exit 0
+fi
+[[ $# == 0 ]] || die 'Usage: kafka-add-user'
+
+if [[ -n ${KAFKA_CONFIGS:-} ]]; then
+    kafka_configs=$(command -v -- "$KAFKA_CONFIGS") || die "Cannot run KAFKA_CONFIGS: $KAFKA_CONFIGS"
+else
+    kafka_configs=$(command -v kafka-configs.sh || command -v kafka-configs) ||
+        die 'Put kafka-configs.sh or kafka-configs on PATH, or set KAFKA_CONFIGS to its path.'
+fi
+
+prompt() {
+    printf '%s' "$1" >&2
+    IFS= read -r "$2" || die 'Cancelled.'
+}
+
+broker_default=${KAFKA_BOOTSTRAP_SERVERS:-}
+broker_prompt='Kafka bootstrap servers (host:port)'
+if [[ -n $broker_default ]]; then
+    broker_prompt+=" [$broker_default]"
+fi
+broker=''
+while [[ -z $broker ]]; do
+    prompt "$broker_prompt: " broker
+    broker=${broker:-$broker_default}
+done
+
+admin_config_default=${KAFKA_ADMIN_CONFIG:-./admin.properties}
+while :; do
+    prompt "Admin client properties [$admin_config_default]: " admin_config
+    admin_config=${admin_config:-$admin_config_default}
+    if [[ $admin_config == '~/'* ]]; then
+        admin_config="$HOME/${admin_config:2}"
+    fi
+    [[ -f $admin_config && -r $admin_config ]] && break
+    printf 'Cannot read %s. Enter the path to your admin properties file.\n' "$admin_config" >&2
+done
+
+kafka_user=''
+while [[ -z $kafka_user ]]; do
+    prompt 'Kafka username: ' kafka_user
+done
+
+while :; do
+    prompt 'SCRAM mechanism, 512 or 256 [512]: ' selection
+    case $selection in
+        ''|512|SCRAM-SHA-512) mechanism=SCRAM-SHA-512; break ;;
+        256|SCRAM-SHA-256) mechanism=SCRAM-SHA-256; break ;;
+        *) printf 'Enter 512 or 256.\n' >&2 ;;
+    esac
+done
+
+printf 'Set %s credentials for "%s" on %s?\n' "$mechanism" "$kafka_user" "$broker" >&2
+printf 'An existing password for this user and mechanism will be replaced.\n' >&2
+prompt 'Continue? [y/N]: ' answer
+case $answer in
+    y|Y|yes|YES) ;;
+    *) printf 'Cancelled.\n' >&2; exit 0 ;;
+esac
+
+read_password() {
+    printf '%s' "$1" >&2
+    if ! IFS= read -rs "$2"; then
+        printf '\n' >&2
+        die 'Cancelled.'
+    fi
+    printf '\n' >&2
+}
+
+printable_ascii() {
+    local LC_ALL=C
+    [[ $1 != *[![:print:]]* ]]
+}
+
+generated=0
+while :; do
+    read_password 'Password (Enter to generate): ' password
+    if [[ -z $password ]]; then
+        command -v openssl >/dev/null || die 'Install openssl to generate a password, or enter one.'
+        password=$(openssl rand -hex 32) || die 'Could not generate a password.'
+        generated=1
+        break
+    fi
+    if ! printable_ascii "$password"; then
+        printf 'Use printable ASCII characters or generate a password.\n' >&2
+        continue
+    fi
+    read_password 'Repeat password: ' repeated_password
+    [[ $password == "$repeated_password" ]] && break
+    printf 'Passwords did not match.\n' >&2
+done
+
+umask 077
+credential_file=$(mktemp "${TMPDIR:-/tmp}/kafka-scram.XXXXXXXX")
+trap 'rm -f -- "$credential_file"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# Java properties uses backslash escapes. Preserve literal backslashes in the password.
+printf '%s=iterations=8192,password=%s\n' "$mechanism" "${password//\\/\\\\}" > "$credential_file"
+
+"$kafka_configs" --bootstrap-server "$broker" --command-config "$admin_config" \
+    --alter --entity-type users --entity-name "$kafka_user" \
+    --add-config-file "$credential_file"
+
+if [[ $generated == 1 ]]; then
+    printf 'Generated password for %s: %s\n' "$kafka_user" "$password"
+fi

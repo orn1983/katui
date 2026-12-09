@@ -391,6 +391,8 @@ func (u *ui) help() {
 		k("Alt+M") + " Reset mode  " + k("Alt+V") + " Value  " + k("Alt+P") + " Partitions  " + k("Alt+A") + " All  " + k("Alt+N") + " None  " + k("Alt+R") + " Review",
 		"Relative resets add a signed change, such as -100 or +50, to each selected partition's committed offset.",
 		k(string(aclBrowserKey)) + " Kafka ACLs  ·  " + k("/") + " Filter  " + k("n") + " New ACL  " + k("e") + " Edit  " + k("d") + " Delete  " + k("r") + " Refresh",
+		k(string(scramBrowserKey)) + " SCRAM Users  ·  " + k("/") + " Filter  " + k("n") + " Add credential  " + k("e") + " Rotate password  " + k("d") + " Revoke credential  " + k("r") + " Refresh",
+		"In the password editor, " + k("Alt+R") + " Review. Type the exact username in review, then press " + k("Alt+A") + " Apply. Adding or rotating a password requires TLS.",
 		"",
 		"Consume",
 		k("c") + " Open Consume  " + k("Alt+P") + " Focus partitions in the dialog",
@@ -457,6 +459,7 @@ func (u *ui) palette() {
 	add("Kafka clusters", '4', u.showClusters)
 	if u.b.client != nil {
 		add("Kafka ACLs", aclBrowserKey, u.showACLs)
+		add("SCRAM Users", scramBrowserKey, u.showSCRAMUsers)
 	}
 	if u.workspace == 2 && len(u.records) > 0 {
 		add("Clear message buffer", 'l', u.clearBuffer)

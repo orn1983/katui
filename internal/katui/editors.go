@@ -190,8 +190,21 @@ func (p *payloadPane) closeProtoTypes() {
 }
 
 func (p *payloadPane) protoEditor(topic string) {
+	p.protoEditorFromPath(topic, "")
+}
+
+func (p *payloadPane) protoEditorFromPath(topic, path string) {
 	u := p.u
 	profile := u.profile(topic)
+	if path != "" {
+		config := protoProfile{Framing: "raw"}
+		if profile.Protobuf != nil {
+			config = *profile.Protobuf
+		}
+		config.Path = path
+		profile.Protobuf = &config
+		profile.schema = nil
+	}
 	u.chooseProtoSchema(topic, profile, false, func(cfg protoProfile, schema *loadedSchema, save bool) {
 		profile.Protobuf = &cfg
 		profile.schema = schema
@@ -203,6 +216,21 @@ func (p *payloadPane) protoEditor(topic string) {
 		u.updateProfile(topic, profile, what)
 		p.refresh()
 	})
+}
+
+func (p *payloadPane) browseProtoSchema() bool {
+	if !protoMode(p.modeName) || p.metadataTab || p.previewHidden {
+		return false
+	}
+	p.chooseTopic(func(topic string) {
+		var initial string
+		if config := p.u.profile(topic).Protobuf; config != nil {
+			initial = config.Path
+		}
+		p.u.fileBrowser(filePicker{initial: initial, title: "Choose schema file", accept: schemaExtension, preview: true},
+			func(path string) { p.protoEditorFromPath(topic, path) })
+	})
+	return true
 }
 
 func (u *ui) chooseProtoSchema(topic string, profile profile, forProduce bool, use func(protoProfile, *loadedSchema, bool)) {

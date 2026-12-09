@@ -629,8 +629,17 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 	}
 	key := shortcutRune(ev)
 	if key == 0 {
-		if u.workspace == 2 && alt(ev) == 'h' && u.inspector != nil && u.inspector.shortcut('h') {
-			return nil
+		if u.workspace == 2 && u.inspector != nil {
+			switch alt(ev) {
+			case 'b':
+				if u.inspector.browseProtoSchema() {
+					return nil
+				}
+			case 'h':
+				if u.inspector.shortcut('h') {
+					return nil
+				}
+			}
 		}
 		return ev
 	}

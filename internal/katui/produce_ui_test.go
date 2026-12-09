@@ -269,13 +269,25 @@ message Shipment {
 	}
 
 	selectField("id", 1)
-	enter()
-	editString("abc", 2)
+	char('e')
+	waitKeyboardState(t, u, "selected field did not open inline", func() bool {
+		field, ok := u.app.GetFocus().(*tview.InputField)
+		return ok && u.modalDepth == 1 && field.GetText() == ""
+	})
+	for _, ch := range "abc" {
+		char(ch)
+	}
+	key(tcell.KeyTab, 0, 0)
+	waitKeyboardState(t, u, "tab did not save and move to the next scalar field", func() bool {
+		field, ok := u.app.GetFocus().(*tview.InputField)
+		return ok && u.modalDepth == 1 && field.GetText() == "" && visible("\"abc\"")
+	})
+	enter() // An explicit empty optional string is present.
 	selectField("from", 1)
 	enter()
 	selectField("city", 2)
 	enter()
-	editString("Reykjavík", 3)
+	editString("Reykjavík\nHarbor", 3)
 	back()
 	selectField("counts", 1)
 	enter()
@@ -291,7 +303,36 @@ message Shipment {
 	editNumber("2", 3)
 	selectField("1", 2)
 	char('n')
-	editNumber("4", 3)
+	editNumber("3", 3)
+	selectField("2", 2)
+	var x, y int
+	waitKeyboardState(t, u, "list value cell did not paint", func() bool {
+		table, ok := u.app.GetFocus().(*tview.Table)
+		if !ok {
+			return false
+		}
+		var width int
+		x, y, width = table.GetCell(2, 2).GetLastPosition()
+		return width > 3
+	})
+	for _, buttons := range []tcell.ButtonMask{tcell.Button1, tcell.ButtonNone} {
+		if err := screen.PostEvent(tcell.NewEventMouse(x+1, y, buttons, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitKeyboardState(t, u, "click did not edit the list value in place", func() bool {
+		field, ok := u.app.GetFocus().(*tview.InputField)
+		if !ok || u.modalDepth != 2 || field.GetText() != "3" {
+			return false
+		}
+		fieldX, fieldY, _, _ := field.GetRect()
+		if fieldX != x || fieldY != y {
+			return false
+		}
+		field.SetText("4")
+		return true
+	})
+	enter()
 	selectField("2", 2)
 	char('n')
 	editNumber("6", 3)
@@ -315,9 +356,6 @@ message Shipment {
 	editNumber("25", 3)
 	back()
 
-	selectField("note", 1)
-	enter()
-	editString("", 2) // A present empty string is distinct from omitting an optional field.
 	selectField("unused", 1)
 	enter()
 	editString("omit this", 2)
@@ -336,9 +374,30 @@ message Shipment {
 	enter()
 	editString("replace this", 2)
 	selectField("package_id", 1)
-	enter()
-	editNumber("42", 2)
-
+	char('e')
+	waitKeyboardState(t, u, "inline number editor did not open", func() bool {
+		field, ok := u.app.GetFocus().(*tview.InputField)
+		if !ok || u.modalDepth != 1 {
+			return false
+		}
+		field.SetText("wrong")
+		return true
+	})
+	alt('r')
+	waitKeyboardState(t, u, "review accepted an invalid inline value", func() bool {
+		return u.modalDepth == 1 && visible("enter a valid int32 value")
+	})
+	back()
+	selectField("package_id", 1)
+	char('e')
+	waitKeyboardState(t, u, "canceled inline edit was retained", func() bool {
+		field, ok := u.app.GetFocus().(*tview.InputField)
+		if !ok || u.modalDepth != 1 || field.GetText() != "" {
+			return false
+		}
+		field.SetText("42")
+		return true
+	})
 	alt('r')
 	waitKeyboardState(t, u, "review did not show the populated message", func() bool {
 		preview, ok := u.app.GetFocus().(*tview.TextView)
@@ -390,7 +449,7 @@ message Shipment {
 	get := func(name protoreflect.Name) protoreflect.Value { return message.Get(fields.ByName(name)) }
 	city := func(m protoreflect.Message) string { return m.Get(m.Descriptor().Fields().ByName("city")).String() }
 	counts, stops := get("counts").List(), get("stops").List()
-	if get("id").String() != "abc" || city(get("from").Message()) != "Reykjavík" ||
+	if get("id").String() != "abc" || city(get("from").Message()) != "Reykjavík\nHarbor" ||
 		counts.Len() != 2 || counts.Get(0).Int() != 2 || counts.Get(1).Int() != 4 ||
 		stops.Len() != 1 || city(stops.Get(0).Message()) != "Akureyri" ||
 		get("scores").Map().Get(protoreflect.ValueOfString("west").MapKey()).Int() != 25 ||

@@ -45,13 +45,13 @@ func (u *ui) produceMessage(topic string, partition int32) {
 	updateSummary := func() {
 		description := "Text value"
 		if protobufMode {
-			description = "Protobuf · Enter edits a field · d omits it"
+			description = "Protobuf · e edits inline · Enter opens a field · d omits it"
 		}
 		summary.SetText(safe("Cluster   "+cluster+"\nHeaders   "+strconv.Itoa(len(headers))+" · "+description, true))
 	}
 	activePayload := func() tview.Primitive {
 		if protobufMode {
-			return protoFields.table
+			return protoFields.root
 		}
 		return value
 	}
@@ -89,7 +89,7 @@ func (u *ui) produceMessage(topic string, partition int32) {
 		cancelButton.SetDisabled(active && sending)
 	}
 	run := func(send bool) {
-		if busy {
+		if busy || (protobufMode && !protoFields.leaveInline()) {
 			return
 		}
 		message, err := draft()
@@ -152,14 +152,25 @@ func (u *ui) produceMessage(topic string, partition int32) {
 		}()
 	}
 	d.cancel = func() {
+		if protobufMode && protoFields.inline != nil {
+			protoFields.finishInline(false)
+			return
+		}
 		if !busy || !sending {
 			d.close()
 		}
 	}
 	sendButton = d.button("Send", "Alt+A", func() { run(true) })
 	reviewButton = d.button("Review", "Alt+R", func() { run(false) })
-	headerButton = d.button("Headers", "Alt+H", func() { u.editProduceHeaders(&headers, updateSummary) })
+	headerButton = d.button("Headers", "Alt+H", func() {
+		if !protobufMode || protoFields.leaveInline() {
+			u.editProduceHeaders(&headers, updateSummary)
+		}
+	})
 	schemaButton = d.button("Schema", "Alt+U", func() {
+		if protobufMode && !protoFields.leaveInline() {
+			return
+		}
 		initial := u.profile(topic)
 		if schemaConfig != nil {
 			initial.Protobuf, initial.schema = schemaConfig, schema
@@ -171,6 +182,7 @@ func (u *ui) produceMessage(topic string, partition int32) {
 				protoMessage = dynamicpb.NewMessage(descriptor)
 				protoFields = u.protoMessageFields(protoMessage.ProtoReflect(), func() { d.say("") })
 				protoFields.table.SetTitle(" " + buttonLabel(cfg.Message, "Alt+V") + " ")
+				protoFields.attachInline(d)
 			}
 			if format == nil {
 				format = dropdown(form, buttonLabel("Format", "Alt+F"), []string{"Text", "Protobuf"}, 0, nil)
@@ -191,6 +203,9 @@ func (u *ui) produceMessage(topic string, partition int32) {
 	renderPayload()
 	d.keymap(func(e *tcell.EventKey) bool {
 		if busy && sending {
+			return true
+		}
+		if protobufMode && protoFields.inlineKeys(e, "arhupkfv") {
 			return true
 		}
 		switch alt(e) {

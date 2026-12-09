@@ -51,11 +51,7 @@ func (u *ui) editProtoScalar(title string, f protoreflect.FieldDescriptor, initi
 		}
 		form.AddFormItem(value)
 		read = func() (protoreflect.Value, error) {
-			text := value.GetText()
-			if !utf8.ValidString(text) {
-				return protoreflect.Value{}, fmt.Errorf("enter valid UTF-8 text")
-			}
-			return protoreflect.ValueOfString(text), nil
+			return parseProtoScalar(f, value.GetText())
 		}
 		hint = "Enter inserts a newline. Alt+S saves the value."
 	default:
@@ -69,7 +65,7 @@ func (u *ui) editProtoScalar(title string, f protoreflect.FieldDescriptor, initi
 			hint = "Enter bytes in Base64."
 		}
 		read = func() (protoreflect.Value, error) {
-			return parseProtoScalar(f.Kind(), input.GetText())
+			return parseProtoScalar(f, input.GetText())
 		}
 	}
 	d := u.dialog(title+" · "+protoValueKind(f), form, form)
@@ -86,9 +82,35 @@ func (u *ui) editProtoScalar(title string, f protoreflect.FieldDescriptor, initi
 	d.button("Cancel", "Esc", d.close)
 }
 
-func parseProtoScalar(kind protoreflect.Kind, text string) (protoreflect.Value, error) {
+func parseProtoScalar(field protoreflect.FieldDescriptor, text string) (protoreflect.Value, error) {
+	kind := field.Kind()
+	if kind == protoreflect.StringKind {
+		if !utf8.ValidString(text) {
+			return protoreflect.Value{}, fmt.Errorf("enter valid UTF-8 text")
+		}
+		return protoreflect.ValueOfString(text), nil
+	}
 	text = strings.TrimSpace(text)
 	switch kind {
+	case protoreflect.BoolKind:
+		switch strings.ToLower(text) {
+		case "true":
+			return protoreflect.ValueOfBool(true), nil
+		case "false":
+			return protoreflect.ValueOfBool(false), nil
+		}
+		return protoreflect.Value{}, fmt.Errorf("enter true or false")
+	case protoreflect.EnumKind:
+		values := field.Enum().Values()
+		if value := values.ByName(protoreflect.Name(text)); value != nil {
+			return protoreflect.ValueOfEnum(value.Number()), nil
+		}
+		if n, err := strconv.ParseInt(text, 10, 32); err == nil {
+			if value := values.ByNumber(protoreflect.EnumNumber(n)); value != nil {
+				return protoreflect.ValueOfEnum(value.Number()), nil
+			}
+		}
+		return protoreflect.Value{}, fmt.Errorf("enter a defined %s value, or press Esc then Enter to see the choices", field.Enum().Name())
 	case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
 		n, err := strconv.ParseInt(text, 10, 32)
 		if err == nil {

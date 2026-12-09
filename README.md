@@ -124,7 +124,7 @@ The demo uses a previously configured Protobuf schema. It sets the **Value filte
 [Static JSON inspector screenshot](docs/screenshots/record-inspector.png).
 
 - **Browse.** Use `i` to switch between records and inspector, `z` to zoom the focused pane, and `f` to follow the newest record. Space checks records in the list, `a` checks all visible records up to the selection limit, `n` clears the selection, and `w` compares checked records.
-- **Decode.** Press `m` for Raw, JSON text or tree, CSV table or pivot, or Protobuf JSON or tree. CSV supports custom delimiters (`d`) and column names (`o`). Alt+H toggles the CSV header row. In Protobuf, press `u`, then Alt+B to pick a local `.proto` or descriptor set. Picking a file loads it. Use Alt+M to choose the fallback type and Alt+A to apply. If you type the path, press Alt+L to load it.
+- **Decode.** Press `m` for Raw, JSON text or tree, CSV table or pivot, or Protobuf JSON or tree. CSV supports custom delimiters (`d`) and column names (`o`). Alt+H toggles the CSV header row. In a Protobuf view, press Alt+B to browse for a local `.proto` or descriptor set, or `u` to open the schema editor. Choosing a file loads it in the schema editor. Use Alt+M to choose the fallback type and Alt+A to apply. If you type the path, press Alt+L to load it.
 - **Colors.** Press comma (`,`) to toggle syntax colors in JSON and Protobuf text and trees. The **Toggle color** label appears in multiple colors when enabled and in gray when disabled. The setting is saved across topics and clusters.
 - **Search and copy.** In the inspector, `/` opens fullscreen search. Use `n` and `p` for matches. Use `g` to copy the complete raw text, `.` for the rendered view, or `s` to save the retained value, including binary data. In a tree, use Up/Down or `k`/`j` to select a node.
 
@@ -153,7 +153,7 @@ Saved profiles and inspector preferences live in `$XDG_CONFIG_HOME/katui/` (defa
 
 From a topic or partition, press `p`. Type or paste a multiline UTF-8 value and optionally enter a key. Leave **Partition** blank for automatic routing. Alt+H opens the headers editor, which preserves header order and repeated keys. An empty text value sends a zero-byte record.
 
-To produce Protobuf, press Alt+U, browse for a schema with Alt+B, select the message type, and apply it. The schema’s fields appear with empty values. Press Enter to edit a field or open a nested message, list, or map. Alt+S saves the field value to the draft. Press `n` to add entries inside a list or map and `d` to omit a field or remove an entry. Katui validates the completed message and sends binary Protobuf.
+To produce Protobuf, press Alt+U, browse for a schema with Alt+B, select the message type, and apply it. The schema’s fields appear with empty values. Press `e` or click a value to edit it in place. Enter saves, Tab saves and moves to the next editable field, and Esc cancels the edit. From the field list, Enter opens the full editor or a nested message, list, or map. Alt+S saves from the full field editor. Press `n` to add entries inside a list or map and `d` to omit a field or remove an entry. Katui validates the completed message and sends binary Protobuf.
 
 Press Alt+A to send one record. Alt+R opens an optional review with the same Send shortcut. After Kafka acknowledges the write, Katui returns to the topic’s partition list and displays the partition and offset. If delivery is unconfirmed, check the destination before sending again.
 

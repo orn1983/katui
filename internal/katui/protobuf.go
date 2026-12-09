@@ -242,19 +242,3 @@ func (s *loadedSchema) decode(profile *protoProfile, value []byte) ([]byte, stri
 	data, err := (protojson.MarshalOptions{Indent: "  ", Resolver: s.types}).Marshal(m)
 	return data, warning, err
 }
-
-func (s *loadedSchema) encode(message, value string) ([]byte, error) {
-	d := s.messages[message]
-	if d == nil {
-		return nil, fmt.Errorf("message %q is unavailable in the selected schema", message)
-	}
-	m := dynamicpb.NewMessage(d)
-	if err := (protojson.UnmarshalOptions{Resolver: s.types}).Unmarshal([]byte(value), m); err != nil {
-		return nil, fmt.Errorf("Protobuf JSON for %s: %w", message, err)
-	}
-	wire, err := proto.Marshal(m)
-	if wire == nil && err == nil {
-		wire = []byte{}
-	}
-	return wire, err
-}

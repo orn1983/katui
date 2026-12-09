@@ -13,6 +13,9 @@ import (
 	"github.com/rivo/tview"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/dynamicpb"
 )
 
 func TestProduceReviewedRecordWithHeadersReturnsToPartitions(t *testing.T) {
@@ -131,7 +134,7 @@ func TestProduceReviewedRecordWithHeadersReturnsToPartitions(t *testing.T) {
 	}
 }
 
-func TestProduceProtobufDirectlyFromBrowsedSchema(t *testing.T) {
+func TestProduceProtobufFromSchemaFields(t *testing.T) {
 	_, cluster, _ := migrationBroker(t)
 	u, screen, _ := startClusterUI(t, nil, "-b", cluster.ListenAddrs()[0], "-t", migrationTopic, "-p", "1")
 	var writes atomic.Int32
@@ -140,20 +143,31 @@ func TestProduceProtobufDirectlyFromBrowsedSchema(t *testing.T) {
 		return nil, nil, false
 	})
 	path := filepath.Join(t.TempDir(), "events.proto")
-	source := `syntax = "proto3";
+	source := `syntax = "proto2";
 package demo;
 message Audit {}
 message Shipment {
-	message Address { string city = 1; }
-	string id = 1;
-	Address from = 2;
+	message Address { optional string city = 1; }
+	required string id = 1;
+	optional Address from = 2;
 	repeated int32 counts = 3;
+	repeated Address stops = 4;
+	map<string, int32> scores = 5;
+	optional string note = 6;
+	optional string unused = 7;
+	oneof reference {
+		string tracking_id = 8;
+		int32 package_id = 9;
+	}
 }`
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
 	key := func(k tcell.Key, r rune, mod tcell.ModMask) { clusterKey(t, screen, k, r, mod) }
 	alt := func(r rune) { key(tcell.KeyRune, r, tcell.ModAlt) }
+	enter := func() { key(tcell.KeyEnter, 0, 0) }
+	back := func() { key(tcell.KeyEscape, 0, 0) }
+	char := func(r rune) { key(tcell.KeyRune, r, 0) }
 	visible := func(fragment string) bool {
 		cells, width, _ := screen.GetContents()
 		var text strings.Builder
@@ -165,67 +179,183 @@ message Shipment {
 		}
 		return strings.Contains(text.String(), fragment)
 	}
-	key(tcell.KeyRune, 'p', 0)
+	selectField := func(name string, depth int) {
+		t.Helper()
+		waitKeyboardState(t, u, "field was not listed: "+name, func() bool {
+			table, ok := u.app.GetFocus().(*tview.Table)
+			if !ok || u.modalDepth != depth {
+				return false
+			}
+			for row := 1; row < table.GetRowCount(); row++ {
+				if strings.TrimSpace(table.GetCell(row, 0).Text) == name {
+					table.Select(row, 0)
+					return true
+				}
+			}
+			return false
+		})
+	}
+	editString := func(value string, depth int) {
+		t.Helper()
+		waitKeyboardState(t, u, "expected a string editor", func() bool {
+			edit, ok := u.app.GetFocus().(*tview.TextArea)
+			if !ok || u.modalDepth != depth {
+				return false
+			}
+			edit.SetText(value, true)
+			return true
+		})
+		alt('s')
+	}
+	editNumber := func(value string, depth int) {
+		t.Helper()
+		waitKeyboardState(t, u, "expected a number editor", func() bool {
+			edit, ok := u.app.GetFocus().(*tview.InputField)
+			if !ok || u.modalDepth != depth {
+				return false
+			}
+			edit.SetText(value)
+			return true
+		})
+		alt('s')
+	}
+	char('p')
+	waitKeyboardState(t, u, "composer must start in text mode", func() bool {
+		_, ok := u.app.GetFocus().(*tview.TextArea)
+		return ok && u.modalDepth == 1 && !visible("Format Alt+F")
+	})
 	alt('u')
 	waitKeyboardState(t, u, "schema editor did not focus the path", func() bool {
 		field, ok := u.app.GetFocus().(*tview.InputField)
 		if !ok || !strings.HasPrefix(field.GetLabel(), "Schema path") {
 			return false
 		}
-		field.SetText(path)
+		field.SetText(filepath.Dir(path))
 		return true
 	})
 	alt('b')
-	waitKeyboardState(t, u, "schema browser did not select events.proto", func() bool {
+	selectField("../", 3)
+	char('/')
+	for _, r := range "events" {
+		char(r)
+	}
+	enter()
+	waitKeyboardState(t, u, "search did not select the schema", func() bool {
 		table, ok := u.app.GetFocus().(*tview.Table)
 		if !ok || u.modalDepth != 3 {
 			return false
 		}
 		row, _ := table.GetSelection()
-		return row > 0 && strings.TrimSpace(table.GetCell(row, 0).Text) == "events.proto"
+		return strings.TrimSpace(table.GetCell(row, 0).Text) == "events.proto"
 	})
-	key(tcell.KeyEnter, 0, 0)
-	// The schema file exposes several messages. Select Shipment by name.
+	enter()
 	waitKeyboardState(t, u, "schema did not load", func() bool {
 		return u.modalDepth == 2 && visible("Schema ready")
 	})
 	alt('m')
-	key(tcell.KeyEnter, 0, 0)
+	enter()
 	key(tcell.KeyDown, 0, 0)
-	key(tcell.KeyEnter, 0, 0)
+	enter()
 	alt('a')
-	waitKeyboardState(t, u, "schema selection did not return to the editor", func() bool {
-		field, ok := u.app.GetFocus().(*tview.TextArea)
-		if !ok || u.modalDepth != 1 {
-			return false
-		}
-		field.SetText(`{"typo":42}`, true)
-		return true
+	waitKeyboardState(t, u, "loaded type did not expose empty fields", func() bool {
+		table, ok := u.app.GetFocus().(*tview.Table)
+		return ok && u.modalDepth == 1 && table.GetRowCount() == 10 &&
+			strings.TrimSpace(table.GetCell(1, 0).Text) == "id" && strings.TrimSpace(table.GetCell(1, 2).Text) == ""
 	})
-	alt('i')
-	waitKeyboardState(t, u, "the field reference did not show selected Protobuf fields", func() bool {
-		view, ok := u.app.GetFocus().(*tview.TextView)
-		return ok && strings.Contains(view.GetText(false), "demo.Shipment.Address")
-	})
-	key(tcell.KeyEscape, 0, 0)
 	alt('a')
-	waitKeyboardState(t, u, "invalid Protobuf JSON did not show a validation error", func() bool {
-		return u.modalDepth == 1 && visible("unknown field")
-	})
+	waitKeyboardState(t, u, "missing required field was not reported", func() bool { return visible("required field") })
 	if writes.Load() != 0 {
-		t.Fatal("invalid Protobuf JSON sent a record")
+		t.Fatal("an incomplete message reached Kafka")
 	}
-	waitKeyboardState(t, u, "invalid Protobuf JSON discarded the editor", func() bool {
-		field, ok := u.app.GetFocus().(*tview.TextArea)
+
+	selectField("id", 1)
+	enter()
+	editString("abc", 2)
+	selectField("from", 1)
+	enter()
+	selectField("city", 2)
+	enter()
+	editString("Reykjavík", 3)
+	back()
+	selectField("counts", 1)
+	enter()
+	waitKeyboardState(t, u, "list did not open", func() bool {
+		table, ok := u.app.GetFocus().(*tview.Table)
+		return ok && u.modalDepth == 2 && table.GetRowCount() == 1
+	})
+	char('n')
+	editNumber("bogus", 3)
+	waitKeyboardState(t, u, "invalid list item was accepted", func() bool {
+		return u.modalDepth == 3 && visible("enter a valid int32 value")
+	})
+	editNumber("2", 3)
+	selectField("1", 2)
+	char('n')
+	editNumber("4", 3)
+	selectField("2", 2)
+	char('n')
+	editNumber("6", 3)
+	selectField("3", 2)
+	char('d')
+	back()
+
+	selectField("stops", 1)
+	enter()
+	char('n')
+	selectField("city", 3)
+	enter()
+	editString("Akureyri", 4)
+	back()
+	back()
+
+	selectField("scores", 1)
+	enter()
+	char('n')
+	editString("west", 3)
+	editNumber("25", 3)
+	back()
+
+	selectField("note", 1)
+	enter()
+	editString("", 2) // A present empty string is distinct from omitting an optional field.
+	selectField("unused", 1)
+	enter()
+	editString("omit this", 2)
+	selectField("unused", 1)
+	char('d')
+	waitKeyboardState(t, u, "omit did not clear the selected field", func() bool {
+		table, ok := u.app.GetFocus().(*tview.Table)
 		if !ok {
 			return false
 		}
-		field.SetText(`{"id":"abc","from":{"city":"Reykjavík"},"counts":[2,4]}`, true)
-		return true
+		row, _ := table.GetSelection()
+		return strings.TrimSpace(table.GetCell(row, 0).Text) == "unused" &&
+			strings.TrimSpace(table.GetCell(row, 2).Text) == ""
 	})
+	selectField("tracking_id", 1)
+	enter()
+	editString("replace this", 2)
+	selectField("package_id", 1)
+	enter()
+	editNumber("42", 2)
+
+	alt('r')
+	waitKeyboardState(t, u, "review did not show the populated message", func() bool {
+		preview, ok := u.app.GetFocus().(*tview.TextView)
+		if !ok || u.modalDepth != 2 {
+			return false
+		}
+		text := preview.GetText(false)
+		return strings.Contains(text, "demo.Shipment") && strings.Contains(text, "Reykjavík") &&
+			strings.Contains(text, "package_id") && !strings.Contains(text, "tracking_id")
+	})
+	if writes.Load() != 0 {
+		t.Fatal("review sent a record")
+	}
+	back()
 	alt('a')
 	alt('a')
-	waitKeyboardState(t, u, "direct Protobuf send did not return to the partition list", func() bool {
+	waitKeyboardState(t, u, "direct send did not return to the partition list", func() bool {
 		return u.modalDepth == 0 && u.current().kind == "topic" &&
 			strings.Contains(u.message, "Sent to "+migrationTopic+" [1] at offset 0.")
 	})
@@ -244,17 +374,32 @@ message Shipment {
 	if err := fetch.Err(); err != nil {
 		t.Fatal(err)
 	}
-	cfg := protoProfile{Path: path, Framing: "raw", Message: "demo.Shipment"}
-	schema, err := loadSchema(ctx, cfg)
+	schema, err := loadSchema(ctx, protoProfile{Path: path})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, _, err := schema.decode(&cfg, fetch.Records()[0].Value)
-	if err != nil || !strings.Contains(string(result), "Reykjavík") || !strings.Contains(string(result), "\"counts\"") {
-		t.Fatalf("Kafka record did not decode as the nested Shipment: %s (%v)", result, err)
+	message := dynamicpb.NewMessage(schema.messages["demo.Shipment"])
+	records := fetch.Records()
+	if len(records) != 1 {
+		t.Fatalf("expected one record, got %d", len(records))
 	}
-	empty, err := schema.encode("demo.Audit", "{}")
-	if err != nil || empty == nil || len(empty) != 0 {
-		t.Fatalf("empty Protobuf message must send a non-null empty value: %v (%v)", empty, err)
+	if err := proto.Unmarshal(records[0].Value, message); err != nil {
+		t.Fatal(err)
+	}
+	fields := message.Descriptor().Fields()
+	get := func(name protoreflect.Name) protoreflect.Value { return message.Get(fields.ByName(name)) }
+	city := func(m protoreflect.Message) string { return m.Get(m.Descriptor().Fields().ByName("city")).String() }
+	counts, stops := get("counts").List(), get("stops").List()
+	if get("id").String() != "abc" || city(get("from").Message()) != "Reykjavík" ||
+		counts.Len() != 2 || counts.Get(0).Int() != 2 || counts.Get(1).Int() != 4 ||
+		stops.Len() != 1 || city(stops.Get(0).Message()) != "Akureyri" ||
+		get("scores").Map().Get(protoreflect.ValueOfString("west").MapKey()).Int() != 25 ||
+		!message.Has(fields.ByName("note")) || get("note").String() != "" || message.Has(fields.ByName("unused")) ||
+		get("package_id").Int() != 42 || message.Has(fields.ByName("tracking_id")) {
+		t.Fatalf("Kafka record did not preserve the populated fields: %v", message)
+	}
+	empty, err := buildProducePlan(produceDraft{topic: migrationTopic, protobuf: dynamicpb.NewMessage(schema.messages["demo.Audit"])})
+	if err != nil || empty.value == nil || len(empty.value) != 0 {
+		t.Fatalf("empty Protobuf message must send a non-null empty value: %v (%v)", empty.value, err)
 	}
 }

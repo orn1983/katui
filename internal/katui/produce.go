@@ -15,22 +15,20 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
 	"github.com/twmb/franz-go/pkg/kversion"
+	"google.golang.org/protobuf/encoding/prototext"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/dynamicpb"
 )
 
 const automaticPartition int32 = -1
 
 type produceHeader struct{ key, value string }
 
-type produceProto struct {
-	schema  *loadedSchema
-	message string
-}
-
 type produceDraft struct {
 	topic, key, value string
 	partition         int32
 	headers           []produceHeader
-	protobuf          produceProto
+	protobuf          *dynamicpb.Message
 }
 
 type produceTarget struct {
@@ -99,12 +97,15 @@ func buildProducePlan(d produceDraft) (producePlan, error) {
 	if err := d.validate(); err != nil {
 		return producePlan{}, err
 	}
-	if d.protobuf.schema == nil {
+	if d.protobuf == nil {
 		return producePlan{draft: d, value: []byte(d.value)}, nil
 	}
-	value, err := d.protobuf.schema.encode(d.protobuf.message, d.value)
+	value, err := proto.Marshal(d.protobuf)
 	if err != nil {
 		return producePlan{}, err
+	}
+	if value == nil {
+		value = []byte{}
 	}
 	return producePlan{draft: d, value: value}, nil
 }
@@ -207,11 +208,16 @@ func (p producePlan) preview(cluster string) string {
 		}
 	}
 	size := binarySize(ptr(int64(len(p.value))))
-	if p.draft.protobuf.schema != nil {
-		fmt.Fprintf(&out, "\nProtobuf value · %s · %s on wire\n", p.draft.protobuf.message, size)
-	} else {
-		fmt.Fprintf(&out, "\nText value (%s)\n", size)
+	if message := p.draft.protobuf; message != nil {
+		fmt.Fprintf(&out, "\nProtobuf value · %s · %s on wire\n", message.Descriptor().FullName(), size)
+		if len(p.value) == 0 {
+			out.WriteString("(empty message)")
+		} else {
+			out.WriteString(prototext.Format(message))
+		}
+		return out.String()
 	}
+	fmt.Fprintf(&out, "\nText value (%s)\n", size)
 	out.WriteString(p.draft.value)
 	return out.String()
 }

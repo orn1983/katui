@@ -153,7 +153,7 @@ Saved profiles and inspector preferences live in `$XDG_CONFIG_HOME/katui/` (defa
 
 From a topic or partition, press `p`. Type or paste a multiline UTF-8 value and optionally enter a key. Leave **Partition** blank for automatic routing. Alt+H opens the headers editor, which preserves header order and repeated keys. An empty text value sends a zero-byte record.
 
-To produce Protobuf, press Alt+U, browse for a schema with Alt+B, select the message type, and apply it. Enter the message as Protobuf JSON. Alt+I shows the selected type’s fields. Katui validates the JSON and sends raw binary Protobuf.
+To produce Protobuf, press Alt+U, browse for a schema with Alt+B, select the message type, and apply it. The schema’s fields appear with empty values. Press Enter to edit a field or open a nested message, list, or map. Alt+S saves the field value to the draft. Press `n` to add entries inside a list or map and `d` to omit a field or remove an entry. Katui validates the completed message and sends binary Protobuf.
 
 Press Alt+A to send one record. Alt+R opens an optional review with the same Send shortcut. After Kafka acknowledges the write, Katui returns to the topic’s partition list and displays the partition and offset. If delivery is unconfirmed, check the destination before sending again.
 

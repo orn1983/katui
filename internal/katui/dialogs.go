@@ -401,7 +401,7 @@ func (u *ui) help() {
 		k("p") + " Compose a message from Topics or a partition",
 		k("Alt+P") + " Partition  " + k("Alt+K") + " Key  " + k("Alt+F") + " Format  " + k("Alt+V") + " Value  " + k("Alt+H") + " Headers",
 		"Leave Partition blank for automatic routing. Enter inserts a newline in Value.",
-		k("Alt+U") + " Choose a Protobuf schema and message type. Enter Protobuf JSON in Value. " + k("Alt+I") + " Show fields.",
+		k("Alt+U") + " Load a Protobuf schema and choose a message type. " + k("Enter") + " Edit or open a field. " + k("d") + " Omit a field.",
 		k("Alt+R") + " Optional review  " + k("Alt+A") + " Send one record and return to the partition list on success",
 		"",
 		"Messages and payloads",

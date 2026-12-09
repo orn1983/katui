@@ -442,11 +442,12 @@ func (u *ui) fileBrowser(picker filePicker, pick func(string)) {
 	}
 	redraw := func() {
 		name := chosen().name
+		query := filter.GetText()
 		visible = nil
 		table.Clear().SetCell(0, 0, tableCell("Name", 33).SetSelectable(false)).SetCell(0, 1, tableCell("Size", 14).SetSelectable(false)).SetCell(0, 2, tableCell("Modified", 16).SetSelectable(false))
 		selected := 1
 		for _, entry := range entries {
-			if entry.name != ".." && ((!hidden && strings.HasPrefix(entry.name, ".")) || !has(entry.name, filter.GetText())) {
+			if entry.name != ".." && ((!hidden && strings.HasPrefix(entry.name, ".")) || !has(entry.name, query)) {
 				continue
 			}
 			visible = append(visible, entry)
@@ -463,8 +464,11 @@ func (u *ui) fileBrowser(picker filePicker, pick func(string)) {
 				selected = i
 			}
 		}
-		if len(visible) == 0 {
+		switch {
+		case len(visible) == 0:
 			selected = 0
+		case query != "" && selected == 1 && len(visible) > 1 && visible[0].name == "..":
+			selected = 2 // The parent stays visible above the actual matches.
 		}
 		table.SetSelectable(len(visible) > 0, false).Select(selected, 0)
 	}

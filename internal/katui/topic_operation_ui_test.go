@@ -107,7 +107,7 @@ func TestTopicOperationSelectionAndReview(t *testing.T) {
 	}
 
 	lineWith(opConfig, topic)
-	lineWith("Stage", "Alt+S", "Unstage", "Alt+U")
+	lineWith("Review", "Alt+R", "Discard", "Esc")
 	key(tcell.KeyEnter)
 	key(tcell.KeyDown)
 	cursor(1)
@@ -148,7 +148,7 @@ func TestTopicOperationSelectionAndReview(t *testing.T) {
 	key(tcell.KeyUp)
 	key(tcell.KeyEnter)
 	lineWith(opConfig, topic)
-	lineWith("Stage", "Alt+S", "Unstage", "Alt+U")
+	lineWith("Review", "Alt+R", "Discard", "Esc")
 	resume()
 	lineWith("Choose Review again") // A stale response must not open a deletion review.
 

@@ -10,6 +10,68 @@ import (
 	"github.com/rivo/tview"
 )
 
+func TestSchemaFileFilterHighlightsMatch(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"other.proto", "shipment.proto", "shipment_v2.proto"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("syntax = \"proto3\";"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u, screen, _ := startClusterUI(t, nil, "-b", "127.0.0.1:1")
+	picked := make(chan string, 1)
+	u.post(func() {
+		u.changeWorkspace(2)
+		u.fileBrowser(filePicker{initial: dir, title: "Choose schema file", accept: schemaExtension, preview: true},
+			func(path string) { picked <- path })
+	})
+	var files *tview.Table
+	waitKeyboardState(t, u, "schema files did not load", func() bool {
+		files, _ = u.app.GetFocus().(*tview.Table)
+		return files != nil && files.GetRowCount() == 5
+	})
+	key := func(k tcell.Key, r rune) { clusterKey(t, screen, k, r, 0) }
+	highlight := func(want string) {
+		t.Helper()
+		waitKeyboardState(t, u, "expected to highlight "+want, func() bool {
+			row, _ := files.GetSelection()
+			return strings.TrimSpace(files.GetCell(row, 0).Text) == want
+		})
+	}
+	highlight("../")
+	key(tcell.KeyRune, '/')
+	for _, ch := range "SHIPMENT" {
+		key(tcell.KeyRune, ch)
+	}
+	highlight("shipment.proto")
+	if !u.post(func() {
+		if files.GetRowCount() != 4 || strings.TrimSpace(files.GetCell(1, 0).Text) != "../" {
+			t.Error("the filtered list should retain the parent and both matches")
+		}
+	}) {
+		t.Fatal("file browser closed during search")
+	}
+	key(tcell.KeyEnter, 0)
+	key(tcell.KeyDown, 0)
+	highlight("shipment_v2.proto")
+	key(tcell.KeyRune, '/')
+	key(tcell.KeyRune, '_')
+	highlight("shipment_v2.proto")
+	key(tcell.KeyEnter, 0)
+	key(tcell.KeyEnter, 0)
+	var result string
+	waitKeyboardState(t, u, "Enter did not open the highlighted schema", func() bool {
+		select {
+		case result = <-picked:
+			return true
+		default:
+			return false
+		}
+	})
+	if result != filepath.Join(dir, "shipment_v2.proto") {
+		t.Fatalf("opened %q", result)
+	}
+}
+
 func TestPickedSchemaLoadsAndApplies(t *testing.T) {
 	for _, withImport := range []bool{false, true} {
 		name := "standalone"

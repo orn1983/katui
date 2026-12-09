@@ -70,7 +70,7 @@ func TestGroupDeletionFromPartitionReturnsToFilteredList(t *testing.T) {
 	}
 	u.post(func() {
 		u.stacks[1][0].filter = "review"
-		u.adminReview(plan, nil)
+		u.adminReview(plan, nil, nil)
 		u.app.GetFocus().(*tview.InputField).SetText(migrationGroup)
 	})
 	clusterKey(t, screen, tcell.KeyEnter, 0, 0)

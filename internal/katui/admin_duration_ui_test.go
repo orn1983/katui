@@ -47,33 +47,6 @@ func TestTopicDurationEditor(t *testing.T) {
 			return strings.Contains(out.String(), fragment) == want
 		})
 	}
-	reviewAndApply := func(raw string, descriptions ...string) {
-		t.Helper()
-		alt('s')
-		visible("Staged "+setting+". Alt+R to review.", true)
-		if info := cluster.TopicInfo(topic); info == nil || info.Configs[setting] == nil || *info.Configs[setting] == raw {
-			t.Fatal("staging changed the topic before review")
-		}
-		alt('r')
-		visible("Review · "+opConfig, true)
-		visible("Apply Alt+A", true)
-		for _, description := range descriptions {
-			visible(description, true)
-		}
-		setField("Exact target name", strings.TrimSuffix(topic, "s"))
-		alt('a') // An incomplete target must leave the confirmation editable.
-		key('s')
-		waitKeyboardState(t, u, "confirmation lost focus or swallowed the final letter", func() bool {
-			field, ok := u.app.GetFocus().(*tview.InputField)
-			return ok && field.GetText() == topic
-		})
-		alt('a')
-		visible("Kafka accepted "+strings.ToLower(opConfig), true)
-		if info := cluster.TopicInfo(topic); info == nil || info.Configs[setting] == nil || *info.Configs[setting] != raw {
-			t.Fatalf("Configure topic did not write %s=%s to Kafka: %+v", setting, raw, info)
-		}
-		clusterKey(t, screen, tcell.KeyEscape, 0, 0)
-	}
 
 	key('n')
 	visible("Stage Alt+S", false)
@@ -140,38 +113,44 @@ func TestTopicDurationEditor(t *testing.T) {
 	waitKeyboardState(t, u, "create review did not close", func() bool { return u.modalDepth == 0 })
 	// Open the same editor directly so the test does not depend on the
 	// independently cached topic list picking up the new topic.
-	u.post(func() { u.topicForm(topic, opConfig) })
-	visible("Alt+D", true)
-	visible("Filter settings Alt+F", true)
-	alt('v')
-	setField("Setting value", "draft")
-	alt('f')
-	for _, letter := range setting {
-		key(letter)
+	openSettings := func() {
+		u.post(func() { u.topicForm(topic, opConfig) })
+		visible("Discard Esc", true)
+		visible("Review Alt+R", true)
+		visible("Stage Alt+S", false)
+		visible("Unstage Alt+U", false)
 	}
-	waitKeyboardState(t, u, "typed filter did not reach the settings search", func() bool {
-		field, ok := u.app.GetFocus().(*tview.InputField)
-		return ok && strings.HasPrefix(field.GetLabel(), "Filter settings") && field.GetText() == setting
-	})
-	alt('v')
-	waitKeyboardState(t, u, "filtering changed the draft setting value", func() bool {
-		field, ok := u.app.GetFocus().(*tview.InputField)
-		return ok && field.GetText() == "draft"
-	})
-	alt('b')
-	waitKeyboardState(t, u, "saved duration or raw value missing from the settings table", func() bool {
-		table, ok := u.app.GetFocus().(*tview.Table)
-		if ok {
+	choose := func(name string, check func(*tview.Table, int) bool) {
+		t.Helper()
+		alt('f')
+		setField("Filter settings", name)
+		alt('b')
+		waitKeyboardState(t, u, "could not select "+name, func() bool {
+			table, ok := u.app.GetFocus().(*tview.Table)
+			if !ok {
+				return false
+			}
 			for row := 1; row < table.GetRowCount(); row++ {
-				if strings.TrimSpace(table.GetCell(row, 0).Text) == setting {
+				if strings.TrimSpace(table.GetCell(row, 0).Text) == name {
 					table.Select(row, 0)
-					return strings.Contains(table.GetCell(row, 1).Text, "mo") && strings.TrimSpace(table.GetCell(row, 2).Text) == "3931200000"
+					return check == nil || check(table, row)
 				}
 			}
-		}
-		return false
+			return false
+		})
+		clusterKey(t, screen, tcell.KeyEnter, 0, 0)
+	}
+	unchanged := func() bool {
+		info := cluster.TopicInfo(topic)
+		return info != nil && info.Configs[setting] != nil && *info.Configs[setting] == "3931200000" &&
+			info.Configs["cleanup.policy"] == nil
+	}
+
+	openSettings()
+	choose(setting, func(table *tview.Table, row int) bool {
+		return strings.Contains(table.GetCell(row, 1).Text, "mo") &&
+			strings.TrimSpace(table.GetCell(row, 2).Text) == "3931200000"
 	})
-	clusterKey(t, screen, tcell.KeyEnter, 0, 0)
 	waitKeyboardState(t, u, "editing the rounded duration changed its millisecond value", func() bool {
 		field, ok := u.app.GetFocus().(*tview.InputField)
 		if !ok {
@@ -181,18 +160,70 @@ func TestTopicDurationEditor(t *testing.T) {
 		return err == nil && raw == "3931200000"
 	})
 	alt('d')
-	visible(setting+" → inherit broker default", true)
-	alt('b')
-	key('u') // Browsing settings must not discard a staged change.
+	visible("→ Broker default", true)
+	alt('r')
+	visible("inherit broker default", true)
+	visible("Back Esc", true)
+	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	visible("→ Broker default", true)
+	alt('d')
+	visible("→ Broker default", false)
 	alt('v')
-	waitKeyboardState(t, u, "Alt+V did not return to the value field", func() bool {
-		field, ok := u.app.GetFocus().(*tview.InputField)
-		return ok && strings.HasPrefix(field.GetLabel(), "Setting value")
-	})
-	visible(setting+" → inherit broker default", true)
-	alt('u')
-	visible("No staged changes", true)
+	setField("Setting value", "0.1ms")
+	alt('r')
+	visible("retention.ms · duration must resolve to whole", true)
+	visible("Review · "+opConfig, false)
+
 	setField("Setting value", "1.2d")
 	visible("103680000 ms", true)
-	reviewAndApply("103680000", "3931200000 ms", "1.2d", "103680000 ms")
+	choose("cleanup.policy", nil)
+	setField("Setting value", "compact")
+	visible("Changed settings  2", true)
+	if !unchanged() {
+		t.Fatal("editing settings applied a change before review")
+	}
+	alt('r')
+	visible("Review · "+opConfig, true)
+	visible("Apply Alt+A", true)
+	visible("103680000 ms", true)
+	visible("cleanup.policy", true)
+	visible("compact", true)
+	if !unchanged() {
+		t.Fatal("review applied a settings change")
+	}
+	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	choose(setting, func(table *tview.Table, row int) bool {
+		return strings.HasPrefix(table.GetCell(row, 1).Text, "→ 1.2d")
+	})
+	waitKeyboardState(t, u, "returning from review lost the edited value", func() bool {
+		field, ok := u.app.GetFocus().(*tview.InputField)
+		return ok && field.GetText() == "1.2d"
+	})
+	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	waitKeyboardState(t, u, "discarding changes did not close the editor", func() bool { return u.modalDepth == 0 })
+	if !unchanged() {
+		t.Fatal("discarding changes wrote to Kafka")
+	}
+
+	openSettings()
+	choose(setting, nil)
+	setField("Setting value", "1.2d")
+	choose("cleanup.policy", nil)
+	setField("Setting value", "compact")
+	alt('r')
+	visible("103680000 ms", true)
+	setField("Exact target name", strings.TrimSuffix(topic, "s"))
+	alt('a') // An incomplete confirmation must leave the field editable.
+	key('s')
+	waitKeyboardState(t, u, "confirmation lost focus or swallowed the final letter", func() bool {
+		field, ok := u.app.GetFocus().(*tview.InputField)
+		return ok && field.GetText() == topic
+	})
+	alt('a')
+	visible("Kafka accepted "+strings.ToLower(opConfig), true)
+	waitKeyboardState(t, u, "Apply did not close the draft after success", func() bool { return u.modalDepth == 0 })
+	if info := cluster.TopicInfo(topic); info == nil || info.Configs[setting] == nil || *info.Configs[setting] != "103680000" ||
+		info.Configs["cleanup.policy"] == nil || *info.Configs["cleanup.policy"] != "compact" {
+		t.Fatalf("Apply did not write both reviewed values: %+v", info)
+	}
 }

@@ -1,6 +1,6 @@
-# Katui
+# katui
 
-Katui is a terminal UI for Apache Kafka.
+katui is a terminal UI for Apache Kafka.
 
 ## Features
 
@@ -10,7 +10,7 @@ Katui is a terminal UI for Apache Kafka.
 - **Inspect payloads.** Read syntax-colored JSON or explore it as a tree. View CSV as a table or pivot, and decode Protobuf using local schemas.
 - **Administer Kafka.** Manage ACLs and topics, set retention in human-readable units, reset group offsets, and request rebalances. Review changes before applying them.
 
-![Katui’s Topics view shows partition counts, message rates, and disk usage. The parcel.scans row is yellow because 35 of its 36 replicas are in sync.](docs/screenshots/topics.png)
+![katui’s Topics view shows partition counts, message rates, and disk usage. The parcel.scans row is yellow because 35 of its 36 replicas are in sync.](docs/screenshots/topics.png)
 
 The screenshots and animated demos use fictional data from a parcel delivery service.
 
@@ -20,11 +20,11 @@ With Go 1.26.11 or newer, run `make install` from the repository root. Add `$HOM
 
 ## Connect
 
-Start `katui` to enter broker addresses or choose a saved cluster. Use **Connect** (Alt+C) to open the cluster. Select **Save profile** to reuse the connection. Katui prompts for a SASL password on reconnect unless you select **Remember password**, which writes it unencrypted to your private profile file.
+Start `katui` to enter broker addresses or choose a saved cluster. Use **Connect** (Alt+C) to open the cluster. Select **Save profile** to reuse the connection. katui prompts for a SASL password on reconnect unless you select **Remember password**, which writes it unencrypted to your private profile file.
 
 ![The cluster picker shows aligned Cluster and Brokers columns with green broker addresses. Parcel Lab is marked current, and Parcel Staging is highlighted for selection.](docs/screenshots/cluster-picker.png)
 
-To reuse a Kafka `.properties` file, choose **Import Kafka properties…** (Alt+I) in **Connect to Kafka**. Pick the file, review the populated form, and choose **Connect**. If the file omits `bootstrap.servers`, Katui keeps the brokers already in the form. You can enter them there too. Importing leaves **Remember password** off.
+To reuse a Kafka `.properties` file, choose **Import Kafka properties…** (Alt+I) in **Connect to Kafka**. Pick the file, review the populated form, and choose **Connect**. If the file omits `bootstrap.servers`, katui keeps the brokers already in the form. You can enter them there too. Importing leaves **Remember password** off.
 
 ```sh
 katui -b broker.example.net:9092
@@ -32,12 +32,12 @@ katui --cluster staging -g billing -t orders
 katui --cluster staging --once -t orders -p 1
 ```
 
-Use `--once` for a JSON snapshot. Pass `-g` for group offsets or `-t` for topic offsets. With neither flag, Katui lists consumer groups. Use `--help` for all options.
+Use `--once` for a JSON snapshot. Pass `-g` for group offsets or `-t` for topic offsets. With neither flag, katui lists consumer groups. Use `--help` for all options.
 
 <details>
 <summary>TLS, SASL, and supported connection files</summary>
 
-Katui supports TLS with optional client certificates, SCRAM-SHA-256, SCRAM-SHA-512, and PLAIN over TLS. Imported PEM truststores use only the supplied CA file.
+katui supports TLS with optional client certificates, SCRAM-SHA-256, SCRAM-SHA-512, and PLAIN over TLS. Imported PEM truststores use only the supplied CA file.
 
 The importer accepts connection settings such as `security.protocol`, file-based PEM truststores and keystores, and SCRAM or PLAIN credentials from a simple `sasl.jaas.config`. For a PEM store, set `ssl.truststore.type=PEM` or `ssl.keystore.type=PEM` and the corresponding `.location`. Relative paths start in the properties file’s directory. Import stops on unsupported keys or store types, including JKS and PKCS#12.
 
@@ -106,9 +106,9 @@ The configured Kafka identity needs permission to describe cluster ACLs and to a
 
 ### Monitor consumer rates
 
-Open a consumer group, then a partition, to see its lag, owner, consumption rate, and catch-up ETA. Katui samples opened groups every five seconds by default, including while you browse elsewhere. Set `-i` to change the interval. The chart keeps 90 samples and scales its vertical axis in messages per second to the visible peak. A heavy mark on its bottom border is a measured zero. A blank column with an ordinary border means the sample is missing. An **Offset discontinuity** means the committed offset or log end moved backward. Katui starts a new rate history and lag baseline for that partition. Switching clusters or quitting ends background sampling.
+Open a consumer group, then a partition, to see its lag, owner, consumption rate, and catch-up ETA. katui samples opened groups every five seconds by default, including while you browse elsewhere. Set `-i` to change the interval. The chart keeps 90 samples and scales its vertical axis in messages per second to the visible peak. A heavy mark on its bottom border is a measured zero. A blank column with an ordinary border means the sample is missing. An **Offset discontinuity** means the committed offset or log end moved backward. katui starts a new rate history and lag baseline for that partition. Switching clusters or quitting ends background sampling.
 
-![Katui displays new consumption samples, falling lag, and the catch-up estimate for partition 2 of parcel.events.](docs/screenshots/consumer-lag.gif)
+![katui displays new consumption samples, falling lag, and the catch-up estimate for partition 2 of parcel.events.](docs/screenshots/consumer-lag.gif)
 
 [Static consumer lag screenshot](docs/screenshots/consumer-lag.png). The animation is sped up.
 
@@ -118,7 +118,7 @@ From a topic or partition, press `c`, toggle partitions with Space, and press Al
 
 The demo uses a previously configured Protobuf schema. It sets the **Value filter** to `Harbor depot` before starting, buffers five of eight records, then searches for `PKG-1043` to inspect one parcel.
 
-![Katui filters incoming payloads for Harbor depot, searches buffered records for parcel PKG-1043, and selects ParcelAudit or ParcelDispatch from each record’s header. The Type dropdown demonstrates a manual override and a return to Auto before the route is expanded in the color-coded tree.](docs/screenshots/record-inspector.gif)
+![katui filters incoming payloads for Harbor depot, searches buffered records for parcel PKG-1043, and selects ParcelAudit or ParcelDispatch from each record’s header. The Type dropdown demonstrates a manual override and a return to Auto before the route is expanded in the color-coded tree.](docs/screenshots/record-inspector.gif)
 
 [Static JSON inspector screenshot](docs/screenshots/record-inspector.png).
 
@@ -129,11 +129,11 @@ The demo uses a previously configured Protobuf schema. It sets the **Value filte
 
 ### Load a Protobuf schema
 
-![Katui browses to parcel-events.proto, sets the fallback type, and displays the nested route and stops as JSON.](docs/screenshots/protobuf-schema.gif)
+![katui browses to parcel-events.proto, sets the fallback type, and displays the nested route and stops as JSON.](docs/screenshots/protobuf-schema.gif)
 
-With a loaded schema, **Auto** uses a Kafka header value that exactly matches a fully qualified message name. Katui uses the configured fallback type if no header matches or if headers name different types. Press uppercase `T` or click **Type**, use the arrows or type a name prefix, then press Enter to override the type for this topic for the session. Choose **Auto** to resume per-record detection. Use the schema editor (`u`) to save a fallback type or browse for a different schema file.
+With a loaded schema, **Auto** uses a Kafka header value that exactly matches a fully qualified message name. katui uses the configured fallback type if no header matches or if headers name different types. Press uppercase `T` or click **Type**, use the arrows or type a name prefix, then press Enter to override the type for this topic for the session. Choose **Auto** to resume per-record detection. Use the schema editor (`u`) to save a fallback type or browse for a different schema file.
 
-An import folder is optional. Katui searches beside the selected `.proto` and supplies the standard Protobuf imports. If `import "common/types.proto"` points to `/schemas/common/types.proto`, use Alt+I to add `/schemas`. A descriptor set must already include its dependencies.
+An import folder is optional. katui searches beside the selected `.proto` and supplies the standard Protobuf imports. If `import "common/types.proto"` points to `/schemas/common/types.proto`, use Alt+I to add `/schemas`. A descriptor set must already include its dependencies.
 
 <details>
 <summary>Large payloads, selection, and local storage</summary>

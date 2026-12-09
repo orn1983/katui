@@ -17,7 +17,7 @@ func TestPartitionToggleKeepsLabelAligned(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(screen.Fini)
-	s := newPartitionSelector(&ui{})
+	s := newPartitionSelector(&ui{}, false)
 	s.ids = []partKey{{"events", 0}}
 	s.list.SetRect(0, 0, 40, 5)
 	s.draw()

@@ -196,11 +196,16 @@ type partitionSelector struct {
 	list    *tview.Table
 	ids     []partKey
 	checked map[partKey]bool
+	commits map[partKey]int64
 	changed func()
 }
 
-func newPartitionSelector(u *ui) *partitionSelector {
-	s := &partitionSelector{list: newRowTable(0), checked: map[partKey]bool{}}
+func newPartitionSelector(u *ui, showCommitted bool) *partitionSelector {
+	s := &partitionSelector{checked: map[partKey]bool{}}
+	if showCommitted {
+		s.commits = map[partKey]int64{}
+	}
+	s.list = newRowTable(s.firstRow())
 	s.list.SetBorder(true).SetTitle(" Partitions · " + keyHint("Alt+P") + " · " + keyHint("Space") + " ")
 	s.list.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey {
 		if e.Key() == tcell.KeyRune && e.Rune() == ' ' {
@@ -213,7 +218,14 @@ func newPartitionSelector(u *ui) *partitionSelector {
 	s.list.SetSelectedFunc(func(r, _ int) { s.toggle(r) })
 	return s
 }
-func (s *partitionSelector) toggle(i int) {
+func (s *partitionSelector) firstRow() int {
+	if s.commits != nil {
+		return 1
+	}
+	return 0
+}
+func (s *partitionSelector) toggle(row int) {
+	i := row - s.firstRow()
 	if i >= 0 && i < len(s.ids) {
 		k := s.ids[i]
 		s.checked[k] = !s.checked[k]
@@ -239,6 +251,12 @@ func (s *partitionSelector) draw() {
 	row, col := s.list.GetSelection()
 	top, left := s.list.GetOffset()
 	s.list.Clear()
+	first := s.firstRow()
+	if first != 0 {
+		for col, title := range []string{"Use", "Committed", "P", "Topic"} {
+			s.list.SetCell(0, col, tview.NewTableCell(title).SetSelectable(false))
+		}
+	}
 	for i, id := range s.ids {
 		state := "○ OFF"
 		color := tcell.ColorSilver
@@ -246,9 +264,21 @@ func (s *partitionSelector) draw() {
 			state = "✓ ON "
 			color = tcell.ColorLightGreen
 		}
-		s.list.SetCell(i, 0, tview.NewTableCell(state).SetTextColor(color)).SetCell(i, 1, tview.NewTableCell(tview.Escape(safe(id.String(), false))))
+		r := first + i
+		s.list.SetCell(r, 0, tview.NewTableCell(state).SetTextColor(color))
+		if first != 0 {
+			s.list.SetCell(r, 1, tableCell(integer(s.commits[id]), 25)).
+				SetCell(r, 2, tview.NewTableCell(strconv.Itoa(int(id.Partition)))).
+				SetCell(r, 3, tview.NewTableCell(tview.Escape(safe(id.Topic, false))))
+		} else {
+			s.list.SetCell(r, 1, tview.NewTableCell(tview.Escape(safe(id.String(), false))))
+		}
 	}
-	s.list.SetSelectable(len(s.ids) > 0, false).Select(max(0, min(row, len(s.ids)-1)), col).SetOffset(top, left)
+	selection := 0
+	if len(s.ids) > 0 {
+		selection = min(max(first, row), first+len(s.ids)-1)
+	}
+	s.list.SetSelectable(len(s.ids) > 0, false).Select(selection, col).SetOffset(top, left)
 	if s.changed != nil {
 		s.changed()
 	}
@@ -258,7 +288,7 @@ func (u *ui) consume(topic string, id int32) {
 	if !previous {
 		opts = consumeOptions{start: startRecent, recent: 100, limit: 1000}
 	}
-	selector := newPartitionSelector(u)
+	selector := newPartitionSelector(u, false)
 	form := tview.NewForm().SetItemPadding(0)
 	start := dropdown(form, buttonLabel("Start", "Alt+S"), starts, opts.start, nil)
 	recent := field(form, buttonLabel("Recent per partition", "Alt+R"), strconv.FormatInt(opts.recent, 10))

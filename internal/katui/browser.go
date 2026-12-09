@@ -25,6 +25,59 @@ func (u *ui) freshness(at time.Time, err string, threshold time.Duration) string
 	return "FRESH"
 }
 
+func (u *ui) showGroupOffsets() bool {
+	kind := u.current().kind
+	return !u.tableZoom && (kind == "groups" || kind == "picker")
+}
+
+func (u *ui) updateGroupOffsets() {
+	group := u.selected().group
+	title := " Committed offsets "
+	text := "Select a consumer group."
+	if group != "" {
+		title = " Committed offsets · " + safe(group, false) + " "
+		snapshot := u.groups[group]
+		sample := u.freshness(snapshot.At, u.groupErrors[group], max(15*time.Second, 2*u.b.interval))
+		if u.cached[group] {
+			sample = "CACHED"
+		}
+		scope := u.current().topic
+		var out strings.Builder
+		fmt.Fprintf(&out, "%-25s  %6s  %s\n", "Offset · "+sample, "P", "Topic")
+		var count int
+		for _, p := range snapshot.Partitions {
+			if scope != "" && p.Topic != scope {
+				continue
+			}
+			commit := number(p.Commit)
+			if p.Commit == nil && p.Error == "" && u.groupErrors[group] == "" {
+				commit = "Uncommitted"
+			}
+			fmt.Fprintf(&out, "%-25s  %6d  %s\n", commit, p.Partition, safe(p.Topic, false))
+			count++
+		}
+		if count == 0 {
+			switch sample {
+			case "LOADING":
+				out.WriteString("Loading committed offsets…")
+			case "ERROR", "STALE":
+				out.WriteString("Current offsets unavailable.")
+			default:
+				out.WriteString("No partition offsets.")
+			}
+		}
+		text = out.String()
+	}
+	title = tview.Escape(title)
+	if title != u.groupOffsets.GetTitle() {
+		u.groupOffsets.SetTitle(title)
+		u.groupOffsets.ScrollToBeginning()
+	}
+	if text != u.groupOffsets.GetText(false) {
+		u.groupOffsets.SetText(text)
+	}
+}
+
 type topicConsumers struct {
 	groups     int
 	partitions map[int32]bool
@@ -309,12 +362,13 @@ func (u *ui) browserRows(loc *location) ([]string, []int, []tableRow) {
 				label += " !"
 			}
 			rows = append(rows, tableRow{id: p.partKey.String(), topic: p.Topic, group: loc.group, partition: p.Partition, rankInteger: rank, order: i, cells: []string{
-				label, fmt.Sprint(p.Partition), number(lag), speed(m.commit.instant()), speed(avg*60, ok), speed(m.end.instant()), m.eta(lag, true),
+				label, fmt.Sprint(p.Partition), number(p.Commit), number(lag), speed(m.commit.instant()), speed(avg*60, ok), speed(m.end.instant()), m.eta(lag, true),
 				percent(m.progress(lag)), fmt.Sprintf("%d", m.ownerChangeCount),
 			}})
 		}
 		sortedRows(rows, loc.sort%2 != 0)
-		return []string{"Topic", "P", "Lag", "Now/s", "Avg/min", "In/s", "ETA60s", "Caught up %", "Changes"}, []int{28, 5, 14, 12, 14, 12, 14, 12, 9}, rows
+		return []string{"Topic", "P", "Committed", "Lag", "Now/s", "Avg/min", "In/s", "ETA60s", "Caught up %", "Changes"},
+			[]int{28, 5, 25, 14, 12, 14, 12, 14, 12, 9}, rows
 	}
 	return nil, nil, nil
 }

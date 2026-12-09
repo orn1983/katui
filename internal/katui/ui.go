@@ -629,8 +629,17 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 	}
 	key := shortcutRune(ev)
 	if key == 0 {
-		if u.workspace == 2 && alt(ev) == 'h' && u.inspector != nil && u.inspector.shortcut('h') {
-			return nil
+		if u.workspace == 2 && u.inspector != nil {
+			switch alt(ev) {
+			case 'b':
+				if u.inspector.browseProtoSchema() {
+					return nil
+				}
+			case 'h':
+				if u.inspector.shortcut('h') {
+					return nil
+				}
+			}
 		}
 		return ev
 	}
@@ -707,6 +716,14 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 		case 'g':
 			if topic != "" && group == "" {
 				u.openPicker(topic)
+			}
+		case 'p':
+			if topic != "" && u.workspace == 0 && group == "" {
+				target := loc.partition
+				if loc.kind == "topic" && row.partition >= 0 {
+					target = row.partition
+				}
+				u.produceMessage(topic, target)
 			}
 		case 'n':
 			if loc.kind == "topics" {
@@ -844,13 +861,13 @@ func (u *ui) updateControls(kind string) string {
 		if u.showInternal {
 			internalAction = "Hide internal"
 		}
-		actions = []string{k("Enter") + " Open", k("g") + " Consumers", k("c") + " Consume", k("a") + " Manage", k("n") + " Create", k("d") + " Delete", k("h") + " " + internalAction}
+		actions = []string{k("Enter") + " Open", k("g") + " Consumers", k("c") + " Consume", k("p") + " Produce", k("a") + " Manage", k("n") + " Create", k("d") + " Delete", k("h") + " " + internalAction}
 	case "topic", "topic-detail":
 		actions = []string{k("Esc") + " Back"}
 		if kind == "topic" {
 			actions = append(actions, k("Enter")+" Partition")
 		}
-		actions = append(actions, k("g")+" Consumers", k("c")+" Consume", k("a")+" Manage", k("d")+" Delete")
+		actions = append(actions, k("g")+" Consumers", k("c")+" Consume", k("p")+" Produce", k("a")+" Manage", k("d")+" Delete")
 	case "groups":
 		actions = []string{k("Enter") + " Open group", k("a") + " Manage", k("s") + " Sort", k("r") + " Refresh"}
 	case "picker":

@@ -41,8 +41,36 @@ func TestChooseSchemaAfterProtobufDecodeFailure(t *testing.T) {
 			}
 			waitKeyboardState(t, u, "failed payload did not show the schema action", func() bool {
 				return strings.Contains(pane.result.warning, "wire-format") && screenHas("Schema u") && screenHas("Type T") &&
-					screenHas("u Schema editor → Alt+B Browse files")
+					screenHas("u Schema editor") && screenHas("Alt+B Browse files")
 			})
+			baseDepth := 0
+			if mode == "proto-tree" {
+				baseDepth = 1
+			}
+			clusterKey(t, screen, tcell.KeyRune, 'b', tcell.ModAlt)
+			waitKeyboardState(t, u, "Alt+B did not browse from the Protobuf view", func() bool {
+				files, ok := u.app.GetFocus().(*tview.Table)
+				return ok && u.modalDepth == baseDepth+1 && files.GetRowCount() > 1 && screenHas("Choose schema file")
+			})
+			clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+			waitKeyboardState(t, u, "canceling the direct browser did not return to the viewer", func() bool {
+				return u.modalDepth == baseDepth && screenHas("Alt+B Browse files")
+			})
+			clusterKey(t, screen, tcell.KeyRune, 'b', tcell.ModAlt)
+			waitKeyboardState(t, u, "direct browser did not select the current schema", func() bool {
+				files, ok := u.app.GetFocus().(*tview.Table)
+				if !ok || u.modalDepth != baseDepth+1 {
+					return false
+				}
+				row, _ := files.GetSelection()
+				return row > 0 && strings.TrimSpace(files.GetCell(row, 0).Text) == "event.proto"
+			})
+			clusterKey(t, screen, tcell.KeyEnter, 0, 0)
+			waitKeyboardState(t, u, "choosing the file did not load it in the schema editor", func() bool {
+				field, ok := u.app.GetFocus().(*tview.InputField)
+				return ok && u.modalDepth == baseDepth+1 && field.GetText() == schemaPath && screenHas("Schema ready")
+			})
+			clusterKey(t, screen, tcell.KeyEscape, 0, 0)
 			clusterKey(t, screen, tcell.KeyRune, 'u', 0)
 			waitKeyboardState(t, u, "u did not open the editor for the current schema", func() bool {
 				field, ok := u.app.GetFocus().(*tview.InputField)

@@ -175,7 +175,7 @@ func (p *payloadPane) updateNavigation() {
 	}
 	schemaHint := ""
 	if protoMode(p.modeName) {
-		schemaHint = k("u") + " Schema editor → " + k("Alt+B") + " Browse files\n"
+		schemaHint = k("u") + " Schema editor   " + k("Alt+B") + " Browse files\n"
 	}
 	if p.tree.HasFocus() {
 		p.navigation.SetText(schemaHint + colorsHint + "[::b]Tree[-:-:-]  " + k("Arrows/hjkl") + " Navigate   " +

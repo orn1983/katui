@@ -396,6 +396,9 @@ func (u *ui) payloadDialog(full bool, records []*storedRecord, mode string) *pay
 			p.commands()
 			return true
 		}
+		if alt(ev) == 'b' && p.browseProtoSchema() {
+			return true
+		}
 		if isEditing(u.app.GetFocus()) {
 			return false
 		}

@@ -190,8 +190,50 @@ func (p *payloadPane) closeProtoTypes() {
 }
 
 func (p *payloadPane) protoEditor(topic string) {
+	p.protoEditorFromPath(topic, "")
+}
+
+func (p *payloadPane) protoEditorFromPath(topic, path string) {
 	u := p.u
 	profile := u.profile(topic)
+	if path != "" {
+		config := protoProfile{Framing: "raw"}
+		if profile.Protobuf != nil {
+			config = *profile.Protobuf
+		}
+		config.Path = path
+		profile.Protobuf = &config
+		profile.schema = nil
+	}
+	u.chooseProtoSchema(topic, profile, false, func(cfg protoProfile, schema *loadedSchema, save bool) {
+		profile.Protobuf = &cfg
+		profile.schema = schema
+		profile.protoOverride = ""
+		what := ""
+		if save {
+			what = "protobuf"
+		}
+		u.updateProfile(topic, profile, what)
+		p.refresh()
+	})
+}
+
+func (p *payloadPane) browseProtoSchema() bool {
+	if !protoMode(p.modeName) || p.metadataTab || p.previewHidden {
+		return false
+	}
+	p.chooseTopic(func(topic string) {
+		var initial string
+		if config := p.u.profile(topic).Protobuf; config != nil {
+			initial = config.Path
+		}
+		p.u.fileBrowser(filePicker{initial: initial, title: "Choose schema file", accept: schemaExtension, preview: true},
+			func(path string) { p.protoEditorFromPath(topic, path) })
+	})
+	return true
+}
+
+func (u *ui) chooseProtoSchema(topic string, profile profile, forProduce bool, use func(protoProfile, *loadedSchema, bool)) {
 	current := protoProfile{Framing: "raw"}
 	if profile.Protobuf != nil {
 		current = *profile.Protobuf
@@ -200,10 +242,18 @@ func (p *payloadPane) protoEditor(topic string) {
 	path := field(form, buttonLabel("Schema path", "Alt+P"), current.Path)
 	folders := tview.NewTextArea().SetLabel("Import folders (optional)").SetText(strings.Join(current.Include, "\n"), true).SetSize(4, 0)
 	form.AddFormItem(folders)
-	types := dropdown(form, buttonLabel("Fallback type", "Alt+M"), nil, -1, nil)
+	typeLabel := "Fallback type"
+	if forProduce {
+		typeLabel = "Message type"
+	}
+	types := dropdown(form, buttonLabel(typeLabel, "Alt+M"), nil, -1, nil)
 	types.SetDisabled(true)
-	framing := dropdown(form, buttonLabel("Wire format", "Alt+F"), []string{"Raw", "Confluent prefix"}, indexOf([]string{"raw", "confluent"}, current.Framing), nil)
-	save := check(form, buttonLabel("Save preference", "Alt+S"), false)
+	var framing *tview.DropDown
+	var save *tview.Checkbox
+	if !forProduce {
+		framing = dropdown(form, buttonLabel("Wire format", "Alt+F"), []string{"Raw", "Confluent prefix"}, indexOf([]string{"raw", "confluent"}, current.Framing), nil)
+		save = check(form, buttonLabel("Save preference", "Alt+S"), false)
+	}
 	d := u.dialog("Protobuf schema · "+topic, form, form)
 	var schema *loadedSchema
 	var generation uint64
@@ -250,12 +300,15 @@ func (p *payloadPane) protoEditor(topic string) {
 			SetCurrentOption(indexOf(result.names, current.Message))
 		setDisabled(types, false)
 		applyButton.SetDisabled(false)
-		d.say("Schema ready. Alt+M to choose the fallback type, Alt+A to apply.")
+		d.say("Schema ready. Alt+M to choose " + strings.ToLower(typeLabel) + ", Alt+A to apply.")
 	}
 	settings := func() protoProfile {
 		_, message := types.GetCurrentOption()
-		f, _ := framing.GetCurrentOption()
-		cfg := protoProfile{Path: strings.TrimSpace(path.GetText()), Message: message, Framing: []string{"raw", "confluent"}[f]}
+		cfg := protoProfile{Path: strings.TrimSpace(path.GetText()), Message: message, Framing: "raw"}
+		if framing != nil {
+			f, _ := framing.GetCurrentOption()
+			cfg.Framing = []string{"raw", "confluent"}[f]
+		}
 		if !folders.GetDisabled() {
 			cfg.Include = lines(folders.GetText())
 		}
@@ -318,16 +371,8 @@ func (p *payloadPane) protoEditor(topic string) {
 			d.say("Choose a loaded message type")
 			return
 		}
-		profile.Protobuf = &cfg
-		profile.schema = schema
-		profile.protoOverride = ""
-		what := ""
-		if save.IsChecked() {
-			what = "protobuf"
-		}
-		u.updateProfile(topic, profile, what)
 		d.cancel()
-		p.refresh()
+		use(cfg, schema, save != nil && save.IsChecked())
 	}
 	d.cancel = func() {
 		if cancel != nil {
@@ -349,8 +394,14 @@ func (p *payloadPane) protoEditor(topic string) {
 				focusForm(u, form, 2)
 			}
 		case 'f':
+			if framing == nil {
+				return false
+			}
 			focusForm(u, form, 3)
 		case 's':
+			if save == nil {
+				return false
+			}
 			save.SetChecked(!save.IsChecked())
 		default:
 			return false
@@ -419,11 +470,12 @@ func (u *ui) fileBrowser(picker filePicker, pick func(string)) {
 	}
 	redraw := func() {
 		name := chosen().name
+		query := filter.GetText()
 		visible = nil
 		table.Clear().SetCell(0, 0, tableCell("Name", 33).SetSelectable(false)).SetCell(0, 1, tableCell("Size", 14).SetSelectable(false)).SetCell(0, 2, tableCell("Modified", 16).SetSelectable(false))
 		selected := 1
 		for _, entry := range entries {
-			if entry.name != ".." && ((!hidden && strings.HasPrefix(entry.name, ".")) || !has(entry.name, filter.GetText())) {
+			if entry.name != ".." && ((!hidden && strings.HasPrefix(entry.name, ".")) || !has(entry.name, query)) {
 				continue
 			}
 			visible = append(visible, entry)
@@ -440,8 +492,11 @@ func (u *ui) fileBrowser(picker filePicker, pick func(string)) {
 				selected = i
 			}
 		}
-		if len(visible) == 0 {
+		switch {
+		case len(visible) == 0:
 			selected = 0
+		case query != "" && selected == 1 && len(visible) > 1 && visible[0].name == "..":
+			selected = 2 // The parent stays visible above the actual matches.
 		}
 		table.SetSelectable(len(visible) > 0, false).Select(selected, 0)
 	}

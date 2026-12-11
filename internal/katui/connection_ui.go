@@ -270,7 +270,7 @@ func (u *ui) clusterPassword(opts options, profile connectionProfile) {
 			u.app.Stop()
 		})
 	}
-	button = d.button("Connect", "Enter", connect)
+	button = d.button("Connect", "Alt+C", connect)
 	d.button("Back", "Esc", d.cancel)
 	d.keymap(func(e *tcell.EventKey) bool {
 		if e.Key() == tcell.KeyEnter && password.HasFocus() {
@@ -464,7 +464,7 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 			u.app.Stop()
 		})
 	}
-	connectButton = d.button("Connect", "c", connect)
+	connectButton = d.button("Connect", "Alt+C", connect)
 	cancelLabel := "Cancel"
 	if starting && u.modalDepth == 1 {
 		cancelLabel = "Quit"
@@ -496,10 +496,10 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 			})
 		}
 	}
-	browseConfig := d.button("Browse file", "b", browse(config, "Choose Kafka connection settings"))
-	browseCA := d.button("Pick CA", "t", browse(ca, "Choose CA certificate"))
-	browseCert := d.button("Pick cert", "e", browse(cert, "Choose client certificate"))
-	browseKey := d.button("Pick key", "k", browse(key, "Choose client private key"))
+	browseConfig := d.button("Browse file", "Alt+B", browse(config, "Choose Kafka connection settings"))
+	browseCA := d.button("Pick CA", "Alt+T", browse(ca, "Choose CA certificate"))
+	browseCert := d.button("Pick cert", "Alt+E", browse(cert, "Choose client certificate"))
+	browseKey := d.button("Pick key", "Alt+K", browse(key, "Choose client private key"))
 
 	render := func(saveProfile bool) {
 		focused, _ := form.GetFocusedItemIndex()
@@ -575,8 +575,6 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 			return true
 		}
 		switch shortcut {
-		case 'g':
-			connect()
 		case 'o':
 			if form.GetFormItemIndex(caOnly.GetLabel()) >= 0 {
 				caOnly.SetChecked(!caOnly.IsChecked())

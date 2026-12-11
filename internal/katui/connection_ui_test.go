@@ -268,6 +268,52 @@ func TestSavedClusterQuickConnect(t *testing.T) {
 	}
 }
 
+func TestConnectionEditorAltShortcutsWhileTyping(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const addr = "broker.example.test:9093"
+	u, screen, done := startClusterUI(t, map[string]connectionProfile{
+		"Public": {Brokers: []string{addr}, Security: &securityConfig{TLS: true}},
+	})
+	screenHas := func(labels ...string) bool {
+		cells, _, _ := screen.GetContents()
+		var line strings.Builder
+		for _, cell := range cells {
+			line.WriteString(string(cell.Runes))
+		}
+		for _, label := range labels {
+			if !strings.Contains(line.String(), label) {
+				return false
+			}
+		}
+		return true
+	}
+	editingName := func() bool {
+		input, ok := u.app.GetFocus().(*tview.InputField)
+		return ok && input.GetLabel() == buttonLabel("Profile name", "Alt+N") && input.GetText() == "Publicc"
+	}
+	clusterKey(t, screen, tcell.KeyRune, 'e', 0)
+	clusterKey(t, screen, tcell.KeyRune, 'n', tcell.ModAlt)
+	clusterKey(t, screen, tcell.KeyEnd, 0, 0)
+	clusterKey(t, screen, tcell.KeyRune, 'c', 0)
+	waitKeyboardState(t, u, "connection editor did not show Alt shortcuts while typing", func() bool {
+		return editingName() && screenHas("Connect Alt+C", "Pick CA Alt+T", "Pick cert Alt+E", "Pick key Alt+K")
+	})
+	for _, picker := range []struct {
+		key   rune
+		title string
+	}{{'t', "Choose CA certificate"}, {'e', "Choose client certificate"}, {'k', "Choose client private key"}} {
+		clusterKey(t, screen, tcell.KeyRune, picker.key, tcell.ModAlt)
+		waitKeyboardState(t, u, "could not open "+picker.title+" while typing", func() bool {
+			_, ok := u.app.GetFocus().(*tview.Table)
+			return ok && u.modalDepth == 3 && screenHas(picker.title)
+		})
+		clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+		waitKeyboardState(t, u, "picker did not return to the edited name", editingName)
+	}
+	clusterKey(t, screen, tcell.KeyRune, 'c', tcell.ModAlt)
+	waitClusterSelection(t, u, done, "Publicc", addr)
+}
+
 func TestSavedClusterPromptsOnlyForSessionPassword(t *testing.T) {
 	for _, named := range []bool{false, true} {
 		name := "choose with c"
@@ -296,11 +342,15 @@ func TestSavedClusterPromptsOnlyForSessionPassword(t *testing.T) {
 				focus, ok := u.app.GetFocus().(*tview.InputField)
 				return ok && focus.GetLabel() == "Password " && focus.GetText() == "" && u.modalDepth == 2
 			})
-			const password = "session"
+			const password = "acme"
 			for _, char := range password {
 				clusterKey(t, screen, tcell.KeyRune, char, 0)
 			}
-			clusterKey(t, screen, tcell.KeyEnter, 0, 0)
+			if named {
+				clusterKey(t, screen, tcell.KeyEnter, 0, 0)
+			} else {
+				clusterKey(t, screen, tcell.KeyRune, 'c', tcell.ModAlt)
+			}
 			waitClusterSelection(t, u, done, "Ask", addr)
 			if u.nextBroker.security == nil || u.nextBroker.security.SASL.Password != password {
 				t.Fatal("session password did not reach the Kafka client")
@@ -345,6 +395,12 @@ func TestImportPropertiesIntoConnectionForm(t *testing.T) {
 				t.Fatal(err)
 			}
 			clusterKey(t, screen, tcell.KeyRune, 'e', 0)
+			clusterKey(t, screen, tcell.KeyRune, 'b', tcell.ModAlt)
+			waitKeyboardState(t, u, "Alt+B did not open the client config file picker", func() bool {
+				_, ok := u.app.GetFocus().(*tview.Table)
+				return ok && u.modalDepth == 3
+			})
+			clusterKey(t, screen, tcell.KeyEscape, 0, 0)
 			clusterKey(t, screen, tcell.KeyRune, 'i', tcell.ModAlt)
 			waitKeyboardState(t, u, "Import file picker did not list client.properties", func() bool {
 				table, ok := u.app.GetFocus().(*tview.Table)

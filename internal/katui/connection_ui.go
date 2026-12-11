@@ -318,12 +318,12 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 	profileName := tview.NewInputField().SetLabel(buttonLabel("Profile name", "Alt+N")).SetText(name)
 	save := tview.NewCheckbox().SetLabel(buttonLabel("Save profile", "Alt+V")).SetChecked(name != "")
 	remember := tview.NewCheckbox().SetLabel(buttonLabel("Remember password", "Alt+Y"))
-	config := tview.NewInputField().SetLabel("Client config JSON")
+	config := tview.NewInputField().SetLabel(buttonLabel("Client config JSON", "Alt+J"))
 	skipVerify := tview.NewCheckbox().SetLabel(buttonLabel("Skip TLS verification", "Alt+F"))
-	ca := tview.NewInputField().SetLabel("CA certificate")
+	ca := tview.NewInputField().SetLabel(buttonLabel("CA certificate", "Alt+T"))
 	caOnly := tview.NewCheckbox().SetLabel(buttonLabel("Trust only this CA file", "Alt+O"))
-	cert := tview.NewInputField().SetLabel("Client certificate")
-	key := tview.NewInputField().SetLabel("Client private key")
+	cert := tview.NewInputField().SetLabel(buttonLabel("Client certificate", "Alt+E"))
+	key := tview.NewInputField().SetLabel(buttonLabel("Client private key", "Alt+K"))
 	serverName := tview.NewInputField().SetLabel(buttonLabel("TLS server name", "Alt+H"))
 	username := tview.NewInputField().SetLabel(buttonLabel("Username", "Alt+U"))
 	passwordLabel := buttonLabel("Password", "Alt+P")
@@ -491,21 +491,28 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 			d.say("Properties imported. Review the settings and choose Connect when ready.")
 		})
 	})
-	browse := func(input *tview.InputField, title string) func() {
-		return func() {
-			if checking {
-				return
-			}
-			u.fileBrowser(filePicker{initial: input.GetText(), title: title, accept: func(string) bool { return true }}, func(path string) {
-				input.SetText(path)
-				focusForm(u, form, form.GetFormItemIndex(input.GetLabel()))
-			})
-		}
+	fileTitles := map[*tview.InputField]string{
+		config: "Choose Kafka connection settings", ca: "Choose CA certificate",
+		cert: "Choose client certificate", key: "Choose client private key",
 	}
-	browseConfig := d.button("Browse file", "Alt+B", browse(config, "Choose Kafka connection settings"))
-	browseCA := d.button("Pick CA", "Alt+T", browse(ca, "Choose CA certificate"))
-	browseCert := d.button("Pick cert", "Alt+E", browse(cert, "Choose client certificate"))
-	browseKey := d.button("Pick key", "Alt+K", browse(key, "Choose client private key"))
+	// Clicking Browse file moves focus to the button before its callback runs.
+	tlsPath := ca
+	for _, input := range []*tview.InputField{ca, cert, key} {
+		input.SetFocusFunc(func() { tlsPath = input })
+	}
+	browseFile := d.button("Browse file", "Alt+B", func() {
+		if checking {
+			return
+		}
+		input := tlsPath
+		if mode == connectionFile {
+			input = config
+		}
+		u.fileBrowser(filePicker{initial: input.GetText(), title: fileTitles[input], accept: func(string) bool { return true }}, func(path string) {
+			input.SetText(path)
+			focusForm(u, form, form.GetFormItemIndex(input.GetLabel()))
+		})
+	})
 
 	render := func(saveProfile bool) {
 		focused, _ := form.GetFocusedItemIndex()
@@ -544,7 +551,7 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 			row     *tview.Flex
 		}{
 			{connectButton, true, primary}, {cancelButton, true, primary}, {importProperties, true, primary},
-			{browseConfig, mode == connectionFile, files}, {browseCA, usesTLS, files}, {browseCert, usesTLS, files}, {browseKey, usesTLS, files},
+			{browseFile, usesTLS || mode == connectionFile, files},
 		} {
 			action.button.SetDisabled(!action.visible || checking && action.button != cancelButton)
 			if action.visible {
@@ -574,6 +581,7 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 	fieldShortcuts := map[rune]string{
 		'a': brokers.GetLabel(), 's': protocol.GetLabel(), 'n': profileName.GetLabel(), 'h': serverName.GetLabel(),
 		'm': mechanism.GetLabel(), 'u': username.GetLabel(), 'p': passwordLabel,
+		'j': config.GetLabel(), 't': ca.GetLabel(), 'e': cert.GetLabel(), 'k': key.GetLabel(),
 	}
 	d.keymap(func(e *tcell.EventKey) bool {
 		if checking {

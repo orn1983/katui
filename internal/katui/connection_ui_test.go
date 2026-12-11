@@ -296,20 +296,29 @@ func TestConnectionEditorAltShortcutsWhileTyping(t *testing.T) {
 	clusterKey(t, screen, tcell.KeyEnd, 0, 0)
 	clusterKey(t, screen, tcell.KeyRune, 'c', 0)
 	waitKeyboardState(t, u, "connection editor did not show Alt shortcuts while typing", func() bool {
-		return editingName() && screenHas("Connect Alt+C", "Pick CA Alt+T", "Pick cert Alt+E", "Pick key Alt+K")
+		return editingName() && screenHas("Connect Alt+C", "Browse file Alt+B", "CA certificate Alt+T", "Client certificate Alt+E", "Client private key Alt+K")
 	})
 	for _, picker := range []struct {
 		key   rune
+		label string
 		title string
-	}{{'t', "Choose CA certificate"}, {'e', "Choose client certificate"}, {'k', "Choose client private key"}} {
+	}{{'t', "CA certificate", "Choose CA certificate"}, {'e', "Client certificate", "Choose client certificate"}, {'k', "Client private key", "Choose client private key"}} {
+		editingPath := func() bool {
+			input, ok := u.app.GetFocus().(*tview.InputField)
+			return ok && u.modalDepth == 2 && strings.HasPrefix(input.GetLabel(), picker.label)
+		}
 		clusterKey(t, screen, tcell.KeyRune, picker.key, tcell.ModAlt)
-		waitKeyboardState(t, u, "could not open "+picker.title+" while typing", func() bool {
+		waitKeyboardState(t, u, "could not focus "+picker.label, editingPath)
+		clusterKey(t, screen, tcell.KeyRune, 'b', tcell.ModAlt)
+		waitKeyboardState(t, u, "could not open "+picker.title+" with Alt+B", func() bool {
 			_, ok := u.app.GetFocus().(*tview.Table)
 			return ok && u.modalDepth == 3 && screenHas(picker.title)
 		})
 		clusterKey(t, screen, tcell.KeyEscape, 0, 0)
-		waitKeyboardState(t, u, "picker did not return to the edited name", editingName)
+		waitKeyboardState(t, u, "picker did not return to the file field", editingPath)
 	}
+	clusterKey(t, screen, tcell.KeyRune, 'n', tcell.ModAlt)
+	waitKeyboardState(t, u, "file browsing changed the edited profile name", editingName)
 	clusterKey(t, screen, tcell.KeyRune, 'c', tcell.ModAlt)
 	waitClusterSelection(t, u, done, "Publicc", addr)
 }
@@ -442,6 +451,11 @@ func TestImportPropertiesIntoConnectionForm(t *testing.T) {
 				t.Fatal(err)
 			}
 			clusterKey(t, screen, tcell.KeyRune, 'e', 0)
+			clusterKey(t, screen, tcell.KeyRune, 'j', tcell.ModAlt)
+			waitKeyboardState(t, u, "Alt+J did not focus the client config field", func() bool {
+				input, ok := u.app.GetFocus().(*tview.InputField)
+				return ok && input.GetLabel() == buttonLabel("Client config JSON", "Alt+J")
+			})
 			clusterKey(t, screen, tcell.KeyRune, 'b', tcell.ModAlt)
 			waitKeyboardState(t, u, "Alt+B did not open the client config file picker", func() bool {
 				_, ok := u.app.GetFocus().(*tview.Table)

@@ -13,7 +13,7 @@ katui is a terminal UI for Apache Kafka.
 
 ![katui’s Topics view shows partition counts, message rates, and disk usage. The parcel.scans row is yellow because 35 of its 36 replicas are in sync.](docs/screenshots/topics.png)
 
-The screenshots and animated demos use fictional data from a parcel delivery service.
+The screenshots and animated demos were captured from katui with fictional data from a parcel delivery service.
 
 ## Build and install
 
@@ -23,7 +23,9 @@ Run `make portable` (alias for `make linux-portable`) to build a static Linux AM
 
 ## Connect
 
-Start `katui` to enter broker addresses or choose a saved cluster. With one saved cluster, Katui opens it on startup. Press `4` to open Clusters manually. In connection setup and the session password prompt, press Alt+C to connect while typing. Select **Save profile** to reuse the connection. katui prompts for a SASL password on reconnect unless you select **Remember password**, which writes it unencrypted to your private profile file.
+Run `katui` without connection flags to open **Connect to Kafka** when you have no saved profiles. With one saved profile, katui opens that cluster directly and prompts for its session password if needed. With multiple saved profiles, it opens the cluster picker. Press `4` to open Clusters from a connected workspace.
+
+Press Alt+C to connect from the connection editor or password prompt. **Save profile** stores your settings in `$XDG_CONFIG_HOME/katui/connections.json` (default `~/.config/katui/connections.json`). For a SASL password entered in the editor, katui prompts again on reconnect unless you select **Remember password**, which stores the password unencrypted in that file. A profile that uses a client JSON file saves the path to that file.
 
 ![The cluster picker shows aligned Cluster and Brokers columns with green broker addresses. Parcel Lab is marked current, and Parcel Staging is highlighted for selection.](docs/screenshots/cluster-picker.png)
 
@@ -35,14 +37,14 @@ katui --cluster staging -g billing -t orders
 katui --cluster staging --once -t orders -p 1
 ```
 
-Use `--once` for a JSON snapshot. Pass `-g` for group offsets or `-t` for topic offsets. With neither flag, katui lists consumer groups. Use `--help` for all options.
+Use `--once` for a JSON snapshot and supply `-b` or `--cluster`. For a profile that prompts for its password, supply `--client-config` with the connection credentials. Pass `-g` for group offsets or `-t` for topic offsets. With neither flag, katui lists consumer groups. Use `--help` for all options.
 
 <details>
 <summary>TLS, SASL, and supported connection files</summary>
 
 katui supports TLS with optional client certificates, SCRAM-SHA-256, SCRAM-SHA-512, and PLAIN over TLS. Imported PEM truststores use only the supplied CA file.
 
-In the connection editor, focus a file field and press Alt+B to browse. Use Alt+T for the CA certificate, Alt+E for the client certificate, Alt+K for the private key, or Alt+J for the client config JSON field.
+In the connection editor, focus a file field and press Alt+B to browse. Use Alt+T for the CA certificate, Alt+E for the client certificate, Alt+K for the private key, or Alt+J for the client config JSON field. Enable **Trust only this CA file** (Alt+O) to use the specified CA as the sole trust source. In JSON, set `"ca_file_only": true` with `ca_file`.
 
 To bypass certificate trust and hostname checks for a cluster you trust, edit its connection, select **TLS** or **SASL + TLS**, and enable **Skip TLS verification** (Alt+F). TLS still encrypts the connection. CA settings apply when verification is enabled. Save the profile to reuse the setting. The connected header shows **TLS verification off**.
 
@@ -68,7 +70,7 @@ Omit fields you do not use. By default, a native JSON configuration adds `ca_fil
 
 ## Use
 
-Press `1` for Topics, `2` for Consumer Groups, `3` for Messages, `4` for Clusters, `5` for ACLs, and `6` for SCRAM Users. Use `/` to search, Enter to open, Esc to go back, and Tab to move focus. Press `?` for commands and `?` again for keyboard shortcuts. In Clusters, Enter connects, `e` edits a profile, and `n` starts a new connection.
+Press `1` for Topics, `2` for Consumer Groups, `3` for Messages, `4` for Clusters, `5` for ACLs, and `6` for SCRAM Users. Use `/` to search, Enter to open, Esc to go back, and Tab to move focus. Press `?` for commands and `?` again for keyboard shortcuts. In Clusters, Enter or `c` connects, `e` edits a profile, and `n` starts a new connection. Esc returns to the previous workspace. Switching clusters ends the current record reader.
 
 Use the numbered keys from the ACLs and SCRAM Users lists to switch directly to another tab. Press Enter or Esc to leave the filter field first.
 
@@ -76,7 +78,7 @@ Press `q` to quit with confirmation or Ctrl+C to interrupt and exit.
 
 ### Troubleshoot topic visibility
 
-Kafka can omit topics from the list when your Kafka identity lacks the Topic `Describe` permission. If Topics shows **No topics visible**, check that you are on the intended cluster. To check access to a known topic, run `katui --cluster staging --once -t orders` with your cluster and topic names. If Kafka denies the request, check the Topic `Describe` ACL for that identity.
+Kafka can omit topics from the list when your Kafka identity lacks the Topic `Describe` permission. If Topics shows **No topics visible**, check that you are on the intended cluster. To check access to a known topic, run `katui --cluster staging --once -t orders` with your cluster and topic names. If Kafka denies the request, check the Topic `Describe` ACL for that identity. If katui reports **Only internal topics are visible**, press `h` to show them.
 
 ### Check topic replication
 
@@ -119,19 +121,31 @@ Review and Apply check the cluster identity and the state of the target. If eith
 
 ### Manage Kafka ACLs
 
-Press `5` to open **Kafka ACLs** for the connected cluster. Press `/` to filter the bindings, `n` to add one, `e` to edit the selected binding, or `d` to review its deletion. Press `r` to reload from Kafka.
+Press `5` to open **Kafka ACLs** for the connected cluster. Use `/` to filter the list or `r` to reload it. Press `n` to create a binding, Enter or `e` to edit the selected binding, or `d` to review its deletion.
 
-For a new or edited binding, Alt+R opens a review of the exact principal, host, resource pattern, operation, and permission. Type the confirmation phrase shown and press Alt+A to apply. Editing creates the replacement before removing the original. If removal fails, both bindings can remain. Check the list before trying again.
+![Kafka ACLs lists principals, resource patterns, and operations with green ALLOW and red DENY permissions.](docs/screenshots/acls.png)
 
-The configured Kafka identity needs permission to describe cluster ACLs and to alter them for writes. Katui uses Kafka's ACL APIs and requires a broker with an authorizer and support for resource patterns. [Apache Kafka ACL documentation](https://kafka.apache.org/43/security/authorization-and-acls/).
+A binding matches a Kafka principal such as `User:parcel-reader`, a host IP or `*`, a resource type and name, an operation, and an `ALLOW` or `DENY` permission. Use `LITERAL` for an exact resource name, literal `*` for all names of that resource type, or `PREFIXED` for a name prefix. Use `LITERAL` and `kafka-cluster` for a Cluster binding.
+
+Press Alt+R to review a new or edited binding. Type `CREATE ACL`, `REPLACE ACL`, or `DELETE ACL` as shown, then press Alt+A. katui rechecks the cluster and the exact bindings before writing. Replacement adds the new binding first and then removes the original. If removal fails, both bindings can remain. Reload the list before trying again.
+
+The broker needs an authorizer. Your Kafka identity needs Cluster `Describe` to list and review ACLs and Cluster `Alter` to apply changes. [Apache Kafka ACL documentation](https://kafka.apache.org/43/security/authorization-and-acls/#operations-and-resources-on-protocols)
 
 ### Manage SCRAM credentials
 
-Press `6` to open **SCRAM Users**. Each row shows one user's mechanism and iteration count. Press `/` to filter by username or mechanism, or `r` to refresh.
+Press `6` to open **SCRAM Users**. Each row shows one username, mechanism, and iteration count. Use `/` to filter by username or mechanism or `r` to refresh the list.
 
-Press `n` to add a credential, `e` or Enter to rotate the selected password, or `d` to revoke the selected mechanism. TLS is required to add or rotate passwords. New credentials default to SCRAM-SHA-512. Password entry is masked, with Alt+P for the password and Alt+C to repeat it. Press Alt+R to review password changes. Type the exact username in review, then press Alt+A to apply. Kafka can replace an existing password during an add if its metadata is stale or the same user and mechanism are added concurrently. Each change targets one mechanism. Use the ACLs view for the user's permissions.
+![SCRAM Users lists the SHA-256 and SHA-512 credentials for parcel-dispatch as separate rows.](docs/screenshots/scram-users.png)
 
-Katui uses the connected profile. On a cluster with ACLs, the profile needs cluster `Describe` to list and review credentials and cluster `Alter` to apply changes. [Apache Kafka authorization documentation](https://kafka.apache.org/43/security/authorization-and-acls/).
+Press `n` to add a credential, Enter or `e` to rotate the selected password, or `d` to review revoking the selected mechanism. Adding and rotating require TLS. New credentials use 8,192 iterations and default to SCRAM-SHA-512. Choose SCRAM-SHA-256 with Alt+M. Rotation keeps the selected credential’s iteration count.
+
+For a password change, use Alt+P to enter the masked password, Alt+C to repeat it, and Alt+R to review. The review shows the username and mechanism, along with the iteration count. Type the exact username, then press Alt+A. Kafka treats an add as an upsert. If another administrator adds the same username and mechanism after review, your write can replace that password.
+
+SCRAM credentials provide a Kafka login. Grant that login access in **Kafka ACLs**. Under Kafka’s default principal mapping, `parcel-reader` signs in as `User:parcel-reader`. Rotation and revocation affect the selected mechanism and leave ACL bindings in place. If you rotate a credential used by a saved connection, update that profile’s password before reconnecting.
+
+Your Kafka identity needs Cluster `Describe` to list and review credentials and Cluster `Alter` to apply changes. [Apache Kafka SCRAM documentation](https://kafka.apache.org/43/security/authentication-using-sasl/#authentication-using-saslscram)
+
+The optional Bash helper `./scripts/kafka-add-user` prompts for a username and sets its SCRAM password. It needs an existing admin client `.properties` file and Kafka’s `kafka-configs.sh` or `kafka-configs` tool. Run `./scripts/kafka-add-user --help` for overrides. Leave the password blank to generate one with OpenSSL. The helper prints the generated password after Kafka accepts it.
 
 ### Monitor consumer rates
 
@@ -143,7 +157,11 @@ Open a consumer group, then a partition, to see its lag, owner, consumption rate
 
 ### Inspect, copy, and export payloads
 
-From a topic or partition, press `c`, toggle partitions with Space, and press Alt+C to read the last 100 offsets per selected partition by default. Choose another start position to read from the end, the retained beginning, a timestamp, or an exact offset. Select a single partition to look up a specific record. Exact offsets are inclusive. If an offset falls in a gap, reading starts at the next available record. Turn on **Keep following** to read new arrivals. The reader fetches records without joining a consumer group or committing offsets.
+From a topic or partition, press `c` to open Consume and toggle partitions with Space. For a new reader, katui starts 100 offsets back per selected partition and stops after 1,000 matching records or the captured log end. Press Alt+C to start.
+
+Use Alt+S to focus **Start**, then Enter to open the list. Use Up/Down or `k`/`j` to highlight **Live/end**, **Recent offsets**, **Retained beginning**, **Timestamp**, or **Exact offset**. Press Enter to select or Esc to keep your previous choice.
+
+The exact offset must fall between the retained start and log end of every selected partition. Select a single partition to look up a specific record. Exact offsets are inclusive. If the offset falls in a gap, reading starts at the next available record. Turn on **Keep following** to read new arrivals. The reader fetches records without joining a consumer group or committing offsets.
 
 The demo uses a previously configured Protobuf schema. It sets the **Value filter** to `Harbor depot` before starting, buffers five of eight records, then searches for `PKG-1043` to inspect one parcel.
 
@@ -173,7 +191,7 @@ Use `--payload-storage-mib` to change the 128 MiB temporary storage quota. **Pre
 
 Alt+Left/Right pans eight columns. Ctrl+Left/Right pans half a viewport. In Cursor mode, `0` and `$` jump to the beginning and end of a line. Selecting text pins the current record while new messages arrive. Press `f` to follow again.
 
-Saved profiles and inspector preferences live in `$XDG_CONFIG_HOME/katui/` (default `~/.config/katui/`). Use `--inspector-config` to choose another inspector settings file. Cached group snapshots live in `$XDG_CACHE_HOME/katui/` (default `~/.cache/katui/`). Use `--no-cache` to disable them.
+Saved profiles and inspector preferences live in `$XDG_CONFIG_HOME/katui/` (default `~/.config/katui/`). Use `--inspector-config` to choose another inspector settings file. Cached group snapshots live in `$XDG_CACHE_HOME/katui/` (default `~/.cache/katui/`). Use `--no-cache` to disable them. katui also disables caching when the connection uses an inline security configuration, a client JSON file, or a separate disk-query configuration.
 
 </details>
 

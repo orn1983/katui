@@ -95,6 +95,59 @@ func TestConsumeFiltersKeepAlignmentAcrossStartModes(t *testing.T) {
 	}
 }
 
+func TestConsumeStartNavigation(t *testing.T) {
+	const topic = "events"
+	u, screen, _ := startClusterUI(t, nil, "-b", "127.0.0.1:1")
+	u.post(func() {
+		u.metadata = kadm.TopicDetails{topic: {Partitions: kadm.PartitionDetails{0: {Partition: 0}}}}
+		u.consume(topic, 0)
+	})
+	key := func(code tcell.Key, r rune) { clusterKey(t, screen, code, r, 0) }
+	waitHighlight := func(mode int) {
+		t.Helper()
+		waitKeyboardState(t, u, "Start did not highlight "+starts[mode], func() bool {
+			list, ok := u.app.GetFocus().(*tview.List)
+			return ok && list.GetCurrentItem() == mode
+		})
+	}
+	waitSelected := func(mode int) {
+		t.Helper()
+		waitKeyboardState(t, u, "Start did not return to "+starts[mode], func() bool {
+			start, ok := u.app.GetFocus().(*tview.DropDown)
+			if !ok || start.IsOpen() || u.modalDepth != 1 {
+				return false
+			}
+			index, _ := start.GetCurrentOption()
+			return index == mode
+		})
+	}
+	clusterKey(t, screen, tcell.KeyRune, 's', tcell.ModAlt)
+	key(tcell.KeyEnter, 0)
+	waitHighlight(startRecent)
+	key(tcell.KeyRune, 'j')
+	waitHighlight(startBeginning)
+	key(tcell.KeyDown, 0)
+	waitHighlight(startTimestamp)
+	key(tcell.KeyRune, 'k')
+	waitHighlight(startBeginning)
+	key(tcell.KeyUp, 0)
+	waitHighlight(startRecent)
+	key(tcell.KeyRune, 'j')
+	waitHighlight(startBeginning)
+	key(tcell.KeyEscape, 0)
+	waitSelected(startRecent)
+
+	key(tcell.KeyEnter, 0)
+	waitHighlight(startRecent)
+	key(tcell.KeyRune, 't')
+	key(tcell.KeyEnter, 0)
+	waitSelected(startRecent)
+	key(tcell.KeyRune, 'j')
+	waitHighlight(startBeginning)
+	key(tcell.KeyEnter, 0)
+	waitSelected(startBeginning)
+}
+
 func TestConsumeDefaultsToRecentSnapshot(t *testing.T) {
 	b, cluster, producer := migrationBroker(t)
 	var records []*kgo.Record

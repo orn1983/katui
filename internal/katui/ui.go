@@ -251,7 +251,7 @@ func (u *ui) run() error {
 	})
 	u.showLocation()
 	if len(u.b.brokers) == 0 {
-		u.showClusters()
+		u.openClusters(true)
 	}
 	err := u.app.Run()
 	if u.interrupted {

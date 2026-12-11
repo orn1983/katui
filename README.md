@@ -23,7 +23,7 @@ Run `make portable` (alias for `make linux-portable`) to build a static Linux AM
 
 ## Connect
 
-Start `katui` to enter broker addresses or choose a saved cluster. In connection setup and the session password prompt, press Alt+C to connect while typing. Select **Save profile** to reuse the connection. katui prompts for a SASL password on reconnect unless you select **Remember password**, which writes it unencrypted to your private profile file.
+Start `katui` to enter broker addresses or choose a saved cluster. With one saved cluster, Katui opens it on startup. Press `4` to open Clusters manually. In connection setup and the session password prompt, press Alt+C to connect while typing. Select **Save profile** to reuse the connection. katui prompts for a SASL password on reconnect unless you select **Remember password**, which writes it unencrypted to your private profile file.
 
 ![The cluster picker shows aligned Cluster and Brokers columns with green broker addresses. Parcel Lab is marked current, and Parcel Staging is highlighted for selection.](docs/screenshots/cluster-picker.png)
 

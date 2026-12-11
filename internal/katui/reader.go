@@ -419,6 +419,38 @@ func (u *ui) consume(topic string, id int32) {
 		}
 		return true
 	})
+	capture := d.root.GetInputCapture()
+	d.root.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey {
+		if !start.HasFocus() {
+			return capture(e)
+		}
+		// While expanded, tview routes keys to the dropdown's internal list.
+		// Translate navigation before that list can interpret letters as text.
+		switch shortcutRune(e) {
+		case 'j':
+			e = tcell.NewEventKey(tcell.KeyDown, 0, 0)
+		case 'k':
+			e = tcell.NewEventKey(tcell.KeyUp, 0, 0)
+		}
+		switch e.Key() {
+		case tcell.KeyEscape:
+			if list, ok := u.app.GetFocus().(*tview.List); ok && start.IsOpen() {
+				index, _ := start.GetCurrentOption()
+				list.SetCurrentItem(index)
+			}
+		case tcell.KeyEnter, tcell.KeyUp, tcell.KeyDown, tcell.KeyHome, tcell.KeyEnd, tcell.KeyPgUp, tcell.KeyPgDn:
+		case tcell.KeyTab, tcell.KeyBacktab:
+			if start.IsOpen() {
+				return nil
+			}
+		default:
+			if !start.IsOpen() && alt(e) != 0 {
+				capture(e)
+			}
+			return nil
+		}
+		return capture(e)
+	})
 	populate := func(md kadm.TopicDetail) {
 		if d.closed {
 			return

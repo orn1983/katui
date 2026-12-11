@@ -25,11 +25,19 @@ type clusterPicker struct {
 }
 
 func (u *ui) showClusters() {
+	u.openClusters(false)
+}
+
+func (u *ui) openClusters(atStartup bool) {
 	if u.workspace == clustersWorkspace {
 		return
 	}
 	starting := len(u.b.brokers) == 0
 	profiles, err := loadConnectionProfiles()
+	if p, ok := profiles[u.b.profileName]; atStartup && ok && p.PromptPassword && p.Security != nil {
+		u.clusterPassword(u.b.options, p, u.showClusters)
+		return
+	}
 	if starting && len(profiles) == 0 {
 		u.connectionDialog("", connectionProfile{}, errorText(err))
 		return
@@ -81,7 +89,7 @@ func (u *ui) showClusters() {
 		}
 		if err := opts.selectConnection(profile); err != nil {
 			if errors.Is(err, errProfilePassword) && profile.Security != nil {
-				u.clusterPassword(opts, profile)
+				u.clusterPassword(opts, profile, nil)
 				return
 			}
 			d.say(err.Error())
@@ -226,14 +234,9 @@ func (u *ui) showClusters() {
 			u.app.SetFocus(newButton)
 		}
 	}
-	if _, exists := profiles[u.b.profileName]; starting && u.b.profileName != "" && exists {
-		// An explicitly requested profile reaches the picker only when it
-		// needs interactive credentials.
-		connect()
-	}
 }
 
-func (u *ui) clusterPassword(opts options, profile connectionProfile) {
+func (u *ui) clusterPassword(opts options, profile connectionProfile, afterCancel func()) {
 	password := tview.NewInputField().SetLabel("Password ").SetMaskCharacter('•')
 	body := tview.NewFlex().SetDirection(tview.FlexRow)
 	title := "Connect to " + opts.profileName
@@ -245,6 +248,9 @@ func (u *ui) clusterPassword(opts options, profile connectionProfile) {
 	d.cancel = func() {
 		cancel()
 		d.close()
+		if afterCancel != nil {
+			afterCancel()
+		}
 	}
 	var button *tview.Button
 	connect := func() {

@@ -42,24 +42,9 @@ func run(ctx context.Context, args []string) error {
 	if !o.once && (!term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd()))) {
 		return errors.New("interactive mode requires a terminal; use --once for JSON output")
 	}
-	b := &broker{options: o}
-	if o.profileName != "" {
-		profiles, err := loadConnectionProfiles()
-		if err != nil {
-			return err
-		}
-		p, ok := profiles[o.profileName]
-		if !ok {
-			return fmt.Errorf("saved cluster %q was not found", o.profileName)
-		}
-		if err := b.selectConnection(p); err != nil && (o.once || !errors.Is(err, errProfilePassword)) {
-			return err
-		}
-	}
-	if len(b.brokers) != 0 {
-		if err := b.open(); err != nil {
-			return err
-		}
+	b, err := startupBroker(o)
+	if err != nil {
+		return err
 	}
 	if o.once {
 		defer b.close()
@@ -88,6 +73,49 @@ func run(ctx context.Context, args []string) error {
 		}
 		b = u.nextBroker
 	}
+}
+
+func startupBroker(o options) (*broker, error) {
+	fallback := &broker{options: o}
+	automatic := o.profileName == "" && len(o.brokers) == 0 && !o.once
+	if o.profileName != "" || automatic {
+		profiles, err := loadConnectionProfiles()
+		if err != nil && !automatic {
+			return nil, err
+		}
+		if automatic {
+			if len(profiles) != 1 {
+				return fallback, nil
+			}
+			for name := range profiles {
+				o.profileName = name
+			}
+		}
+		p, ok := profiles[o.profileName]
+		if !ok {
+			return nil, fmt.Errorf("saved cluster %q was not found", o.profileName)
+		}
+		if err := o.selectConnection(p); err != nil {
+			if !o.once && p.Security != nil && errors.Is(err, errProfilePassword) {
+				return &broker{options: o}, nil
+			}
+			if automatic {
+				return fallback, nil
+			}
+			return nil, err
+		}
+	}
+
+	b := &broker{options: o}
+	if len(o.brokers) != 0 {
+		if err := b.open(); err != nil {
+			if automatic {
+				return fallback, nil
+			}
+			return nil, err
+		}
+	}
+	return b, nil
 }
 
 func (b *broker) open() error {

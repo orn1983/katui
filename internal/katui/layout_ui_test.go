@@ -151,6 +151,7 @@ func TestQuitFromFullscreenMessage(t *testing.T) {
 func TestQuitFromStartupClusterPicker(t *testing.T) {
 	u, screen, done := startClusterUI(t, map[string]connectionProfile{
 		"Saved cluster": {Brokers: []string{"example.test:9092"}},
+		"Other cluster": {Brokers: []string{"other.example.test:9092"}},
 	})
 	clusterKey(t, screen, tcell.KeyRune, 'q', 0)
 	waitKeyboardState(t, u, "q bypassed confirmation in the startup picker", func() bool {

@@ -32,13 +32,11 @@ func startClusterUIWithScreen(t *testing.T, profiles map[string]connectionProfil
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &broker{options: opts}
-	if len(opts.brokers) != 0 {
-		if err := b.open(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(b.close)
+	b, err := startupBroker(opts)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(b.close)
 	ctx, cancel := context.WithCancel(t.Context())
 	u := newUI(ctx, b)
 	done := make(chan struct{})
@@ -187,6 +185,23 @@ func TestClustersWorkspaceKeepsNavigationVisible(t *testing.T) {
 	expectWorkspaceBar(t, u, screen, tabs, "Messages")
 }
 
+func TestStartupOpensSoleSavedCluster(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(2))
+	t.Cleanup(cluster.Close)
+	addresses := cluster.ListenAddrs()
+	u, screen, _ := startClusterUI(t, map[string]connectionProfile{
+		"Lab": {Brokers: addresses},
+	})
+	waitKeyboardState(t, u, "startup did not reach the saved cluster without a picker", func() bool {
+		return u.b.profileName == "Lab" && u.modalDepth == 0 && u.workspace == 0 && !u.metadataAt.IsZero()
+	})
+	clusterKey(t, screen, tcell.KeyRune, '4', 0)
+	waitKeyboardState(t, u, "4 did not open Clusters for a single saved profile", func() bool {
+		list, ok := u.app.GetFocus().(*tview.List)
+		return u.workspace == clustersWorkspace && ok && list.GetItemCount() == 1
+	})
+}
+
 func TestSavedClusterQuickConnect(t *testing.T) {
 	cluster := kfake.MustCluster(kfake.NumBrokers(1))
 	defer cluster.Close()
@@ -305,6 +320,7 @@ func TestConnectionEditorAltShortcutsWhileTyping(t *testing.T) {
 		input, ok := u.app.GetFocus().(*tview.InputField)
 		return ok && input.GetLabel() == buttonLabel("Profile name", "Alt+N") && input.GetText() == "Publicc"
 	}
+	clusterKey(t, screen, tcell.KeyRune, '4', 0)
 	clusterKey(t, screen, tcell.KeyRune, 'e', 0)
 	clusterKey(t, screen, tcell.KeyRune, 'n', tcell.ModAlt)
 	clusterKey(t, screen, tcell.KeyEnd, 0, 0)
@@ -319,14 +335,14 @@ func TestConnectionEditorAltShortcutsWhileTyping(t *testing.T) {
 	}{{'t', "CA certificate", "Choose CA certificate"}, {'e', "Client certificate", "Choose client certificate"}, {'k', "Client private key", "Choose client private key"}} {
 		editingPath := func() bool {
 			input, ok := u.app.GetFocus().(*tview.InputField)
-			return ok && u.modalDepth == 2 && strings.HasPrefix(input.GetLabel(), picker.label)
+			return ok && u.modalDepth == 1 && strings.HasPrefix(input.GetLabel(), picker.label)
 		}
 		clusterKey(t, screen, tcell.KeyRune, picker.key, tcell.ModAlt)
 		waitKeyboardState(t, u, "could not focus "+picker.label, editingPath)
 		clusterKey(t, screen, tcell.KeyRune, 'b', tcell.ModAlt)
 		waitKeyboardState(t, u, "could not open "+picker.title+" with Alt+B", func() bool {
 			_, ok := u.app.GetFocus().(*tview.Table)
-			return ok && u.modalDepth == 3 && screenHas(picker.title)
+			return ok && u.modalDepth == 2 && screenHas(picker.title)
 		})
 		clusterKey(t, screen, tcell.KeyEscape, 0, 0)
 		waitKeyboardState(t, u, "picker did not return to the file field", editingPath)
@@ -385,38 +401,46 @@ func TestConnectionEditorSavesTLSVerificationOverrideForOneProfile(t *testing.T)
 }
 
 func TestSavedClusterPromptsOnlyForSessionPassword(t *testing.T) {
-	for _, named := range []bool{false, true} {
-		name := "choose with c"
-		var args []string
-		if named {
-			name = "named at startup"
-			args = []string{"--cluster", "Ask"}
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		manual bool
+	}{
+		{name: "sole profile at startup"},
+		{name: "named at startup", args: []string{"--cluster", "Ask"}},
+		{name: "choose with c", manual: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			security := &securityConfig{}
 			security.SASL.Mechanism = "SCRAM-SHA-256"
 			security.SASL.Username = "editor"
 			const addr = "example.net:9093"
-			u, screen, done := startClusterUI(t, map[string]connectionProfile{
+			profiles := map[string]connectionProfile{
 				"Ask": {Brokers: []string{addr}, Security: security, PromptPassword: true},
-			}, args...)
+			}
+			depth := 1
+			if tc.manual {
+				profiles["Other"] = connectionProfile{Brokers: []string{"other.example.test:9093"}}
+				depth = 2
+			}
+			u, screen, done := startClusterUI(t, profiles, tc.args...)
 			path := connectionProfilesPath()
 			before, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !named {
+			if tc.manual {
 				clusterKey(t, screen, tcell.KeyRune, 'c', 0)
 			}
 			waitKeyboardState(t, u, "quick connect did not show just the missing password prompt", func() bool {
 				focus, ok := u.app.GetFocus().(*tview.InputField)
-				return ok && focus.GetLabel() == "Password " && focus.GetText() == "" && u.modalDepth == 2
+				return ok && focus.GetLabel() == "Password " && focus.GetText() == "" && u.modalDepth == depth
 			})
 			const password = "acme"
 			for _, char := range password {
 				clusterKey(t, screen, tcell.KeyRune, char, 0)
 			}
-			if named {
+			if len(tc.args) != 0 {
 				clusterKey(t, screen, tcell.KeyEnter, 0, 0)
 			} else {
 				clusterKey(t, screen, tcell.KeyRune, 'c', tcell.ModAlt)

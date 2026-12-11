@@ -1,12 +1,18 @@
 package katui
 
 import (
+	"context"
+	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/twmb/franz-go/pkg/kfake"
 )
 
 func TestKafkaConnectionConfig(t *testing.T) {
@@ -22,6 +28,7 @@ func TestKafkaConnectionConfig(t *testing.T) {
 		{name: "trailing object", config: `{} {}`, wantError: "single object"},
 		{name: "over limit", config: `{}` + strings.Repeat(" ", connectionFileLimit), wantError: "exceeds"},
 		{name: "incomplete key pair", config: `{"cert_file":"client.pem"}`, wantError: "configured together"},
+		{name: "incomplete key pair with verification off", config: `{"insecure_skip_verify":true,"cert_file":"client.pem"}`, wantError: "configured together"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -35,6 +42,51 @@ func TestKafkaConnectionConfig(t *testing.T) {
 			}
 			if tt.wantError != "" && (err == nil || !strings.Contains(err.Error(), tt.wantError)) {
 				t.Fatalf("error = %v, want %q", err, tt.wantError)
+			}
+		})
+	}
+}
+
+func TestKafkaTLSVerificationOverride(t *testing.T) {
+	dir := t.TempDir()
+	ca, certificate := writePropertiesTestCA(t, dir)
+	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.TLS(&tls.Config{
+		Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12,
+	}))
+	t.Cleanup(cluster.Close)
+	opts := options{brokers: cluster.ListenAddrs(), timeout: 3 * time.Second}
+	for _, tc := range []struct {
+		name, config, wantError string
+		skip                    bool
+	}{
+		{name: "untrusted by default", config: `{"tls":true}`, wantError: "failed to verify certificate"},
+		{name: "trusted CA", config: fmt.Sprintf(`{"ca_file_only":true,"ca_file":%q}`, ca)},
+		{name: "hostname still verified", config: fmt.Sprintf(`{"ca_file_only":true,"ca_file":%q,"server_name":"wrong.example.test"}`, ca), wantError: "not wrong.example.test"},
+		{name: "explicit opt-out keeps TLS", config: fmt.Sprintf(`{"insecure_skip_verify":true,"ca_file_only":true,"ca_file":%q,"server_name":"wrong.example.test"}`, filepath.Join(dir, "missing.pem")), skip: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, "client.json")
+			if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			b := &broker{options: opts}
+			b.config = path
+			if err := b.open(); err != nil {
+				t.Fatal(err)
+			}
+			defer b.close()
+			if b.skipsTLSVerification() != tc.skip {
+				t.Fatal("active broker did not reflect the effective TLS verification setting")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			err := b.client.Ping(ctx)
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("TLS ping error = %v, want %q", err, tc.wantError)
 			}
 		})
 	}

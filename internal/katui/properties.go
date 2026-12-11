@@ -82,7 +82,7 @@ func readKafkaProperties(path string) (connectionProfile, error) {
 	}
 	if security.TLS {
 		if alg, ok := values["ssl.endpoint.identification.algorithm"]; ok && !strings.EqualFold(strings.TrimSpace(alg), "https") {
-			return connectionProfile{}, errors.New("Katui requires TLS hostname verification (HTTPS)")
+			return connectionProfile{}, errors.New("Kafka properties import requires TLS hostname verification (HTTPS)")
 		}
 		security.CAFile, err = propertyPEMStore(values, "ssl.truststore", filepath.Dir(path))
 		if err != nil {

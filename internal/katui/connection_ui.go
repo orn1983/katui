@@ -117,6 +117,9 @@ func (u *ui) showClusters() {
 		}
 		label = tview.Escape(label)
 		brokers := safe(strings.Join(profile.Brokers, ", "), false)
+		if profile.ClientConfig == "" && profile.Security != nil && profile.Security.InsecureSkipVerify {
+			brokers += " · TLS verification off"
+		}
 		if profile.PromptPassword {
 			brokers += " · password required"
 		}
@@ -316,6 +319,7 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 	save := tview.NewCheckbox().SetLabel(buttonLabel("Save profile", "Alt+V")).SetChecked(name != "")
 	remember := tview.NewCheckbox().SetLabel(buttonLabel("Remember password", "Alt+Y"))
 	config := tview.NewInputField().SetLabel("Client config JSON")
+	skipVerify := tview.NewCheckbox().SetLabel(buttonLabel("Skip TLS verification", "Alt+F"))
 	ca := tview.NewInputField().SetLabel("CA certificate")
 	caOnly := tview.NewCheckbox().SetLabel(buttonLabel("Trust only this CA file", "Alt+O"))
 	cert := tview.NewInputField().SetLabel("Client certificate")
@@ -340,6 +344,7 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 			brokers.SetText(strings.Join(profile.Brokers, ", "))
 		}
 		config.SetText(profile.ClientConfig)
+		skipVerify.SetChecked(security.InsecureSkipVerify)
 		ca.SetText(security.CAFile)
 		caOnly.SetChecked(security.CAFileOnly)
 		cert.SetText(security.CertFile)
@@ -350,7 +355,7 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 		password = tview.NewInputField().SetLabel(passwordLabel).SetText(security.SASL.Password).SetMaskCharacter('•')
 		remember.SetChecked(rememberPassword && security.SASL.Password != "")
 
-		tls := security.TLS || security.CAFile != "" || security.CAFileOnly || security.CertFile != "" || security.KeyFile != "" || security.ServerName != ""
+		tls := security.usesTLS()
 		switch {
 		case profile.ClientConfig != "":
 			mode = connectionFile
@@ -406,6 +411,7 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 		case connectionTLS, connectionSASLTLS, connectionSASLPlain:
 			security := &securityConfig{TLS: mode == connectionTLS || mode == connectionSASLTLS}
 			if security.TLS {
+				security.InsecureSkipVerify = skipVerify.IsChecked()
 				security.CAFileOnly = caOnly.IsChecked()
 				if security.CAFile, err = filePath(ca); err == nil {
 					if security.CertFile, err = filePath(cert); err == nil {
@@ -510,7 +516,7 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 			form.AddFormItem(config)
 		}
 		if usesTLS {
-			form.AddFormItem(ca).AddFormItem(caOnly).AddFormItem(cert).AddFormItem(key).AddFormItem(serverName)
+			form.AddFormItem(skipVerify).AddFormItem(ca).AddFormItem(caOnly).AddFormItem(cert).AddFormItem(key).AddFormItem(serverName)
 		}
 		if usesSASL {
 			selection, _ := mechanism.GetCurrentOption()
@@ -550,6 +556,13 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 		}
 	}
 	protocol.SetSelectedFunc(func(_ string, selected int) { mode = selected; render(save.IsChecked()) })
+	skipVerify.SetChangedFunc(func(on bool) {
+		if on {
+			d.say("TLS encryption stays on. Broker certificate and hostname verification are off.")
+		} else {
+			d.say("Broker certificate and hostname verification are on.")
+		}
+	})
 	save.SetChangedFunc(func(on bool) {
 		render(on)
 		if on {
@@ -575,6 +588,10 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 			return true
 		}
 		switch shortcut {
+		case 'f':
+			if form.GetFormItemIndex(skipVerify.GetLabel()) >= 0 {
+				skipVerify.SetChecked(!skipVerify.IsChecked())
+			}
 		case 'o':
 			if form.GetFormItemIndex(caOnly.GetLabel()) >= 0 {
 				caOnly.SetChecked(!caOnly.IsChecked())

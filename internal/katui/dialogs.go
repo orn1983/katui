@@ -370,6 +370,7 @@ func (u *ui) help() {
 		"In connection setup, " + k("Alt+A") + " Brokers  " + k("Alt+S") + " Security  " + k("Alt+I") + " Import Kafka properties",
 		k("Alt+C") + " Connect from setup or the password prompt  " + k("Esc") + " Back or cancel",
 		k("Alt+B") + " Browse client config  " + k("Alt+T") + " Pick CA  " + k("Alt+E") + " Pick certificate  " + k("Alt+K") + " Pick private key",
+		k("Alt+F") + " Skip TLS verification in a TLS connection form. This skips both certificate trust and hostname checks.",
 		"",
 		"Monitoring",
 		k("s") + " Sort  " + k("r") + " Refresh or retry monitoring  " + k("z") + " Zoom",

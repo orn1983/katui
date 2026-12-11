@@ -40,6 +40,8 @@ Use `--once` for a JSON snapshot. Pass `-g` for group offsets or `-t` for topic 
 
 katui supports TLS with optional client certificates, SCRAM-SHA-256, SCRAM-SHA-512, and PLAIN over TLS. Imported PEM truststores use only the supplied CA file.
 
+To bypass certificate trust and hostname checks for a cluster you trust, edit its connection, select **TLS** or **SASL + TLS**, and enable **Skip TLS verification** (Alt+F). TLS still encrypts the connection. CA settings apply when verification is enabled. Save the profile to reuse the setting. The connected header shows **TLS verification off**.
+
 The importer accepts connection settings such as `security.protocol`, file-based PEM truststores and keystores, and SCRAM or PLAIN credentials from a simple `sasl.jaas.config`. For a PEM store, set `ssl.truststore.type=PEM` or `ssl.keystore.type=PEM` and the corresponding `.location`. Relative paths start in the properties file’s directory. Import stops on unsupported keys or store types, including JKS and PKCS#12.
 
 For a JSON connection file, pass `--client-config path/to/client.json`.
@@ -56,7 +58,7 @@ For a JSON connection file, pass `--client-config path/to/client.json`.
 }
 ```
 
-Omit fields you do not use. By default, a native JSON configuration adds `ca_file` to the system trust roots. For mutual TLS, set both `cert_file` and `key_file`. Use `--size-client-config` for separate disk-query credentials. Your machine must be able to reach the advertised broker addresses as well as the bootstrap address.
+Omit fields you do not use. By default, a native JSON configuration adds `ca_file` to the system trust roots. Set `"insecure_skip_verify": true` to use TLS with verification disabled. For mutual TLS, set both `cert_file` and `key_file`. Use `--size-client-config` for separate disk-query credentials. Your machine must be able to reach the advertised broker addresses as well as the bootstrap address.
 
 </details>
 

@@ -95,13 +95,14 @@ func (o *options) setCachePolicy() {
 }
 
 type securityConfig struct {
-	TLS        bool   `json:"tls"`
-	CAFile     string `json:"ca_file"`
-	CAFileOnly bool   `json:"ca_file_only,omitempty"`
-	CertFile   string `json:"cert_file"`
-	KeyFile    string `json:"key_file"`
-	ServerName string `json:"server_name"`
-	SASL       struct {
+	TLS                bool   `json:"tls"`
+	InsecureSkipVerify bool   `json:"insecure_skip_verify,omitempty"`
+	CAFile             string `json:"ca_file"`
+	CAFileOnly         bool   `json:"ca_file_only,omitempty"`
+	CertFile           string `json:"cert_file"`
+	KeyFile            string `json:"key_file"`
+	ServerName         string `json:"server_name"`
+	SASL               struct {
 		Mechanism string `json:"mechanism"`
 		Username  string `json:"username"`
 		Password  string `json:"password"`
@@ -125,15 +126,19 @@ func loadSecurityConfig(path string) (*securityConfig, error) {
 	return c, nil
 }
 
+func (c *securityConfig) usesTLS() bool {
+	return c.TLS || c.InsecureSkipVerify || c.CAFile != "" || c.CAFileOnly || c.CertFile != "" || c.KeyFile != "" || c.ServerName != ""
+}
+
 func (c *securityConfig) tlsConfig() (*tls.Config, error) {
-	if c.CAFileOnly && c.CAFile == "" {
-		return nil, errors.New("ca_file_only requires a CA file")
-	}
-	if !c.TLS && c.CAFile == "" && c.CertFile == "" && c.KeyFile == "" && c.ServerName == "" {
+	if !c.usesTLS() {
 		return nil, nil
 	}
-	t := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: c.ServerName}
-	if c.CAFile != "" {
+	t := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: c.ServerName, InsecureSkipVerify: c.InsecureSkipVerify}
+	if !c.InsecureSkipVerify && c.CAFileOnly && c.CAFile == "" {
+		return nil, errors.New("ca_file_only requires a CA file")
+	}
+	if !c.InsecureSkipVerify && c.CAFile != "" {
 		pem, err := readLimited(expandHome(c.CAFile), connectionFileLimit)
 		if err != nil {
 			return nil, err
@@ -230,4 +235,12 @@ func (o options) kafka(path string) (*kgo.Client, error) {
 		return nil, err
 	}
 	return kgo.NewClient(opts...)
+}
+
+func (b *broker) skipsTLSVerification() bool {
+	if b.client == nil {
+		return false
+	}
+	config, _ := b.client.OptValue(kgo.DialTLSConfig).(*tls.Config)
+	return config != nil && config.InsecureSkipVerify
 }

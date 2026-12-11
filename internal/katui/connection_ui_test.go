@@ -314,6 +314,53 @@ func TestConnectionEditorAltShortcutsWhileTyping(t *testing.T) {
 	waitClusterSelection(t, u, done, "Publicc", addr)
 }
 
+func TestConnectionEditorSavesTLSVerificationOverrideForOneProfile(t *testing.T) {
+	cluster, config, _ := scramTLSTestCluster(t)
+	security, err := loadSecurityConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	security.CAFile, security.CAFileOnly = "", false
+	addr := cluster.ListenAddrs()[0]
+	u, screen, done := startClusterUI(t, map[string]connectionProfile{
+		"Lab":   {Brokers: []string{addr}, Security: security},
+		"Other": {Brokers: []string{addr}, Security: security},
+	})
+	clusterKey(t, screen, tcell.KeyRune, 'e', 0)
+	clusterKey(t, screen, tcell.KeyRune, 'f', tcell.ModAlt)
+	clusterKey(t, screen, tcell.KeyRune, 'c', tcell.ModAlt)
+	waitClusterSelection(t, u, done, "Lab", addr)
+	if !u.nextBroker.skipsTLSVerification() {
+		t.Fatal("Alt+F did not enable skip verification while editing the broker")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := u.nextBroker.client.Ping(ctx); err != nil {
+		t.Fatalf("the selected SASL + TLS profile could not reach the self-signed broker: %v", err)
+	}
+	profiles, err := loadConnectionProfiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !profiles["Lab"].Security.InsecureSkipVerify || profiles["Other"].Security.InsecureSkipVerify {
+		t.Fatal("skip verification was not saved exclusively for the edited profile")
+	}
+	reopened, pickerScreen, selected := startClusterUI(t, profiles)
+	waitKeyboardState(t, reopened, "saved override did not show its indicator in the cluster picker", func() bool {
+		list, ok := reopened.app.GetFocus().(*tview.List)
+		if !ok {
+			return false
+		}
+		label, _ := list.GetItemText(0)
+		return strings.Contains(label, "TLS verification off")
+	})
+	clusterKey(t, pickerScreen, tcell.KeyEnter, 0, 0)
+	waitClusterSelection(t, reopened, selected, "Lab", addr)
+	if !reopened.nextBroker.skipsTLSVerification() {
+		t.Fatal("quick connect did not reuse the saved override")
+	}
+}
+
 func TestSavedClusterPromptsOnlyForSessionPassword(t *testing.T) {
 	for _, named := range []bool{false, true} {
 		name := "choose with c"

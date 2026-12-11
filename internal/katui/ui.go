@@ -941,6 +941,9 @@ func (u *ui) refreshView() {
 		u.inspector.setPreviewVisible(false)
 	}
 	header := "Katui"
+	if u.b.skipsTLSVerification() {
+		header += "  ·  TLS verification off"
+	}
 	if u.b.cluster != "" {
 		if u.b.profileName != "" {
 			header += "  ·  " + safe(u.b.profileName, false)

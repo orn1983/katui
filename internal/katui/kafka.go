@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
@@ -72,7 +73,14 @@ type groupSample struct {
 }
 
 func (b *broker) metadata(ctx context.Context, names ...string) (kadm.TopicDetails, error) {
-	return b.admin.ListTopicsWithInternal(ctx, names...)
+	topics, err := b.admin.ListTopicsWithInternal(ctx, names...)
+	switch {
+	case errors.Is(err, kerr.TopicAuthorizationFailed):
+		return nil, fmt.Errorf("topic access denied. Check the Topic Describe ACL (%w)", err)
+	case errors.Is(err, kerr.ClusterAuthorizationFailed):
+		return nil, fmt.Errorf("cluster access denied. Check the cluster ACLs (%w)", err)
+	}
+	return topics, err
 }
 
 func listed(offsets kadm.ListedOffsets, p partKey) (*int64, error) {

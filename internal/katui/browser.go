@@ -434,11 +434,12 @@ func (u *ui) partitionDetail(loc *location, height int) string {
 }
 
 func (u *ui) updateStatus() {
-	if u.status == nil || u.workspace == clustersWorkspace {
+	if u.status == nil || u.workspace >= clustersWorkspace {
 		return
 	}
 	loc := u.current()
 	var summary string
+	var reportedMetadataError bool
 	switch loc.kind {
 	case "messages":
 		r := u.readerState
@@ -494,7 +495,35 @@ func (u *ui) updateStatus() {
 			low, high := bucket.bounds()
 			summary += fmt.Sprintf(" · selected %s–%s (%s)", low, high, age(g.At))
 		}
+	case "topics":
+		switch {
+		case len(u.rows) > 0:
+			summary = fmt.Sprintf("%d rows", len(u.rows))
+		case u.errors["metadata"] != "":
+			summary = "Could not list topics · " + u.errors["metadata"]
+			reportedMetadataError = true
+		case u.metadataAt.IsZero():
+			summary = "Loading topics…"
+		case len(u.metadata) == 0:
+			summary = "No topics visible. Check Topic Describe ACLs if topics are expected."
+		case loc.filter != "":
+			summary = "No visible topics match the filter."
+		default:
+			summary = "Only internal topics are visible. Press h to show them."
+		}
 	case "topic", "topic-detail":
+		if _, ok := u.metadata[loc.topic]; !ok {
+			switch {
+			case u.errors["metadata"] != "":
+				summary = "Could not read topic metadata · " + u.errors["metadata"]
+				reportedMetadataError = true
+			case u.metadataAt.IsZero():
+				summary = "Loading topic metadata…"
+			default:
+				summary = "Topic not visible. Check its name and Topic Describe ACL."
+			}
+			break
+		}
 		t := u.topics[loc.topic]
 		summary = fmt.Sprintf("%s · %s ago · %s", u.freshness(t.At, t.Error, max(5*time.Second, 3*u.b.interval)), age(t.At), u.relationshipLabel(loc.topic))
 		if t.Error != "" {
@@ -502,22 +531,21 @@ func (u *ui) updateStatus() {
 		}
 	default:
 		summary = fmt.Sprintf("%d rows", len(u.rows))
-		request, label := u.monitorRequest(), "topics"
-		if loc.kind == "groups" {
-			label = "consumer groups"
-		}
 		if len(u.rows) == 0 {
 			switch {
-			case u.busy[request] && u.next[request].IsZero():
+			case u.busy["groups"] && u.next["groups"].IsZero():
 				summary = "Connecting to Kafka…"
-			case u.errors[request] != "":
-				summary = "Could not load " + label
+			case u.errors["groups"] != "":
+				summary = "Could not load consumer groups"
 			}
 		}
 	}
 	kinds := []string{"metadata", "offsets", "disk", "groups"}
 	if u.workspace != 2 {
 		for _, kind := range kinds {
+			if kind == "metadata" && reportedMetadataError {
+				continue
+			}
 			if e := u.errors[kind]; e != "" {
 				summary += " · " + kind + ": " + e
 			}

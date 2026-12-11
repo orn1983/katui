@@ -35,7 +35,11 @@ type tableRow struct {
 	order           int
 }
 
-const clustersWorkspace = 3
+const (
+	clustersWorkspace = 3
+	aclsWorkspace     = 4
+	scramWorkspace    = 5
+)
 
 type ui struct {
 	ctx                            context.Context
@@ -57,8 +61,9 @@ type ui struct {
 	workspaceBeforeMessages        int
 	workspaceBeforeClusters        int
 	clusters                       *clusterPicker
+	adminBrowser                   *dialog
 	showInternal, updatingTable    bool
-	stacks                         [4][]*location
+	stacks                         [scramWorkspace + 1][]*location
 	pickerHistory                  map[string]*location
 	modalID, modalDepth            int
 	quitPending                    chan struct{}
@@ -136,11 +141,13 @@ func newUI(ctx context.Context, b *broker) *ui {
 		bufferedByID:  map[recordID]*storedRecord{},
 		watchedGroups: map[string]*groupWatch{},
 	}
-	u.stacks = [4][]*location{
+	u.stacks = [scramWorkspace + 1][]*location{
 		{{kind: "topics", partition: -1}},
 		{{kind: "groups", partition: -1}},
 		{{kind: "messages", partition: -1}},
 		{{kind: "clusters", partition: -1}},
+		{{kind: "acls", partition: -1}},
+		{{kind: "scram", partition: -1}},
 	}
 	if b.view == "groups" {
 		u.workspace = 1
@@ -368,6 +375,8 @@ func (u *ui) mainPane() tview.Primitive {
 	switch u.current().kind {
 	case "clusters":
 		return u.clusters.root
+	case "acls", "scram":
+		return u.adminBrowser.root
 	case "topic-detail", "group-detail":
 		return u.detail
 	}
@@ -400,7 +409,7 @@ func (u *ui) focus(p tview.Primitive) {
 	u.app.SetFocus(p)
 }
 func (u *ui) savePosition() {
-	if u.table == nil || u.workspace == clustersWorkspace {
+	if u.table == nil || u.workspace >= clustersWorkspace {
 		return
 	}
 	if u.current().kind != "topic-detail" && u.current().kind != "group-detail" {
@@ -411,18 +420,34 @@ func (u *ui) changeWorkspace(w int) {
 	if w == u.workspace {
 		return
 	}
+	if w >= aclsWorkspace && (u.b.client == nil || u.clusters != nil && u.clusters.cancelAttempt != nil) {
+		return
+	}
 	u.savePosition()
 	previous := u.workspace
-	if previous == clustersWorkspace {
+	switch previous {
+	case clustersWorkspace:
 		if cancel := u.clusters.cancelAttempt; cancel != nil {
 			cancel()
 		}
 		u.clusters.closed = true
 		u.clusters = nil
 		previous = u.workspaceBeforeClusters
+	case aclsWorkspace, scramWorkspace:
+		u.adminBrowser.closed = true
+		u.adminBrowser = nil
 	}
-	if w == 2 && previous != 2 {
-		u.workspaceBeforeMessages = previous
+	switch w {
+	case 2:
+		if previous != 2 {
+			u.workspaceBeforeMessages = previous
+		}
+	case clustersWorkspace:
+		u.workspaceBeforeClusters = previous
+	case aclsWorkspace:
+		u.adminBrowser = u.newACLBrowser()
+	case scramWorkspace:
+		u.adminBrowser = u.newSCRAMBrowser()
 	}
 	u.workspace = w
 	u.showLocation()
@@ -433,7 +458,7 @@ func (u *ui) showLocation() {
 	if u.workspace != 2 {
 		u.readerViewDirty.Store(false)
 	}
-	if u.workspace == clustersWorkspace {
+	if u.workspace >= clustersWorkspace {
 		u.refreshView()
 		u.focus(u.mainPane())
 		return
@@ -604,26 +629,20 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 		u.palette()
 		return nil
 	}
-	if u.b.client != nil && !isEditing(u.app.GetFocus()) {
-		switch shortcutRune(ev) {
-		case aclBrowserKey:
-			u.showACLs()
+	if !isEditing(u.app.GetFocus()) {
+		switch key := shortcutRune(ev); key {
+		case '1', '2', '3', aclBrowserKey, scramBrowserKey:
+			u.changeWorkspace(int(key - '1'))
 			return nil
-		case scramBrowserKey:
-			u.showSCRAMUsers()
+		case '4':
+			u.showClusters()
 			return nil
 		}
 	}
-	if u.workspace == clustersWorkspace {
-		if key := shortcutRune(ev); key != 0 {
-			switch key {
-			case '1', '2', '3':
-				u.changeWorkspace(int(key - '1'))
-				return nil
-			case '?':
-				u.palette()
-				return nil
-			}
+	if u.workspace >= clustersWorkspace {
+		if shortcutRune(ev) == '?' && !isEditing(u.app.GetFocus()) {
+			u.palette()
+			return nil
 		}
 		return ev
 	}
@@ -673,8 +692,6 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 		group = row.group
 	}
 	switch key {
-	case '1', '2', '3':
-		u.changeWorkspace(int(key - '1'))
 	case '/':
 		if u.workspace == 2 && u.inspector != nil && u.inspector.root.HasFocus() {
 			if p := u.fullscreenRecord(); p != nil {
@@ -687,8 +704,6 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 			u.refreshView()
 		}
 		u.focus(u.search)
-	case '4':
-		u.showClusters()
 	case '?':
 		u.palette()
 	case 'z':
@@ -952,20 +967,21 @@ func (u *ui) refreshView() {
 	}
 	u.header.SetText(header)
 	var labels []string
-	for i, label := range []string{"Topics", "Consumer Groups", "Messages", "Clusters"} {
+	names := []string{"Topics", "Consumer Groups", "Messages", "Clusters"}
+	if u.b.client != nil {
+		names = append(names, "ACLs", "SCRAM Users")
+	}
+	for i, label := range names {
 		if i == u.workspace {
 			label = "[black:" + u.accent.String() + ":b]" + label + "[-:-:-]"
 		}
 		labels = append(labels, keyHint(strconv.Itoa(i+1))+" "+label)
 	}
-	if u.b.client != nil {
-		labels = append(labels, keyHint(string(aclBrowserKey))+" ACLs", keyHint(string(scramBrowserKey))+" SCRAM Users")
-	}
 	u.tabs.SetText(strings.Join(labels, "  "))
-	if u.workspace == clustersWorkspace {
-		if u.layout != "clusters" {
-			u.layout = "clusters"
-			u.shell.Clear().AddItem(u.header, 1, 0, false).AddItem(u.tabs, 1, 0, false).AddItem(u.clusters.root, 0, 1, true)
+	if u.workspace >= clustersWorkspace {
+		if u.layout != loc.kind {
+			u.layout = loc.kind
+			u.shell.Clear().AddItem(u.header, 1, 0, false).AddItem(u.tabs, 1, 0, false).AddItem(u.mainPane(), 0, 1, true)
 		}
 		return
 	}

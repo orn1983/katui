@@ -13,10 +13,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
-func (u *ui) showACLs() {
-	if u.clusters != nil && u.clusters.cancelAttempt != nil {
-		return
-	}
+func (u *ui) newACLBrowser() *dialog {
 	search := tview.NewInputField().SetLabel(buttonLabel("Filter", "/") + " ").
 		SetPlaceholder("Principal, resource, operation…")
 	table := newRowTable(1)
@@ -26,7 +23,7 @@ func (u *ui) showACLs() {
 	if target == "" {
 		target = u.b.cluster
 	}
-	d := u.dialog("Kafka ACLs · "+target, body, table)
+	d := u.newDialog("Kafka ACLs · "+target, body)
 	d.focusables = []tview.Primitive{table, search}
 
 	var all, visible []aclBinding
@@ -112,7 +109,7 @@ func (u *ui) showACLs() {
 		}
 	}
 	refresh := func() {
-		if busy {
+		if busy || d.closed {
 			return
 		}
 		busy = true
@@ -132,7 +129,9 @@ func (u *ui) showACLs() {
 				draw()
 				switch {
 				case errors.Is(err, kerr.SecurityDisabled):
-					d.say("Kafka has no authorizer configured. ACLs are unavailable on this cluster. Press Esc to go back.")
+					d.say("Kafka has no authorizer configured. ACLs are unavailable on this cluster.")
+				case errors.Is(err, kerr.ClusterAuthorizationFailed):
+					d.say("Listing ACLs requires cluster Describe permission.")
 				case err != nil:
 					d.say("Reading ACLs: " + err.Error())
 				}
@@ -172,7 +171,6 @@ func (u *ui) showACLs() {
 	edit = d.button("Edit", "e", editSelected).SetDisabledStyle(disabledStyle)
 	remove = d.button("Delete", "d", deleteSelected).SetDisabledStyle(disabledStyle)
 	reload = d.button("Refresh", "r", refresh)
-	d.button("Back", "Esc", d.close)
 
 	search.SetChangedFunc(func(string) { draw() })
 	search.SetDoneFunc(func(key tcell.Key) {
@@ -183,8 +181,6 @@ func (u *ui) showACLs() {
 	d.cancel = func() {
 		if search.HasFocus() {
 			u.app.SetFocus(table)
-		} else {
-			d.close()
 		}
 	}
 	d.keymap(func(e *tcell.EventKey) bool {
@@ -199,6 +195,7 @@ func (u *ui) showACLs() {
 	table.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(e, table, nil) })
 	draw()
 	refresh()
+	return d
 }
 
 func (u *ui) aclEditor(before aclBinding, refresh func()) {

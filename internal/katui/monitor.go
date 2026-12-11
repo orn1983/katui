@@ -277,7 +277,7 @@ func (u *ui) monitorRequest() string {
 }
 
 func (u *ui) connectionPending() bool {
-	if u.workspace == clustersWorkspace {
+	if u.workspace >= clustersWorkspace {
 		return false
 	}
 	if u.workspace == 2 {

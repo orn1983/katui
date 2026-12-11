@@ -31,7 +31,8 @@ func TestSCRAMUsersAddRotateAndRevoke(t *testing.T) {
 		t.Helper()
 		waitKeyboardState(t, u, "SCRAM browser did not show expected rows", func() bool {
 			table, ok := u.app.GetFocus().(*tview.Table)
-			return ok && u.modalDepth == 1 && table.GetRowCount() == rows+1 && strings.TrimSpace(table.GetCell(0, 0).Text) == "Username"
+			return ok && u.workspace == scramWorkspace && u.modalDepth == 0 &&
+				table.GetRowCount() == rows+1 && strings.TrimSpace(table.GetCell(0, 0).Text) == "Username"
 		})
 	}
 	setPassword := func(value string) {
@@ -97,7 +98,7 @@ func TestSCRAMUsersAddRotateAndRevoke(t *testing.T) {
 	key(tcell.KeyTab, 0, 0)
 	waitKeyboardState(t, u, "add review did not show the mechanism without the password", func() bool {
 		preview, ok := u.app.GetFocus().(*tview.TextView)
-		if !ok || u.modalDepth != 3 {
+		if !ok || u.modalDepth != 2 {
 			return false
 		}
 		text := preview.GetText(true)
@@ -151,24 +152,25 @@ func TestSCRAMUsersIgnoresMonitoringErrorsButWaitsForClusterSwitch(t *testing.T)
 		u.monitorPaused = false
 		u.errors[u.monitorRequest()] = "fixture monitor error"
 		u.keys(tcell.NewEventKey(tcell.KeyRune, '6', 0))
-		if u.modalDepth != 1 {
+		if u.workspace != scramWorkspace || u.modalDepth != 0 {
 			t.Error("monitor error blocked the SCRAM Users shortcut")
 		}
 	})
 	waitKeyboardState(t, u, "plaintext SCRAM listing did not load", func() bool {
 		table, ok := u.app.GetFocus().(*tview.Table)
-		return ok && u.modalDepth == 1 && table.GetRowCount() == 2
+		return ok && u.workspace == scramWorkspace && u.modalDepth == 0 && table.GetRowCount() == 2
 	})
 	for _, key := range "ned" {
 		clusterKey(t, screen, tcell.KeyRune, key, 0)
 	}
 	waitKeyboardState(t, u, "plaintext must offer Revoke but keep Add and Rotate disabled", func() bool {
 		input, ok := u.app.GetFocus().(*tview.InputField)
-		return ok && u.modalDepth == 2 && strings.HasPrefix(input.GetLabel(), "Exact username")
+		return ok && u.modalDepth == 1 && strings.HasPrefix(input.GetLabel(), "Exact username")
 	})
 	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
-	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
-	waitKeyboardState(t, u, "could not close SCRAM Users", func() bool { return u.modalDepth == 0 })
+	waitKeyboardState(t, u, "could not return to SCRAM Users after canceling the review", func() bool {
+		return u.workspace == scramWorkspace && u.modalDepth == 0
+	})
 	u.post(func() {
 		u.showClusters()
 		if u.clusters == nil {
@@ -177,9 +179,11 @@ func TestSCRAMUsersIgnoresMonitoringErrorsButWaitsForClusterSwitch(t *testing.T)
 		}
 		u.clusters.cancelAttempt = func() {}
 		u.keys(tcell.NewEventKey(tcell.KeyRune, '6', 0))
-		u.clusters.cancelAttempt = nil
-		if u.modalDepth != 0 {
+		if u.workspace != clustersWorkspace || u.modalDepth != 0 {
 			t.Error("opened SCRAM Users while switching clusters")
+		}
+		if u.clusters != nil {
+			u.clusters.cancelAttempt = nil
 		}
 	})
 }

@@ -220,11 +220,8 @@ func (u *ui) showClusters() {
 		return true
 	})
 	if !starting {
-		u.savePosition()
-		u.workspaceBeforeClusters = u.workspace
-		u.workspace = clustersWorkspace
 		u.clusters = picker
-		u.showLocation()
+		u.changeWorkspace(clustersWorkspace)
 		if len(names) == 0 {
 			u.app.SetFocus(newButton)
 		}

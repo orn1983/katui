@@ -65,8 +65,8 @@ func (u *ui) openDialog(title string, body, initial tview.Primitive, fullscreen 
 	var page tview.Primitive = d.root
 	if !fullscreen {
 		top := 1
-		if u.workspace == clustersWorkspace {
-			top = 2 // Keep the workspace bar above cluster editors and password prompts.
+		if u.workspace >= clustersWorkspace {
+			top = 2 // Keep the workspace bar above configuration and administration dialogs.
 		}
 		page = tview.NewGrid().SetRows(top, 0, 1).SetColumns(2, 0, 2).
 			AddItem(d.root, 1, 1, 1, 1, 0, 0, true)
@@ -355,7 +355,7 @@ func (u *ui) help() {
 	k := keyHint
 	lines := []string{
 		"Navigation",
-		k("1") + " Topics  " + k("2") + " Consumer Groups  " + k("3") + " Messages  " + k("4") + " Clusters",
+		k("1") + " Topics  " + k("2") + " Consumer Groups  " + k("3") + " Messages  " + k("4") + " Clusters  " + k("5") + " ACLs  " + k("6") + " SCRAM Users",
 		k("Tab") + " / " + k("Shift+Tab") + " Move focus",
 		k("↓/j") + " Down  " + k("↑/k") + " Up  " + k("PageUp") + " / " + k("PageDown") + " Page",
 		"In tables, " + k("←/→") + " Scroll sideways  " + k("Ctrl+←/→") + " Scroll farther",
@@ -458,11 +458,13 @@ func (u *ui) palette() {
 	add("Topics", '1', func() { u.changeWorkspace(0) })
 	add("Consumer Groups", '2', func() { u.changeWorkspace(1) })
 	add("Messages", '3', func() { u.changeWorkspace(2) })
-	add("Refresh monitoring", 'r', u.requestRefresh)
+	if u.workspace < clustersWorkspace {
+		add("Refresh monitoring", 'r', u.requestRefresh)
+	}
 	add("Kafka clusters", '4', u.showClusters)
 	if u.b.client != nil {
-		add("Kafka ACLs", aclBrowserKey, u.showACLs)
-		add("SCRAM Users", scramBrowserKey, u.showSCRAMUsers)
+		add("Kafka ACLs", aclBrowserKey, func() { u.changeWorkspace(aclsWorkspace) })
+		add("SCRAM Users", scramBrowserKey, func() { u.changeWorkspace(scramWorkspace) })
 	}
 	if u.workspace == 2 && len(u.records) > 0 {
 		add("Clear message buffer", 'l', u.clearBuffer)

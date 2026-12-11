@@ -19,7 +19,7 @@ func TestACLBrowserRemainsResponsiveWithoutAuthorizer(t *testing.T) {
 	var x, y int
 	waitKeyboardState(t, u, "ACL browser did not show the missing authorizer", func() bool {
 		table, ok := u.app.GetFocus().(*tview.Table)
-		if !ok || u.modalDepth != 1 {
+		if !ok || u.workspace != aclsWorkspace || u.modalDepth != 0 {
 			return false
 		}
 		rows, _ := table.GetSelectable()
@@ -46,9 +46,9 @@ func TestACLBrowserRemainsResponsiveWithoutAuthorizer(t *testing.T) {
 	}
 	clusterKey(t, screen, tcell.KeyDown, 0, 0)
 	clusterKey(t, screen, tcell.KeyUp, 0, 0)
-	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
-	waitKeyboardState(t, u, "blank ACL table blocked navigation or Back", func() bool {
-		return u.modalDepth == 0 && u.table.HasFocus()
+	clusterKey(t, screen, tcell.KeyRune, '2', 0)
+	waitKeyboardState(t, u, "blank ACL table blocked switching to Consumer Groups", func() bool {
+		return u.workspace == 1 && u.modalDepth == 0 && u.table.HasFocus()
 	})
 }
 
@@ -69,7 +69,7 @@ func TestACLBrowserCreateEditAndDelete(t *testing.T) {
 		t.Helper()
 		waitKeyboardState(t, u, operation+" did not show the expected ACL rows", func() bool {
 			table, ok := u.app.GetFocus().(*tview.Table)
-			return ok && table != u.table && u.modalDepth == 1 && table.GetRowCount() == rows+1
+			return ok && u.workspace == aclsWorkspace && u.modalDepth == 0 && table.GetRowCount() == rows+1
 		})
 	}
 	setField := func(shortcut rune, label, text string) {

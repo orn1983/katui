@@ -19,6 +19,8 @@ The screenshots and animated demos use fictional data from a parcel delivery ser
 
 With Go 1.26.11 or newer, run `make install` from the repository root. Add `$HOME/.local/bin` to your `PATH` and start `katui`. To run without installing, use `make` and `./bin/katui`. Set `PREFIX` or `BINDIR` to install elsewhere.
 
+Run `make portable` (alias for `make linux-portable`) to build a static Linux AMD64 executable at `bin/katui-linux-amd64`.
+
 ## Connect
 
 Start `katui` to enter broker addresses or choose a saved cluster. In connection setup and the session password prompt, press Alt+C to connect while typing. Select **Save profile** to reuse the connection. katui prompts for a SASL password on reconnect unless you select **Remember password**, which writes it unencrypted to your private profile file.
@@ -68,7 +70,13 @@ Omit fields you do not use. By default, a native JSON configuration adds `ca_fil
 
 Press `1` for Topics, `2` for Consumer Groups, `3` for Messages, `4` for Clusters, `5` for ACLs, and `6` for SCRAM Users. Use `/` to search, Enter to open, Esc to go back, and Tab to move focus. Press `?` for commands and `?` again for keyboard shortcuts. In Clusters, Enter connects, `e` edits a profile, and `n` starts a new connection.
 
+Use the numbered keys from the ACLs and SCRAM Users lists to switch directly to another tab. Press Enter or Esc to leave the filter field first.
+
 Press `q` to quit with confirmation or Ctrl+C to interrupt and exit.
+
+### Troubleshoot topic visibility
+
+Kafka can omit topics from the list when your Kafka identity lacks the Topic `Describe` permission. If Topics shows **No topics visible**, check that you are on the intended cluster. To check access to a known topic, run `katui --cluster staging --once -t orders` with your cluster and topic names. If Kafka denies the request, check the Topic `Describe` ACL for that identity.
 
 ### Check topic replication
 

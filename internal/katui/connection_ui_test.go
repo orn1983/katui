@@ -135,7 +135,7 @@ func TestClustersWorkspaceKeepsNavigationVisible(t *testing.T) {
 		}
 		t.Fatalf("got workspace %d with %d dialogs, want workspace %d with %d dialogs", gotWorkspace, gotDepth, workspace, modalDepth)
 	}
-	const tabs = "1 Topics  2 Consumer Groups  3 Messages  4 Clusters  5 ACLs"
+	const tabs = "1 Topics  2 Consumer Groups  3 Messages  4 Clusters  5 ACLs  6 SCRAM Users"
 	waitFor(0, 0)
 	expectWorkspaceBar(t, u, screen, tabs, "Topics")
 	for i, key := range "123" {
@@ -165,12 +165,26 @@ func TestClustersWorkspaceKeepsNavigationVisible(t *testing.T) {
 	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
 	waitFor(clustersWorkspace, 0)
 	clusterKey(t, screen, tcell.KeyRune, '5', 0)
-	waitFor(clustersWorkspace, 1)
-	expectWorkspaceBar(t, u, screen, tabs, "Clusters")
+	waitFor(aclsWorkspace, 0)
+	expectWorkspaceBar(t, u, screen, tabs, "ACLs")
+	clusterKey(t, screen, tcell.KeyRune, '/', 0)
+	clusterKey(t, screen, tcell.KeyRune, '6', 0)
+	waitKeyboardState(t, u, "6 switched tabs while typing in the ACL filter", func() bool {
+		filter, ok := u.app.GetFocus().(*tview.InputField)
+		return u.workspace == aclsWorkspace && ok && filter.GetText() == "6"
+	})
 	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	clusterKey(t, screen, tcell.KeyRune, '6', 0)
+	waitFor(scramWorkspace, 0)
+	expectWorkspaceBar(t, u, screen, tabs, "SCRAM Users")
+	clusterKey(t, screen, tcell.KeyRune, '4', 0)
 	waitFor(clustersWorkspace, 0)
 	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	waitFor(scramWorkspace, 0)
+	expectWorkspaceBar(t, u, screen, tabs, "SCRAM Users")
+	clusterKey(t, screen, tcell.KeyRune, '3', 0)
 	waitFor(2, 0)
+	expectWorkspaceBar(t, u, screen, tabs, "Messages")
 }
 
 func TestSavedClusterQuickConnect(t *testing.T) {

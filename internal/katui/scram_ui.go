@@ -13,10 +13,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kerr"
 )
 
-func (u *ui) showSCRAMUsers() {
-	if u.b.client == nil || (u.clusters != nil && u.clusters.cancelAttempt != nil) {
-		return
-	}
+func (u *ui) newSCRAMBrowser() *dialog {
 	b := u.b
 	usesTLS := b.scramUsesTLS()
 	target := b.profileName
@@ -27,7 +24,7 @@ func (u *ui) showSCRAMUsers() {
 	table := newRowTable(1)
 	table.SetSelectedStyle(tcell.StyleDefault.Foreground(tcell.ColorBlack).Background(u.accent).Bold(true))
 	body := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(search, 1, 0, false).AddItem(table, 0, 1, true)
-	d := u.dialog("SCRAM Users · "+target, body, table)
+	d := u.newDialog("SCRAM Users · "+target, body)
 	d.focusables = []tview.Primitive{table, search}
 
 	var all, visible []scramCredential
@@ -145,7 +142,6 @@ func (u *ui) showSCRAMUsers() {
 		})
 	})
 	reload = d.button("Refresh", "r", func() { refresh("") })
-	d.button("Back", "Esc", d.close)
 	search.SetChangedFunc(func(string) { draw() })
 	search.SetDoneFunc(func(key tcell.Key) {
 		if key == tcell.KeyEnter {
@@ -155,9 +151,7 @@ func (u *ui) showSCRAMUsers() {
 	d.cancel = func() {
 		if search.HasFocus() {
 			u.app.SetFocus(table)
-			return
 		}
-		d.close()
 	}
 	d.keymap(func(e *tcell.EventKey) bool {
 		if shortcutRune(e) == '/' && !isEditing(u.app.GetFocus()) {
@@ -171,6 +165,7 @@ func (u *ui) showSCRAMUsers() {
 	table.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey { return u.viewerKeys(e, table, nil) })
 	draw()
 	refresh("")
+	return d
 }
 
 func (u *ui) scramPasswordEditor(b *broker, operation scramOperation, target scramCredential, refresh func(string)) {

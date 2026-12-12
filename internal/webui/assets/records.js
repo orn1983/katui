@@ -37,6 +37,7 @@ function scheduleDraw() {
   requestAnimationFrame(() => {
     drawPending = false;
     const list = $("records");
+    const focused = list.contains(document.activeElement) ? document.activeElement : null;
     const filter = $("record-filter").value.toLowerCase().trim();
     for (const [id, button] of rowButtons) {
       if (!records.has(id)) {
@@ -74,6 +75,9 @@ function scheduleDraw() {
       else button.removeAttribute("aria-current");
     }
     updateRowStops(list);
+    if (focused && (!focused.isConnected || focused.hidden)) {
+      (list.querySelector("[data-row][tabindex='0']") || $("record-filter")).focus({preventScroll: true});
+    }
     $("record-count").textContent = filter ? shown + " / " + records.size : records.size + " / " + maxRecords;
     $("record-empty").hidden = shown > 0;
     $("record-empty").textContent = filter ? "No matching records." :

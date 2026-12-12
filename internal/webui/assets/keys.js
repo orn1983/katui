@@ -12,14 +12,11 @@ function action(key, label, run) {
 
 function shortcutCommands() {
   const commands = [
-    action("/", workspace === "messages" ? "Search records / payload" : "Filter", () => {
-      if (workspace === "messages" && document.activeElement.closest(".inspector")) openPayloadSearch();
-      else filterForWorkspace()?.focus();
-    }),
+    action("/", workspace === "messages" ? "Search records / payload" : "Search", searchWorkspace),
   ];
   if (workspace === "topics") {
     commands.push(action("h", "Internal topics", () => $("internal-topics").click()),
-      action("c", "Consume", openMessages));
+      action("c", "Consume", consumeFromTopics));
     if (canProduce) commands.push(action("p", "Produce", openProduce));
     if (canAdmin) commands.push(
       action("n", "Create topic", () => $("topic-create").click()),
@@ -76,6 +73,23 @@ function shortcutCommands() {
 
 function keyName(key) {
   return key === "Escape" ? "Esc" : key;
+}
+
+function searchWorkspace() {
+  if (workspace === "messages" && document.activeElement.closest(".inspector") && !$("find-payload").disabled) {
+    openPayloadSearch();
+  } else {
+    filterForWorkspace()?.focus();
+  }
+}
+
+async function consumeFromTopics() {
+  const rows = rowsForWorkspace();
+  const row = rows.find(item => item === document.activeElement)
+    || rows.find(item => item.getAttribute("aria-current") === "true") || rows[0];
+  if (!row) return;
+  row.click();
+  if (await openMessages()) openConsume();
 }
 
 function filterForWorkspace() {
@@ -204,25 +218,33 @@ function handleWorkspaceKey(event) {
   }
 
   const search = filterForWorkspace();
-  const editing = target.closest("input:not([type=checkbox]), select, textarea, [contenteditable]");
+  const textEntry = target.closest("input:not([type=checkbox]):not([type=radio]), textarea, [contenteditable]:not([contenteditable=false])");
+  // Browser dropdowns may keep focus after a choice. Global commands with
+  // punctuation still work there, while letter and arrow type-ahead stay native.
+  if (!textEntry && !event.altKey && event.key === "?") {
+    event.preventDefault();
+    toggleShortcuts();
+    return;
+  }
+  if (!$("tui-shortcuts").checked || event.altKey) return;
+  if (!textEntry && event.key === "/") {
+    event.preventDefault();
+    searchWorkspace();
+    return;
+  }
+  const editing = textEntry || target.closest("select");
   if (editing) {
-    if (!$("tui-shortcuts").checked || editing !== search || event.altKey || event.shiftKey) return;
+    if (editing !== search || event.shiftKey) return;
     if (event.key === "Escape") {
       event.preventDefault();
       focusWorkspaceRows();
-    } else if (event.key === "Enter" || event.key === "Tab" || event.key === "ArrowDown") {
+    } else if (event.key === "Enter" || event.key === "ArrowDown") {
       const rows = rowsForWorkspace();
       if (rows.length) { event.preventDefault(); focusRow(rows[0], rows); }
     }
     return;
   }
-  if (event.altKey) return;
-  if (event.key === "?") {
-    event.preventDefault();
-    toggleShortcuts();
-    return;
-  }
-  if (!$("tui-shortcuts").checked || event.shiftKey && event.key !== "T") return;
+  if (event.shiftKey && event.key !== "T") return;
   if (/^[1-6]$/.test(event.key)) {
     event.preventDefault();
     showWorkspace(workspaces[Number(event.key) - 1]);
@@ -235,13 +257,22 @@ function handleWorkspaceKey(event) {
     return;
   }
   if (!Object.hasOwn(rowMovement, event.key)) return;
-  if (!target.closest("button[data-row], [role=tab]") && target !== document.body) return;
+  const fromRows = target.closest("button[data-row], [role=tab]") || target === document.body;
+  const fromToolbar = target.closest("button") && !target.closest(".inspector");
+  if (!fromRows && !fromToolbar) return;
   const rows = rowsForWorkspace();
   if (!rows.length) return;
   event.preventDefault();
   const current = rows.indexOf(document.activeElement);
-  const index = current < 0 && Number.isFinite(rowMovement[event.key]) ? 0 :
-    Math.max(0, Math.min(rows.length - 1, current + rowMovement[event.key]));
+  const selected = rows.findIndex(row => row.getAttribute("aria-current") === "true");
+  const origin = current >= 0 ? current : selected;
+  const distance = rowMovement[event.key];
+  const index = origin < 0 && Number.isFinite(distance) ? 0 :
+    Math.max(0, Math.min(rows.length - 1, origin + distance));
+  if (workspace === "messages" && $("follow-records").checked) {
+    $("follow-records").checked = false;
+    scheduleDraw();
+  }
   focusRow(rows[index], rows);
 }
 

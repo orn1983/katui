@@ -67,10 +67,10 @@ function drawTopicDetails() {
 }
 
 async function openMessages() {
-  if ($("topic-details").hidden || readerBusy) return;
+  if ($("topic-details").hidden || readerBusy) return false;
   const chosenTopic = selectedTopic;
   if (topic !== chosenTopic) {
-    if (activeReaderStates.has(readerState) && !await readerCommand("stop")) return;
+    if (activeReaderStates.has(readerState) && !await readerCommand("stop")) return false;
     readerID = 0;
     setReaderState("IDLE");
     topic = chosenTopic;
@@ -81,6 +81,7 @@ async function openMessages() {
   }
   showWorkspace("messages");
   if (!$("tail").disabled) $("tail").focus();
+  return true;
 }
 
 function updatePartitions(preserve = true) {

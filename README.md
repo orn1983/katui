@@ -227,11 +227,13 @@ Groups**, and `3` for **Messages**. Use `4`, `5`, or `6` to inspect the active
 cluster, Kafka ACLs, or SCRAM credential metadata. Press `?` or choose **Help** for the active
 workspace’s commands. From Help & Commands, press another question mark or
 choose **Keyboard shortcuts** for the reference. **TUI shortcuts** is a separate
-checkbox. Turn it on for console bindings such as slash to search, numbered
-tabs, and Alt shortcuts in forms. Topics shows replica health, partition offsets, replica
+checkbox. Turn it on for console bindings such as numbered tabs, j/k, and Alt
+shortcuts in forms. Slash search, arrow navigation, and Help work either way. Topics shows replica health, partition offsets, replica
 sizes, and incoming rates. Consumer Groups shows committed and log-end offsets,
-lag, owner, consumption rates, and catch-up estimates. Partition histories grow
-while the selected topic or group is being watched.
+lag, owner, consumption rates, and catch-up estimates. Browser rate charts show
+five minutes of timestamped history for a watched partition. Hover over the plot
+or focus it and use the left and right arrows to inspect a sample. Opening a
+partition in the TUI theme shows the same chart beneath the terminal details.
 
 Select a topic and choose **Open Messages**. **Start tail** follows one partition
 from its most recent 20 offsets. **Consume…** lets you choose multiple partitions,

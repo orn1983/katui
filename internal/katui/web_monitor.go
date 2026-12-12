@@ -145,11 +145,20 @@ func monitoredPartition(p partition, m *measurement, group bool) webui.Partition
 	if rate, ok := offsets.instant(); ok {
 		row.Rate = ptr(rate)
 	}
-	row.History = make([]*float64, len(m.history))
+	row.History = webRateHistory(m)
+	return row
+}
+
+func webRateHistory(m *measurement) []webui.RateSample {
+	if m == nil {
+		return nil
+	}
+	out := make([]webui.RateSample, len(m.history))
 	for i, sample := range m.history {
+		out[i].At = sample.at
 		if sample.known {
-			row.History[i] = ptr(sample.rate)
+			out[i].Value = ptr(sample.rate)
 		}
 	}
-	return row
+	return out
 }

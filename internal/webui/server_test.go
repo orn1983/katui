@@ -212,6 +212,7 @@ func TestHTTPRejectsInvalidStreamAndServesApp(t *testing.T) {
 	}{
 		{"/", "GET", 200},
 		{"/app.js", "GET", 200},
+		{"/charts.js", "GET", 200},
 		{"/monitor.js", "GET", 200},
 		{"/healthz", "GET", 200},
 		{"/events?topic=orders&partition=-1", "GET", 400},

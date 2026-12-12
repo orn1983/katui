@@ -71,6 +71,7 @@ type ui struct {
 	width, height                  int
 	resizePending                  atomic.Bool
 	webShortcutsOff                atomic.Bool
+	graphicalCharts                bool
 	accent                         tcell.Color
 	message                        string
 	interrupted                    bool

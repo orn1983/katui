@@ -14,6 +14,7 @@ type point struct {
 	offset int64
 }
 type ratePoint struct {
+	at    time.Time
 	rate  float64
 	known bool
 }
@@ -86,12 +87,12 @@ type measurement struct {
 }
 
 // A chart displays either a topic's incoming rate or a group's commit rate.
-func (m *measurement) chartSample(s *series, reset bool) {
+func (m *measurement) chartSample(at time.Time, s *series, reset bool) {
 	if reset {
 		m.history = nil
 	}
 	rate, known := s.instant()
-	m.history = append(m.history, ratePoint{rate, known})
+	m.history = append(m.history, ratePoint{at: at, rate: rate, known: known})
 	if len(m.history) > 90 {
 		m.history = m.history[len(m.history)-90:]
 	}
@@ -115,7 +116,7 @@ func (m *measurement) observeTopic(at time.Time, end *int64) {
 	if decreased {
 		m.discontinuities++
 	}
-	m.chartSample(&m.end, decreased)
+	m.chartSample(at, &m.end, decreased)
 }
 
 func (m *measurement) observe(at time.Time, p partition) {
@@ -130,7 +131,7 @@ func (m *measurement) observe(at time.Time, p partition) {
 		m.discontinuities++
 	}
 	m.commit.add(at, p.Commit)
-	m.chartSample(&m.commit, dc)
+	m.chartSample(at, &m.commit, dc)
 	lag := p.lag()
 	m.lag.add(at, lag)
 	if lag != nil && m.initialLag == nil {

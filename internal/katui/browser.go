@@ -421,7 +421,9 @@ func (u *ui) partitionDetail(loc *location, height int) string {
 		}
 		var body strings.Builder
 		body.WriteString(tview.Escape(stats.String()))
-		body.WriteString(chart(rateTitle, m.history, u.width-4, height-strings.Count(stats.String(), "\n")))
+		if !u.graphicalCharts {
+			body.WriteString(chart(rateTitle, m.history, u.width-4, height-strings.Count(stats.String(), "\n")))
+		}
 		if loc.group != "" {
 			fmt.Fprintf(&body, "\nOwner changes (%d)\n%s", m.ownerChangeCount, tview.Escape(strings.Join(m.ownerChanges, "\n")))
 		}

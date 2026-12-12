@@ -28,9 +28,11 @@ func (b *webBroker) RunTerminal(ctx context.Context, columns, lines int, input <
 	for ctx.Err() == nil {
 		ui := newUI(ctx, connection)
 		ui.webShortcutsOff.Store(shortcutsOff)
+		ui.graphicalCharts = true
 		screen := &terminalScreen{
 			SimulationScreen: tcell.NewSimulationScreen("UTF-8"),
 			columns:          columns, lines: lines, ready: make(chan struct{}), publish: publish,
+			chart: ui.terminalChart,
 		}
 		inputCtx, stop := context.WithCancel(ctx)
 		finished := make(chan struct{})
@@ -56,11 +58,21 @@ func (b *webBroker) RunTerminal(ctx context.Context, columns, lines int, input <
 	return nil
 }
 
+func (u *ui) terminalChart() *webui.TerminalChart {
+	loc := u.current()
+	if loc.kind != "topic-detail" && loc.kind != "group-detail" {
+		return nil
+	}
+	m := u.metrics[observationKey{group: loc.group, partKey: partKey{loc.topic, loc.partition}}]
+	return &webui.TerminalChart{Topic: loc.topic, Group: loc.group, Partition: loc.partition, History: webRateHistory(m)}
+}
+
 type terminalScreen struct {
 	tcell.SimulationScreen
 	columns, lines int
 	ready          chan struct{}
 	publish        func(webui.TerminalFrame)
+	chart          func() *webui.TerminalChart
 	last           webui.TerminalFrame
 }
 
@@ -87,6 +99,9 @@ func terminalColor(color tcell.Color) string {
 func (s *terminalScreen) Show() {
 	s.SimulationScreen.Show()
 	frame := webui.TerminalFrame{Columns: s.columns, Lines: make([][]webui.TerminalRun, s.lines)}
+	if s.chart != nil {
+		frame.Chart = s.chart()
+	}
 	colors := make(map[tcell.Color]string)
 	cssColor := func(color tcell.Color) string {
 		if value, found := colors[color]; found {

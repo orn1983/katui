@@ -93,3 +93,6 @@
 #native-terminal { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #native-display { flex: 1; min-height: 0; height: auto; overflow: auto; }
 #native-canvas { touch-action: pan-x; }
+#native-history { flex: 0 0 auto; margin: 0; border-radius: 0; border-width: 1px 0 0; }
+#native-history canvas { height: clamp(5.5rem, 15dvh, 9rem); }
+#native-history figcaption { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

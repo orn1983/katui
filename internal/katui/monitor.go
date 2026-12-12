@@ -514,7 +514,7 @@ func (u *ui) acceptGroup(g groupSample) {
 				m.end.add(g.At, nil)
 				m.commit.add(g.At, nil)
 				m.lag.add(g.At, nil)
-				m.chartSample(&m.commit, false)
+				m.chartSample(g.At, &m.commit, false)
 			}
 		}
 		if _, ok := u.groups[g.Name]; !ok {

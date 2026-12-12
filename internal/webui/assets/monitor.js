@@ -113,51 +113,36 @@ function drawPartitionSample(kind, detail) {
     select.replaceChildren(options);
     if (partitions.some(p => partitionKey(p) === previous)) select.value = previous;
   }
-  select.onchange = () => drawRateHistory(kind, partitions.find(p => partitionKey(p) === select.value));
+  select.onchange = () => {
+    const partition = partitions.find(p => partitionKey(p) === select.value);
+    const label = (kind === "topic" ? "Incoming" : "Consumption") + " rate";
+    const details = [
+      partition?.lag != null && "Lag " + number(partition.lag),
+      partition?.resets && "Offset discontinuities " + partition.resets,
+    ].filter(Boolean).join(" · ");
+    updateRateChart(kind, partition ? JSON.stringify([detail.name, select.value]) : "", partition?.history, label, details);
+  };
   select.onchange();
-  const rows = document.createDocumentFragment();
-  for (const p of partitions) {
-    const row = document.createElement("tr");
-    for (const [value, text] of detailFields[kind]) {
-      const cell = row.insertCell();
-      cell.textContent = value(p);
-      if (text) cell.className = "text-cell";
-    }
-    if (p.error) {
-      const cell = row.cells[0];
-      cell.append(document.createTextNode(" · " + p.error));
-      cell.classList.add("error-cell");
-    }
-    rows.append(row);
-  }
-  $(kind + "-rows").replaceChildren(rows);
-}
 
-function drawRateHistory(kind, partition) {
-  const history = partition?.history ?? [];
-  const canvas = $(kind + "-chart");
-  $(kind + "-history").hidden = !partition;
-  if (!partition) return;
-  const known = history.filter(value => value != null);
-  const peak = Math.max(1, ...known);
-  const context = canvas.getContext("2d");
-  const baseline = canvas.height - 1;
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  const colors = getComputedStyle(canvas);
-  context.fillStyle = colors.getPropertyValue("--line").trim();
-  context.fillRect(0, baseline, canvas.width, 1);
-  context.fillStyle = colors.getPropertyValue("--accent").trim();
-  const slot = canvas.width / 90;
-  for (const [i, value] of history.entries()) {
-    if (value == null) continue;
-    const height = Math.max(2, baseline * value / peak);
-    context.fillRect((90 - history.length + i) * slot, baseline - height, slot - 1, height);
+  // Keep live table rows in place unless the partition list changes.
+  const body = $(kind + "-rows");
+  const existing = new Map([...body.rows].map(row => [row.dataset.partition, row]));
+  for (const [index, p] of partitions.entries()) {
+    const key = partitionKey(p);
+    const row = existing.get(key) || document.createElement("tr");
+    row.dataset.partition = key;
+    existing.delete(key);
+    if (body.rows[index] !== row) body.insertBefore(row, body.rows[index] || null);
+    for (const [column, [value, text]] of detailFields[kind].entries()) {
+      const cell = row.cells[column] || row.insertCell();
+      const error = column === 0 && p.error;
+      const content = error ? value(p) + " · " + error : value(p);
+      if (cell.textContent !== content) cell.textContent = content;
+      cell.classList.toggle("text-cell", !!text);
+      cell.classList.toggle("error-cell", !!error);
+    }
   }
-  const caption = [partition.rate == null ? "Waiting for a rate sample" : rate(partition.rate) + " records/s",
-    known.length && "Peak " + rate(Math.max(...known)) + " records/s",
-    partition.resets && "Offset discontinuities: " + partition.resets].filter(Boolean).join(" · ");
-  $(kind + "-chart-caption").textContent = caption;
-  canvas.setAttribute("aria-label", caption);
+  for (const stale of existing.values()) stale.remove();
 }
 
 function catalogStatus(state, hasItems, subject) {

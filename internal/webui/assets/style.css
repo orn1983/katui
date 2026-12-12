@@ -55,9 +55,9 @@ h2 { font-size: .96rem; }
 .filters > label:last-child { display: flex; align-items: center; min-height: 2.35rem; white-space: nowrap; }
 .chart-picker { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; margin-top: .65rem; color: var(--muted); }
 .chart-picker select { max-width: 100%; }
-.history { margin-top: .4rem; }
-.history canvas { display: block; width: 100%; max-height: 4.5rem; }
-.history p { margin: .2rem 0 .6rem; color: var(--muted); }
+.history { margin: .65rem 0; padding: .55rem .6rem .45rem; border: 1px solid var(--line); border-radius: .45rem; }
+.history canvas { display: block; width: 100%; height: clamp(8rem, 19vh, 12.5rem); }
+.history figcaption { min-height: 1.4em; color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
 .metrics-scroll { overflow: auto; max-height: 48vh; border-bottom: 1px solid var(--line); }
 table { width: 100%; border-collapse: collapse; font: .82rem/1.5 ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 th, td { padding: .35rem .55rem; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }

@@ -111,7 +111,7 @@ func TestMissingTopicEndLeavesChartGapAndBreaksRate(t *testing.T) {
 	send(3, ptr(int64(20)), "")
 	for _, id := range []int32{0, -1} {
 		m := u.metric("", partKey{md.Topic, id})
-		if len(m.history) != 4 || m.history[1] != (ratePoint{3, true}) || m.history[2].known || m.history[3].known {
+		if len(m.history) != 4 || m.history[1] != (ratePoint{at: start.Add(time.Second), rate: 3, known: true}) || m.history[2].known || m.history[3].known {
 			t.Errorf("partition %d rates across outage: %+v", id, m.history)
 		}
 	}
@@ -134,7 +134,13 @@ func TestFailedGroupObservationLeavesAGap(t *testing.T) {
 	}
 	observe(9, 23)
 	observe(12, 26)
-	want := []ratePoint{{}, {rate: 4, known: true}, {}, {}, {rate: 1, known: true}}
+	want := []ratePoint{
+		{at: start},
+		{at: start.Add(2 * time.Second), rate: 4, known: true},
+		{at: start.Add(4 * time.Second)},
+		{at: start.Add(9 * time.Second)},
+		{at: start.Add(12 * time.Second), rate: 1, known: true},
+	}
 	if !slices.Equal(m.history, want) {
 		t.Errorf("group rates across outage = %v, want %v", m.history, want)
 	}

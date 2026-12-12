@@ -34,7 +34,15 @@ type TerminalRun struct {
 	Reverse   bool   `json:"reverse,omitempty"`
 }
 
+type TerminalChart struct {
+	Topic     string       `json:"topic"`
+	Group     string       `json:"group,omitempty"`
+	Partition int32        `json:"partition"`
+	History   []RateSample `json:"history,omitempty"`
+}
+
 type TerminalFrame struct {
+	Chart     *TerminalChart  `json:"chart,omitempty"`
 	Columns   int             `json:"columns"`
 	Lines     [][]TerminalRun `json:"lines"`
 	Cursor    *[2]int         `json:"cursor,omitempty"`

@@ -62,8 +62,8 @@ func TestRateChartFramesSamplesAndShowsGaps(t *testing.T) {
 func TestRateChartLabelsVisibleScale(t *testing.T) {
 	plain := tview.NewTextView().SetDynamicColors(true)
 	values := make([]ratePoint, 90)
-	values[0] = ratePoint{1_000_000, true} // Outside the displayed window.
-	values[len(values)-1] = ratePoint{1893, true}
+	values[0] = ratePoint{rate: 1_000_000, known: true} // Outside the displayed window.
+	values[len(values)-1] = ratePoint{rate: 1893, known: true}
 	for _, tc := range []struct {
 		width, rows int
 		heading     string

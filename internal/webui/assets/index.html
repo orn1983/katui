@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./themes.css">
   <script defer src="./keys.js"></script>
+  <script defer src="./charts.js"></script>
   <script defer src="./monitor.js"></script>
   <script defer src="./records.js"></script>
   <script defer src="./inventory.js"></script>
@@ -51,6 +52,10 @@
     <div id="native-display">
       <canvas id="native-canvas" role="application" tabindex="0" aria-label="Katui terminal. Press question mark for commands."></canvas>
     </div>
+    <figure id="native-history" class="history" hidden>
+      <canvas id="native-chart" data-rate-chart="native" tabindex="0" role="img" aria-describedby="native-chart-caption"></canvas>
+      <figcaption id="native-chart-caption"></figcaption>
+    </figure>
     <pre class="screen-reader" id="native-screen-text"></pre>
   </section>
   <div class="workspaces" role="tablist" aria-label="Kafka workspaces">
@@ -91,10 +96,10 @@
             <p id="produce-outcome" class="muted" role="status" hidden></p>
             <p id="topic-sample-state" class="muted" role="status"></p>
             <label class="chart-picker" id="topic-chart-picker" hidden>Partition history <select id="topic-chart-partition"></select></label>
-            <div id="topic-history" class="history" hidden>
-              <canvas id="topic-chart" width="640" height="75" role="img" aria-label="Incoming record rate history"></canvas>
-              <p id="topic-chart-caption"></p>
-            </div>
+            <figure id="topic-history" class="history" hidden>
+              <canvas id="topic-chart" data-rate-chart="topic" tabindex="0" role="img" aria-describedby="topic-chart-caption"></canvas>
+              <figcaption id="topic-chart-caption"></figcaption>
+            </figure>
             <div class="metrics-scroll" id="topic-metrics" hidden tabindex="0" aria-label="Topic partition table">
               <table>
                 <thead><tr><th>Partition</th><th>Leader</th><th>ISR</th><th>Start</th><th>End</th><th>Replica bytes</th><th>Records/s</th></tr></thead>
@@ -121,10 +126,10 @@
             <button id="group-manage" type="button" aria-keyshortcuts="a" hidden>Manage group</button>
             <p id="group-sample-state" class="muted" role="status"></p>
             <label class="chart-picker" id="group-chart-picker" hidden>Partition history <select id="group-chart-partition"></select></label>
-            <div id="group-history" class="history" hidden>
-              <canvas id="group-chart" width="640" height="75" role="img" aria-label="Consumer rate history"></canvas>
-              <p id="group-chart-caption"></p>
-            </div>
+            <figure id="group-history" class="history" hidden>
+              <canvas id="group-chart" data-rate-chart="group" tabindex="0" role="img" aria-describedby="group-chart-caption"></canvas>
+              <figcaption id="group-chart-caption"></figcaption>
+            </figure>
             <div class="metrics-scroll" id="group-metrics" hidden tabindex="0" aria-label="Consumer group partition table">
               <table>
                 <thead><tr><th>Topic</th><th>Partition</th><th>Committed</th><th>End</th><th>Lag</th><th>Records/s</th><th>Catch-up ETA</th><th>Owner</th></tr></thead>

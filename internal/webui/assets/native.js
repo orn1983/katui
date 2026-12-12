@@ -60,7 +60,16 @@ function drawTerminal(frame) {
     context.strokeStyle = "#89d3f8";
     context.strokeRect(frame.cursor[0] * cell + .5, frame.cursor[1] * lineHeight + .5, cell - 1, lineHeight - 1);
   }
-  $("native-screen-text").textContent = accessible.join("\n");
+  const screenText = $("native-screen-text");
+  const contents = accessible.join("\n");
+  if (screenText.textContent !== contents) screenText.textContent = contents;
+  const sample = frame.chart;
+  if (sample) {
+    const subject = (sample.group ? "Consumption" : "Incoming") + " rate · " + sample.topic + " / " + sample.partition;
+    updateRateChart("native", JSON.stringify([sample.group, sample.topic, sample.partition]), sample.history, subject);
+  } else {
+    updateRateChart("native", "");
+  }
   if (frame.clipboard && frame.clipboard !== nativeClipboard) {
     nativeClipboard = frame.clipboard;
     $("native-copy").hidden = false;
@@ -101,6 +110,7 @@ function showNativeTerminal() {
     $("native-terminal").hidden = false;
   }
   nativeStream?.close();
+  updateRateChart("native", "");
   const {columns, lines} = nativeSize();
   lastRequestedSize = {columns, lines};
   nativeSession = makeSessionID();

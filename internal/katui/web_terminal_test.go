@@ -94,6 +94,15 @@ func TestBrowserTerminalUsesNativeSearchAndHelp(t *testing.T) {
 	see(func(text string, _ webui.TerminalFrame) bool {
 		return strings.Contains(text, " topics ") && !strings.Contains(text, "Keyboard shortcuts")
 	})
+	input <- webui.TerminalInput{Kind: "key", Key: "Enter"}
+	see(func(text string, _ webui.TerminalFrame) bool {
+		return strings.Contains(text, " topic · orders ")
+	})
+	input <- webui.TerminalInput{Kind: "key", Key: "Enter"}
+	see(func(_ string, frame webui.TerminalFrame) bool {
+		return frame.Chart != nil && frame.Chart.Topic == "orders" && frame.Chart.Partition == 0 &&
+			len(frame.Chart.History) > 0 && !frame.Chart.History[0].At.IsZero()
+	})
 	cancel()
 	select {
 	case err := <-done:

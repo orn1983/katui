@@ -101,6 +101,7 @@ func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /{$}", files)
 	mux.Handle("GET /app.js", files)
+	mux.Handle("GET /charts.js", files)
 	mux.Handle("GET /monitor.js", files)
 	mux.Handle("GET /records.js", files)
 	mux.Handle("GET /inventory.js", files)

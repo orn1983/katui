@@ -144,6 +144,7 @@ initProduce();
 initPayload();
 initAdmin();
 initSchema();
+initRateCharts();
 initNativeTerminal();
 initKeyboard();
 drawTopics();

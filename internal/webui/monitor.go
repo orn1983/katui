@@ -21,23 +21,28 @@ type Topic struct {
 }
 
 type Partition struct {
-	Topic    string     `json:"topic"`
-	ID       int32      `json:"id"`
-	Low      string     `json:"low,omitempty"`
-	End      string     `json:"end,omitempty"`
-	Commit   string     `json:"commit,omitempty"`
-	Lag      string     `json:"lag,omitempty"`
-	Bytes    string     `json:"bytes,omitempty"`
-	Leader   *int32     `json:"leader,omitempty"`
-	Replicas []int32    `json:"replicas,omitempty"`
-	InSync   []int32    `json:"in_sync,omitempty"`
-	Owner    string     `json:"owner,omitempty"`
-	Client   string     `json:"client,omitempty"`
-	Rate     *float64   `json:"rate,omitempty"`
-	ETA      string     `json:"eta,omitempty"`
-	History  []*float64 `json:"history,omitempty"`
-	Resets   int        `json:"resets,omitempty"`
-	Error    string     `json:"error,omitempty"`
+	Topic    string       `json:"topic"`
+	ID       int32        `json:"id"`
+	Low      string       `json:"low,omitempty"`
+	End      string       `json:"end,omitempty"`
+	Commit   string       `json:"commit,omitempty"`
+	Lag      string       `json:"lag,omitempty"`
+	Bytes    string       `json:"bytes,omitempty"`
+	Leader   *int32       `json:"leader,omitempty"`
+	Replicas []int32      `json:"replicas,omitempty"`
+	InSync   []int32      `json:"in_sync,omitempty"`
+	Owner    string       `json:"owner,omitempty"`
+	Client   string       `json:"client,omitempty"`
+	Rate     *float64     `json:"rate,omitempty"`
+	ETA      string       `json:"eta,omitempty"`
+	History  []RateSample `json:"history,omitempty"`
+	Resets   int          `json:"resets,omitempty"`
+	Error    string       `json:"error,omitempty"`
+}
+
+type RateSample struct {
+	At    time.Time `json:"at"`
+	Value *float64  `json:"value"`
 }
 
 type Detail struct {

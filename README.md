@@ -304,7 +304,10 @@ authorized readers. All users see what the configured Kafka identity can read.
 Mount the connection JSON and TLS credentials as Secrets and grant that identity
 only the needed Kafka Describe/Read permissions. Disable ingress response
 buffering for `/events` and allow long-lived requests (the server sends a heartbeat
-every 15 seconds). `/healthz` is liveness; `/readyz` requires successful Kafka
+every 15 seconds). Run one replica or configure ingress session affinity so
+the event stream and commands for a browser tab reach the same pod. A pod
+restart clears that tab's readers, schemas, downloaded-value cache, and
+pending reviews. `/healthz` is liveness; `/readyz` requires successful Kafka
 metadata.
 
 ### Try the web preview with demo data

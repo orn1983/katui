@@ -1,11 +1,13 @@
 package katui
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/orn1983/katui/internal/webui"
 	"github.com/twmb/franz-go/pkg/kadm"
@@ -27,6 +29,7 @@ func (b *webBroker) Monitor(ctx context.Context, watchTopics, watchGroups []stri
 		groups    map[string]groupSample
 		sizeError error
 	)
+	topicErrors := make(map[string]string)
 	var pending sync.WaitGroup
 	pending.Go(func() {
 		md, err := b.metadata(ctx)
@@ -49,8 +52,12 @@ func (b *webBroker) Monitor(ctx context.Context, watchTopics, watchGroups []stri
 		}
 		watched := make(kadm.TopicDetails, len(watchTopics))
 		for _, name := range watchTopics {
-			if t, ok := md[name]; ok && t.Err == nil {
-				watched[name] = t
+			if t, ok := md[name]; ok {
+				if t.Err == nil {
+					watched[name] = t
+				} else {
+					topicErrors[name] = t.Err.Error()
+				}
 			}
 		}
 		md = watched
@@ -119,8 +126,63 @@ func (b *webBroker) Monitor(ctx context.Context, watchTopics, watchGroups []stri
 		}
 		out.GroupDetails[name] = detail
 	}
+	b.preserveWebGaps(&out, next, watchTopics, watchGroups, topicErrors, time.Now())
 	b.measurements = next
 	return out
+}
+
+func (b *webBroker) preserveWebGaps(out *webui.Observation, next map[observationKey]*measurement, topics, groups []string, topicErrors map[string]string, at time.Time) {
+	touchedTopics, touchedGroups := map[string]bool{}, map[string]bool{}
+	for key, m := range b.measurements {
+		if next[key] != nil {
+			continue
+		}
+		name, watched, details, touched := key.Topic, topics, out.TopicDetails, touchedTopics
+		sampleErr := out.TopicsError
+		if key.group != "" {
+			name, watched, details, touched = key.group, groups, out.GroupDetails, touchedGroups
+			sampleErr = out.GroupsError
+		}
+		if !slices.Contains(watched, name) {
+			continue
+		}
+		detail := details[name]
+		if detail.Error == "" && sampleErr != nil {
+			detail.Error = sampleErr.Error()
+		}
+		if detail.Error == "" && key.group == "" {
+			detail.Error = topicErrors[name]
+		}
+		if detail.Error == "" {
+			// A successful catalog sample is authoritative for removals.
+			continue
+		}
+		if key.group == "" {
+			m.observeTopic(at, nil)
+		} else {
+			m.missGroupSample(at)
+		}
+		next[key] = m
+		detail.Name, detail.At = name, at
+		detail.Partitions = append(detail.Partitions, webui.Partition{
+			Topic: key.Topic, ID: key.Partition, History: webRateHistory(m), Resets: m.discontinuities,
+		})
+		details[name] = detail
+		touched[name] = true
+	}
+	for _, batch := range []struct {
+		details map[string]webui.Detail
+		touched map[string]bool
+	}{{out.TopicDetails, touchedTopics}, {out.GroupDetails, touchedGroups}} {
+		for name := range batch.touched {
+			slices.SortFunc(batch.details[name].Partitions, func(a, b webui.Partition) int {
+				if comparison := cmp.Compare(a.Topic, b.Topic); comparison != 0 {
+					return comparison
+				}
+				return cmp.Compare(a.ID, b.ID)
+			})
+		}
+	}
 }
 
 func webOffset(value *int64) string {

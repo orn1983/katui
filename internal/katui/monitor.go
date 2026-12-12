@@ -511,10 +511,7 @@ func (u *ui) acceptGroup(g groupSample) {
 		u.groupErrors[g.Name] = g.Error
 		for _, p := range u.groups[g.Name].Partitions {
 			if m := u.metrics[observationKey{g.Name, p.partKey}]; m != nil {
-				m.end.add(g.At, nil)
-				m.commit.add(g.At, nil)
-				m.lag.add(g.At, nil)
-				m.chartSample(g.At, &m.commit, false)
+				m.missGroupSample(g.At)
 			}
 		}
 		if _, ok := u.groups[g.Name]; !ok {

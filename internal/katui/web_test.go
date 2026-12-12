@@ -2,6 +2,7 @@ package katui
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -127,5 +128,47 @@ func TestWebPreviewsAreBoundedAndLosslessForSmallJSON(t *testing.T) {
 	}
 	if got := webPreview([]byte{0xff, 0x00, 0x42}, 2, false); got.Text != "/wA=" || !got.Truncated || got.Encoding != "base64" {
 		t.Errorf("binary preview: %+v", got)
+	}
+}
+
+func TestWebMonitorKeepsHistoryAcrossDroppedSamples(t *testing.T) {
+	start := time.Now()
+	part := partKey{"orders", 1}
+	for _, group := range []string{"", "fulfillment"} {
+		key := observationKey{group, part}
+		m := &measurement{}
+		observe := func(at time.Time, end int64) {
+			if group == "" {
+				m.observeTopic(at, &end)
+			} else {
+				m.observe(at, partition{partKey: part, Commit: &end, End: &end})
+			}
+		}
+		observe(start, 10)
+		observe(start.Add(time.Second), 13)
+		b := webBroker{measurements: map[observationKey]*measurement{key: m}}
+		out := webui.Observation{
+			TopicDetails: map[string]webui.Detail{}, GroupDetails: map[string]webui.Detail{},
+			TopicsError: errors.New("metadata unavailable"), GroupsError: errors.New("groups unavailable"),
+		}
+		next := make(map[observationKey]*measurement)
+		failed := start.Add(2 * time.Second)
+		b.preserveWebGaps(&out, next, []string{"orders"}, []string{"fulfillment"}, nil, failed)
+		detail := out.TopicDetails["orders"]
+		if group != "" {
+			detail = out.GroupDetails[group]
+		}
+		if next[key] != m || len(detail.Partitions) != 1 || detail.Partitions[0].End != "" || detail.Error == "" {
+			t.Fatalf("watch %q lost its chart or presented stale offsets: %+v", group, detail)
+		}
+		history := detail.Partitions[0].History
+		if len(history) != 3 || history[1].Value == nil || *history[1].Value != 3 ||
+			history[2].Value != nil || !history[2].At.Equal(failed) {
+			t.Fatalf("watch %q history after outage: %+v", group, history)
+		}
+		observe(start.Add(3*time.Second), 80)
+		if len(m.history) != 4 || m.history[3].known {
+			t.Fatalf("watch %q calculated a rate across the gap: %+v", group, m.history)
+		}
 	}
 }

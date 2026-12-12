@@ -119,6 +119,13 @@ func (m *measurement) observeTopic(at time.Time, end *int64) {
 	m.chartSample(at, &m.end, decreased)
 }
 
+func (m *measurement) missGroupSample(at time.Time) {
+	m.end.add(at, nil)
+	m.commit.add(at, nil)
+	m.lag.add(at, nil)
+	m.chartSample(at, &m.commit, false)
+}
+
 func (m *measurement) observe(at time.Time, p partition) {
 	de := m.observeEnd(at, p.End)
 	dc := m.commit.decreased(p.Commit)

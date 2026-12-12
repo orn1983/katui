@@ -226,7 +226,7 @@ function handleWorkspaceKey(event) {
     toggleShortcuts();
     return;
   }
-  if (!$("tui-shortcuts").checked || event.altKey) return;
+  if (event.altKey) return;
   if (!textEntry && event.key === "/") {
     event.preventDefault();
     searchWorkspace();
@@ -245,18 +245,19 @@ function handleWorkspaceKey(event) {
     return;
   }
   if (event.shiftKey && event.key !== "T") return;
-  if (/^[1-6]$/.test(event.key)) {
+  const useTuiKeys = $("tui-shortcuts").checked;
+  if (useTuiKeys && /^[1-6]$/.test(event.key)) {
     event.preventDefault();
     showWorkspace(workspaces[Number(event.key) - 1]);
     return;
   }
-  const command = shortcutCommands().find(item => item.key === event.key);
+  const command = useTuiKeys && shortcutCommands().find(item => item.key === event.key);
   if (command) {
     event.preventDefault();
     command.run();
     return;
   }
-  if (!Object.hasOwn(rowMovement, event.key)) return;
+  if (!Object.hasOwn(rowMovement, event.key) || !useTuiKeys && /^[jk]$/.test(event.key)) return;
   const fromRows = target.closest("button[data-row], [role=tab]") || target === document.body;
   const fromToolbar = target.closest("button") && !target.closest(".inspector");
   if (!fromRows && !fromToolbar) return;
@@ -320,13 +321,11 @@ function showKeyboardReference() {
   $("shortcuts-title").textContent = "Keyboard shortcuts";
   const navigation = [
     ["Tab / Shift+Tab", "Move focus"], ["Enter / Esc", "Open, go back, or cancel"],
-    ["? / Ctrl+P", "Help & Commands"],
+    ["/", "Search the current workspace"], ["? / Ctrl+P", "Help & Commands"],
+    ["↑ / ↓", "Move through rows"], ["PgUp / PgDn", "Move ten rows"],
+    ["Home / End", "First or last row"],
   ];
-  if ($("tui-shortcuts").checked) navigation.unshift(
-    ["1–6", "Switch workspaces"], ["↑ / ↓ · j / k", "Move through rows"],
-    ["PgUp / PgDn", "Move ten rows"], ["Home / End", "First or last row"],
-    ["/", "Search the current workspace"],
-  );
+  if ($("tui-shortcuts").checked) navigation.unshift(["1–6", "Switch workspaces"], ["j / k", "Move through rows"]);
   const sections = [["Navigation", navigation]];
   if ($("tui-shortcuts").checked) {
     sections.push([workspaceLabels[workspaces.indexOf(workspace)],

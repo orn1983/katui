@@ -20,7 +20,13 @@ type isrSummary struct {
 }
 
 func (u *ui) topicISR(md kadm.TopicDetail) isrSummary {
-	s := isrSummary{stale: u.errors["metadata"] != "" || u.metadataAt.IsZero() || time.Since(u.metadataAt) > 2*topicMetadataInterval}
+	s := summarizeTopicISR(md)
+	s.stale = u.errors["metadata"] != "" || u.metadataAt.IsZero() || time.Since(u.metadataAt) > 2*topicMetadataInterval
+	return s
+}
+
+func summarizeTopicISR(md kadm.TopicDetail) isrSummary {
+	var s isrSummary
 	if md.Err != nil || len(md.Partitions) == 0 {
 		return s
 	}

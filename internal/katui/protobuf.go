@@ -82,48 +82,65 @@ func loadSchema(ctx context.Context, p protoProfile) (*loadedSchema, error) {
 			}
 			return protocompile.SearchResult{Source: bytes.NewReader(match)}, nil
 		})
-		compiler := protocompile.Compiler{Resolver: protocompile.WithStandardImports(resolver)}
-		files, err := compiler.Compile(ctx, filepath.Base(path))
-		if err != nil {
-			return nil, err
-		}
-		visited := map[string]bool{}
-		var visit func(protoreflect.FileDescriptor)
-		visit = func(file protoreflect.FileDescriptor) {
-			if file == nil || visited[file.Path()] {
-				return
-			}
-			visited[file.Path()] = true
-			s.addFile(file)
-			for i := 0; i < file.Imports().Len(); i++ {
-				visit(file.Imports().Get(i).FileDescriptor)
-			}
-		}
-		for _, f := range files {
-			visit(f)
-		}
+		err = s.compileSource(ctx, resolver, filepath.Base(path))
 	} else {
-		set := &descriptorpb.FileDescriptorSet{}
-		if err = proto.Unmarshal(data, set); err != nil {
-			return nil, fmt.Errorf("descriptor set: %w", err)
+		err = s.loadDescriptor(data)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.finish(ctx)
+}
+
+func (s *loadedSchema) compileSource(ctx context.Context, resolver protocompile.Resolver, root string) error {
+	compiler := protocompile.Compiler{Resolver: protocompile.WithStandardImports(resolver)}
+	files, err := compiler.Compile(ctx, root)
+	if err != nil {
+		return err
+	}
+	visited := map[string]bool{}
+	var visit func(protoreflect.FileDescriptor)
+	visit = func(file protoreflect.FileDescriptor) {
+		if file == nil || visited[file.Path()] {
+			return
 		}
-		files, err := protodesc.NewFiles(set)
-		if err != nil {
-			included := make(map[string]bool, len(set.File))
-			for _, file := range set.File {
-				included[file.GetName()] = true
-			}
-			for _, file := range set.File {
-				for _, dep := range file.GetDependency() {
-					if !included[dep] {
-						return nil, fmt.Errorf("rebuild the descriptor set with protoc --include_imports to bundle %q: %w", dep, err)
-					}
+		visited[file.Path()] = true
+		s.addFile(file)
+		for i := 0; i < file.Imports().Len(); i++ {
+			visit(file.Imports().Get(i).FileDescriptor)
+		}
+	}
+	for _, file := range files {
+		visit(file)
+	}
+	return nil
+}
+
+func (s *loadedSchema) loadDescriptor(data []byte) error {
+	set := &descriptorpb.FileDescriptorSet{}
+	if err := proto.Unmarshal(data, set); err != nil {
+		return fmt.Errorf("descriptor set: %w", err)
+	}
+	files, err := protodesc.NewFiles(set)
+	if err != nil {
+		included := make(map[string]bool, len(set.File))
+		for _, file := range set.File {
+			included[file.GetName()] = true
+		}
+		for _, file := range set.File {
+			for _, dep := range file.GetDependency() {
+				if !included[dep] {
+					return fmt.Errorf("rebuild the descriptor set with protoc --include_imports to bundle %q: %w", dep, err)
 				}
 			}
-			return nil, err
 		}
-		files.RangeFiles(func(f protoreflect.FileDescriptor) bool { s.addFile(f); return true })
+		return err
 	}
+	files.RangeFiles(func(f protoreflect.FileDescriptor) bool { s.addFile(f); return true })
+	return nil
+}
+
+func (s *loadedSchema) finish(ctx context.Context) (*loadedSchema, error) {
 	for name := range s.messages {
 		s.names = append(s.names, name)
 	}

@@ -47,6 +47,17 @@ type readerSession struct {
 	paused atomic.Bool
 	wake   chan struct{}
 }
+
+func (s *readerSession) setPaused(paused bool) {
+	s.paused.Store(paused)
+	if !paused {
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
 type readerUpdate struct {
 	state, info      string
 	scanned, matched int64
@@ -555,15 +566,11 @@ func (u *ui) pauseReader() {
 	}
 	r := u.reader
 	paused := !r.paused.Load()
-	r.paused.Store(paused)
+	r.setPaused(paused)
 	if paused {
 		u.readerState.state = "PAUSED"
 	} else {
 		u.readerState.state = "READING"
-		select {
-		case r.wake <- struct{}{}:
-		default:
-		}
 	}
 	u.updateStatus()
 }

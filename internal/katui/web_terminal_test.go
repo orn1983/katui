@@ -1,0 +1,80 @@
+package katui
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orn1983/katui/internal/webui"
+	"github.com/twmb/franz-go/pkg/kfake"
+)
+
+func TestBrowserTerminalUsesNativeSearchAndHelp(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	cluster := kfake.MustCluster(kfake.SeedTopics(1, "orders", "shipments"))
+	defer cluster.Close()
+	b := &webBroker{broker: &broker{options: options{brokers: cluster.ListenAddrs(), timeout: 2 * time.Second}}}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	input := make(chan webui.TerminalInput, 8)
+	frames := make(chan webui.TerminalFrame, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- b.RunTerminal(ctx, 118, 27, input, func(frame webui.TerminalFrame) {
+			select {
+			case <-frames:
+			default:
+			}
+			frames <- frame
+		})
+	}()
+	see := func(predicate func(string, webui.TerminalFrame) bool) {
+		t.Helper()
+		for {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("native terminal did not reach requested state: %v", ctx.Err())
+			case err := <-done:
+				t.Fatalf("native terminal closed early: %v", err)
+			case frame := <-frames:
+				var text strings.Builder
+				for _, line := range frame.Lines {
+					for _, run := range line {
+						text.WriteString(run.Text)
+					}
+					text.WriteByte('\n')
+				}
+				if predicate(text.String(), frame) {
+					return
+				}
+			}
+		}
+	}
+	see(func(text string, _ webui.TerminalFrame) bool {
+		return strings.Contains(text, "orders") && strings.Contains(text, "shipments")
+	})
+	input <- webui.TerminalInput{Kind: "key", Key: "/"}
+	see(func(_ string, frame webui.TerminalFrame) bool { return frame.Cursor != nil })
+	input <- webui.TerminalInput{Kind: "key", Key: "o"}
+	input <- webui.TerminalInput{Kind: "key", Key: "r"}
+	input <- webui.TerminalInput{Kind: "key", Key: "d"}
+	input <- webui.TerminalInput{Kind: "key", Key: "Escape"}
+	see(func(text string, frame webui.TerminalFrame) bool {
+		return frame.Cursor == nil && strings.Contains(text, "ord") && !strings.Contains(text, "shipments")
+	})
+	input <- webui.TerminalInput{Kind: "key", Key: "p", Ctrl: true}
+	see(func(text string, _ webui.TerminalFrame) bool {
+		return strings.Contains(text, "Commands") && strings.Contains(text, "Keyboard shortcuts")
+	})
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("closing the stream did not stop the terminal")
+	}
+}

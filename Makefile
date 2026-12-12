@@ -17,3 +17,8 @@ linux-portable:
 install: build
 	install -d "$(DESTDIR)$(BINDIR)"
 	install -m 0755 bin/katui "$(DESTDIR)$(BINDIR)/katui"
+
+.PHONY: web
+web:
+	mkdir -p bin
+	$(GO) build -o bin/katui-web ./cmd/katui-web

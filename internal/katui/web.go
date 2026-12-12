@@ -1,0 +1,302 @@
+package katui
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/orn1983/katui/internal/webui"
+)
+
+func (b *webBroker) Read(ctx context.Context, read webui.ReadOptions, pause <-chan bool, emit func(webui.Update) bool) error {
+	topic := read.Topic
+	// Validate the selection against the configured broker's metadata.
+	req, done := context.WithTimeout(ctx, b.timeout)
+	md, err := b.metadata(req, topic)
+	done()
+	if err != nil {
+		return err
+	}
+	t, ok := md[topic]
+	if !ok || t.Err != nil {
+		return errors.New("topic unavailable")
+	}
+	for _, partition := range read.Partitions {
+		if _, ok := t.Partitions[partition]; !ok {
+			return fmt.Errorf("partition %d unavailable", partition)
+		}
+	}
+	start := startEnd
+	switch read.Start {
+	case "recent":
+		start = startRecent
+	case "beginning":
+		start = startBeginning
+	case "timestamp":
+		if _, err := timestamp(read.Timestamp); err != nil {
+			return err
+		}
+		start = startTimestamp
+	case "offset":
+		start = startOffset
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	store := b.store
+	if store == nil {
+		store = newPayloadStore("", 0)
+		defer store.close()
+	}
+	opts := consumeOptions{partitions: read.Partitions, start: start, recent: read.Recent,
+		offset: read.Offset, timestamp: read.Timestamp, limit: read.Limit, follow: read.Follow,
+		key: read.Key, value: read.Value, keyOp: read.KeyOp, valueOp: read.ValueOp}
+	session := &readerSession{wake: make(chan struct{}, 1)}
+	if pause != nil {
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case paused := <-pause:
+					session.setPaused(paused)
+				}
+			}
+		}()
+	}
+	b.readRecords(ctx, session, topic, opts, store, func(u readerUpdate) {
+		records := make([]webui.Record, 0, len(u.records))
+		for _, r := range u.records {
+			record := webui.Record{
+				Partition: r.id.Partition, Offset: strconv.FormatInt(r.id.offset, 10),
+				Key: webPreview(r.key, 256, false), KeyMissing: r.key == nil,
+				Value: webPreview(r.value, 8192, true), ValueMissing: r.value == nil,
+				ValueBytes: r.valueSize, HeaderCount: r.headerCount,
+			}
+			if r.valueSize > len(r.value) {
+				record.Value.Truncated = true
+			}
+			if r.value != nil && r.fullAvailable() {
+				record.CanDownload = true
+				record.Payload = &webui.Payload{Open: r.openFull, Release: r.discardPayload, ProtoHints: r.protoTypeHints}
+			}
+			if record.Value.Encoding == "json" {
+				raw := webPreview(r.value, 8192, false)
+				record.Raw = &raw
+			}
+			for _, header := range r.headers[:min(len(r.headers), 16)] {
+				record.Headers = append(record.Headers, webui.Header{
+					Key: header.Key, Value: webPreview(header.Value, 256, false), Missing: header.Value == nil,
+				})
+			}
+			if !r.timestamp.IsZero() {
+				record.Timestamp = r.timestamp.UTC().Format(time.RFC3339Nano)
+			}
+			records = append(records, record)
+		}
+		if !emit(webui.Update{State: u.state, Info: u.info, Scanned: u.scanned, Matched: u.matched, Records: records}) {
+			for _, r := range u.records {
+				r.discardPayload()
+			}
+			cancel()
+		}
+	})
+	return nil
+}
+
+func webPreview(data []byte, limit int, pretty bool) webui.Preview {
+	view := webui.Preview{Encoding: "text", Truncated: len(data) > limit}
+	preview := data[:min(len(data), limit)]
+	if utf8.Valid(data) {
+		for !utf8.Valid(preview) {
+			preview = preview[:len(preview)-1]
+		}
+		if pretty && !view.Truncated {
+			var buf bytes.Buffer
+			if json.Indent(&buf, preview, "", "  ") == nil && buf.Len() <= limit*2 {
+				preview, view.Encoding = buf.Bytes(), "json"
+			}
+		}
+		view.Text = string(preview)
+	} else {
+		view.Text, view.Encoding = base64.StdEncoding.EncodeToString(preview), "base64"
+	}
+	return view
+}
+
+// RunWeb starts the browser with operator-configured connections.
+func RunWeb(ctx context.Context, args []string) int {
+	flags := flag.NewFlagSet("katui-web", flag.ContinueOnError)
+	address := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
+	seeds := flags.String("b", "", "comma-separated Kafka brokers")
+	profile := flags.String("cluster", "", "use a named saved cluster profile")
+	clusterFile := flags.String("profiles-file", "", "server-side connection profile catalog to make available in the browser")
+	config := flags.String("client-config", "", "server-side JSON broker connection settings")
+	sizeConfig := flags.String("size-client-config", "", "optional server-side JSON disk-query connection settings")
+	allowProduce := flags.Bool("enable-produce", false, "allow reviewed text production using the configured Kafka identity")
+	allowAdmin := flags.Bool("enable-admin", false, "allow reviewed topic, group, ACL, and SCRAM changes using the configured Kafka identity")
+	nativeTUI := flags.Bool("enable-native-tui", false, "enable the original terminal client over direct localhost connections")
+	payloadMiB := flags.Int64("payload-storage-mib", 0, "shared temporary storage for retained payloads larger than 64 KiB")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	var profiles map[string]connectionProfile
+	if *clusterFile != "" {
+		var err error
+		profiles, err = loadWebProfiles(*clusterFile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "katui-web:", err)
+			return 2
+		}
+		if *seeds == "" && *profile == "" && len(profiles) == 1 {
+			*profile = sortedKeys(profiles)[0]
+		}
+	}
+	if flags.NArg() != 0 || (*seeds == "") == (*profile == "") {
+		fmt.Fprintln(os.Stderr, "katui-web: supply -b host:port or --cluster name (no positional arguments)")
+		return 2
+	}
+	if *payloadMiB < 0 || *payloadMiB > 1<<20 {
+		fmt.Fprintln(os.Stderr, "katui-web: invalid payload storage quota")
+		return 2
+	}
+	if *nativeTUI && !webui.LoopbackAddress(*address) {
+		fmt.Fprintln(os.Stderr, "katui-web: the native terminal client requires a loopback listener")
+		return 2
+	}
+	o := options{config: *config, sizeConfig: *sizeConfig, timeout: 10 * time.Second, profileName: *profile}
+	if err := configureWebBroker(&o, *seeds, profiles); err != nil {
+		fmt.Fprintln(os.Stderr, "katui-web:", err)
+		return 2
+	}
+	b := &broker{options: o}
+	if err := b.open(); err != nil {
+		log.Print("katui-web: ", err)
+		return 1
+	}
+	defer b.close()
+	var dir string
+	if *payloadMiB > 0 {
+		var err error
+		dir, err = os.MkdirTemp("", "katui-web-payloads-*")
+		if err != nil {
+			log.Print("katui-web: ", err)
+			return 1
+		}
+	}
+	store := newPayloadStore(dir, *payloadMiB<<20)
+	defer store.close()
+	name := b.profileName
+	if name == "" {
+		name = b.cluster
+	}
+	connections := []webui.Cluster{{Name: name, Backend: &webBroker{broker: b, store: store}}}
+	for _, name := range sortedKeys(profiles) {
+		if name == b.profileName {
+			continue
+		}
+		o := options{timeout: b.timeout, profileName: name}
+		if err := o.selectConnection(profiles[name]); err != nil {
+			fmt.Fprintf(os.Stderr, "katui-web: profile %q: %v\n", name, err)
+			return 2
+		}
+		instance := &broker{options: o}
+		if err := instance.open(); err != nil {
+			log.Printf("katui-web: profile %q: %v", name, err)
+			return 1
+		}
+		defer instance.close()
+		connections = append(connections, webui.Cluster{Name: name, Backend: &webBroker{broker: instance, store: store}})
+	}
+	if err := webui.Serve(ctx, *address, webui.Features{Produce: *allowProduce, Admin: *allowAdmin, NativeTUI: *nativeTUI}, connections); err != nil {
+		log.Print("katui-web: ", err)
+		return 1
+	}
+	return 0
+}
+
+func (b *webBroker) PrepareProduce(ctx context.Context, input webui.Draft, schema webui.Schema) (webui.ProduceReview, error) {
+	ctx, cancel := context.WithTimeout(ctx, b.timeout)
+	defer cancel()
+	draft := produceDraft{topic: input.Topic, key: input.Key, value: input.Value, partition: automaticPartition}
+	if input.ProtoType != "" {
+		active, ok := schema.(webSchema)
+		if !ok {
+			return webui.ProduceReview{}, errors.New("load a Protobuf schema first")
+		}
+		value, err := active.message(input.ProtoType, input.Value)
+		if err != nil {
+			return webui.ProduceReview{}, err
+		}
+		draft.protobuf = value
+	}
+	if input.Partition != nil {
+		if *input.Partition < 0 {
+			return webui.ProduceReview{}, errors.New("partition must be nonnegative")
+		}
+		draft.partition = *input.Partition
+	}
+	for _, header := range input.Headers {
+		draft.headers = append(draft.headers, produceHeader{key: header.Key, value: header.Value})
+	}
+	plan, err := b.prepareProduce(ctx, draft)
+	if err != nil {
+		return webui.ProduceReview{}, err
+	}
+	return webui.ProduceReview{Summary: plan.preview(b.cluster), Send: func(ctx context.Context) webui.ProduceResult {
+		ctx, cancel := context.WithTimeout(ctx, b.timeout)
+		defer cancel()
+		record, attempted, err := b.sendProduce(ctx, plan)
+		return webui.ProduceResult{Acknowledged: err == nil, Message: produceOutcome(record, attempted, err)}
+	}}, nil
+}
+
+func loadWebProfiles(file string) (map[string]connectionProfile, error) {
+	data, err := readLimited(file, connectionFileLimit)
+	if err != nil {
+		return nil, err
+	}
+	var profiles map[string]connectionProfile
+	if err := json.Unmarshal(data, &profiles); err != nil {
+		return nil, fmt.Errorf("read profiles: %w", err)
+	}
+	if len(profiles) == 0 || len(profiles) > 16 {
+		return nil, errors.New("configure between 1 and 16 named Kafka profiles")
+	}
+	for name := range profiles {
+		if strings.TrimSpace(name) == "" || len(name) > 128 {
+			return nil, errors.New("profile names must contain between 1 and 128 bytes")
+		}
+	}
+	return profiles, nil
+}
+
+func configureWebBroker(o *options, seeds string, profiles map[string]connectionProfile) error {
+	if o.profileName == "" {
+		return o.setBrokers(seeds)
+	}
+	if profiles == nil {
+		var err error
+		profiles, err = loadConnectionProfiles()
+		if err != nil {
+			return err
+		}
+	}
+	profile, exists := profiles[o.profileName]
+	if !exists {
+		return fmt.Errorf("saved cluster %q was not found", o.profileName)
+	}
+	return o.selectConnection(profile)
+}

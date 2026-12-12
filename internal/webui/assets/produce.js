@@ -1,0 +1,123 @@
+"use strict";
+
+let canProduce = false;
+let produceTopic = "";
+let produceToken = "";
+let producing = false;
+
+function showProduceCapability(enabled) {
+  const changed = canProduce !== enabled;
+  canProduce = enabled;
+  $("produce-button").hidden = !enabled;
+  if (changed) drawShortcutGuide();
+}
+
+function openProduce() {
+  const selected = catalog.find(item => item.name === selectedTopic);
+  if (!canProduce || !selected) return;
+  if (produceTopic !== selected.name) {
+    produceTopic = selected.name;
+    $("produce-form").reset();
+    $("produce-headers").replaceChildren();
+  }
+  $("produce-topic").textContent = produceTopic;
+  const partition = $("produce-partition");
+  const previous = partition.value;
+  const items = document.createDocumentFragment();
+  items.append(new Option("Automatic", ""));
+  for (const id of selected.partitions) items.append(new Option(id, id));
+  partition.replaceChildren(items);
+  if (selected.partitions.some(id => String(id) === previous)) partition.value = previous;
+  $("produce-error").hidden = true;
+  editProduce();
+  $("produce-dialog").showModal();
+}
+
+function editProduce() {
+  produceToken = "";
+  $("produce-review-pane").hidden = true;
+  $("produce-form").hidden = false;
+}
+
+async function produceRequest(path, data) {
+  const response = await fetch("./produce/" + path, {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({session, ...data})});
+  if (!response.ok) throw new Error((await response.text()).trim());
+  return response.json();
+}
+
+function initProduce() {
+  $("produce-button").onclick = openProduce;
+  $("produce-edit").onclick = () => { if (!producing) editProduce(); };
+  $("produce-cancel").onclick = () => { if (!producing) $("produce-dialog").close(); };
+  $("produce-dialog").oncancel = event => { if (producing) event.preventDefault(); };
+  $("produce-type").onchange = () => {
+    $("produce-value-label").textContent = $("produce-type").value ? "Protobuf JSON" : "Value";
+  };
+  $("add-header").onclick = () => {
+    const container = $("produce-headers");
+    if (container.children.length >= 64) return;
+    const row = $("header-template").content.firstElementChild.cloneNode(true);
+    row.querySelector("button").onclick = () => { row.remove(); $("add-header").focus(); };
+    container.append(row);
+    row.querySelector("input").focus();
+  };
+  $("produce-form").onsubmit = async event => {
+    event.preventDefault();
+    if (producing) return;
+    producing = true;
+    $("produce-review").disabled = true;
+    $("produce-error").hidden = true;
+    const partition = $("produce-partition").value;
+    const headers = [...$("produce-headers").children].map(row => ({
+      key: row.querySelector(".header-key").value, value: row.querySelector(".header-value").value,
+    }));
+    try {
+      const review = await produceRequest("review", {draft: {
+        topic: produceTopic, partition: partition === "" ? null : Number(partition),
+        key: $("produce-key").value, value: $("produce-value").value, headers, proto_type: $("produce-type").value,
+      }});
+      produceToken = review.token;
+      $("produce-summary").textContent = review.summary;
+      $("produce-form").hidden = true;
+      $("produce-review-pane").hidden = false;
+      $("produce-send-error").hidden = true;
+      $("produce-send").disabled = false;
+      $("produce-edit").focus();
+    } catch (error) {
+      $("produce-error").textContent = error.message;
+      $("produce-error").hidden = false;
+    } finally {
+      producing = false;
+      $("produce-review").disabled = false;
+    }
+  };
+  $("produce-send").onclick = async () => {
+    if (!produceToken || producing) return;
+    producing = true;
+    $("produce-send").disabled = true;
+    const token = produceToken;
+    produceToken = "";
+    const message = $("produce-send-error");
+    try {
+      const result = await produceRequest("send", {token});
+      if (!result.acknowledged) {
+        message.textContent = result.message;
+        message.hidden = false;
+        return;
+      }
+      $("produce-form").reset();
+      $("produce-type").onchange();
+      $("produce-headers").replaceChildren();
+      $("produce-dialog").close();
+      $("produce-outcome").textContent = result.message;
+      $("produce-outcome").hidden = false;
+    } catch (error) {
+      message.textContent = error instanceof TypeError ?
+        "Delivery unconfirmed. Check the destination before sending again." : error.message;
+      message.hidden = false;
+    } finally {
+      producing = false;
+    }
+  };
+}

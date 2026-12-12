@@ -1,0 +1,32 @@
+package webui
+
+import (
+	"encoding/json"
+	"net/http"
+)
+
+type Inventory struct {
+	Columns []string   `json:"columns"`
+	Rows    [][]string `json:"rows"`
+}
+
+func (s *server) inventory(w http.ResponseWriter, r *http.Request) {
+	view := r.PathValue("view")
+	switch view {
+	case "clusters", "acls", "scram":
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		http.Error(w, "use the same origin", http.StatusForbidden)
+		return
+	}
+	out, err := s.backend.Inventory(r.Context(), view)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
+}

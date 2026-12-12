@@ -11,9 +11,7 @@ katui is a terminal UI for Apache Kafka.
 - **Inspect payloads.** Read syntax-colored JSON or explore it as a tree. View CSV as a table or pivot, and decode Protobuf using local schemas.
 - **Administer Kafka.** Manage topics, ACLs, and SCRAM credentials, set retention in human-readable units, reset group offsets, and request rebalances. Review changes before applying them.
 
-![katui’s Topics view shows partition counts, message rates, and disk usage. The parcel.scans row is yellow because 35 of its 36 replicas are in sync.](docs/screenshots/topics.png)
-
-The screenshots and animated demos were captured from katui with fictional data from a parcel delivery service.
+![katui’s Topics view shows partition counts, message rates, and disk usage. The yellow row flags a partition missing one in-sync replica.](docs/screenshots/topics.png)
 
 ## Build and install
 
@@ -153,7 +151,7 @@ Open a consumer group, then a partition, to see its lag, owner, consumption rate
 
 ![katui displays new consumption samples, falling lag, and the catch-up estimate for partition 2 of parcel.events.](docs/screenshots/consumer-lag.gif)
 
-[Static consumer lag screenshot](docs/screenshots/consumer-lag.png). The animation is sped up.
+[Static consumer lag screenshot](docs/screenshots/consumer-lag.png).
 
 ### Inspect, copy, and export payloads
 

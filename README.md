@@ -306,9 +306,9 @@ only the needed Kafka Describe/Read permissions. Disable ingress response
 buffering for `/events` and allow long-lived requests (the server sends a heartbeat
 every 15 seconds). Run one replica or configure ingress session affinity so
 the event stream and commands for a browser tab reach the same pod. A pod
-restart clears that tab's readers, schemas, downloaded-value cache, and
-pending reviews. `/healthz` is liveness; `/readyz` requires successful Kafka
-metadata.
+restart clears that tab's readers, schemas, retained payloads, and
+pending reviews. Use `/healthz` for liveness and `/readyz` to check Kafka metadata
+availability.
 
 ### Try the web preview with demo data
 
@@ -322,11 +322,12 @@ In another terminal, build and start the preview:
 
 ```sh
 make web
-./bin/katui-web -b 127.0.0.1:19092 --enable-native-tui
+./bin/katui-web -b 127.0.0.1:19092 --enable-native-tui --enable-produce
 ```
 
 Open `http://127.0.0.1:8080`. Select a topic, choose **Open Messages** and
-**Start tail**, then select a record.
+**Start tail**, then select a record. To try writing, select a topic and
+choose **Produce…**, then review and send a record to the disposable broker.
 
 - **demo.orders** has nested JSON across two partitions. Try JSON Tree.
 - **demo.warehouse.csv** has depot inventory snapshots. Try CSV Table or CSV Pivot.

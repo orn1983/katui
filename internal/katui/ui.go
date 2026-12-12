@@ -70,6 +70,7 @@ type ui struct {
 	tableZoom                      bool
 	width, height                  int
 	resizePending                  atomic.Bool
+	webShortcutsOff                atomic.Bool
 	accent                         tcell.Color
 	message                        string
 	interrupted                    bool
@@ -593,6 +594,13 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 	if ev == u.updateEvent {
 		u.applyUpdates()
 		return nil
+	}
+	// The Web checkbox disables accelerators while preserving text entry,
+	// ordinary navigation, and access to Help & Commands.
+	if u.webShortcutsOff.Load() && u.modalDepth == 0 && !isEditing(u.app.GetFocus()) {
+		if ev.Key() == tcell.KeyRune && ev.Rune() != '?' && ev.Rune() != ' ' || ev.Key() == tcell.KeyCtrlC {
+			return nil
+		}
 	}
 	if ev.Key() == tcell.KeyCtrlC {
 		u.interrupted = true

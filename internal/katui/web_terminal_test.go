@@ -80,6 +80,20 @@ func TestBrowserTerminalUsesNativeSearchAndHelp(t *testing.T) {
 	see(func(text string, _ webui.TerminalFrame) bool {
 		return strings.Contains(text, "Commands") && strings.Contains(text, "Keyboard shortcuts")
 	})
+	input <- webui.TerminalInput{Kind: "key", Key: "Escape"}
+	see(func(text string, _ webui.TerminalFrame) bool {
+		return !strings.Contains(text, "Keyboard shortcuts")
+	})
+	input <- webui.TerminalInput{Kind: "shortcuts"}
+	input <- webui.TerminalInput{Kind: "key", Key: "2"}
+	input <- webui.TerminalInput{Kind: "key", Key: "p", Ctrl: true}
+	see(func(text string, _ webui.TerminalFrame) bool {
+		return strings.Contains(text, "Keyboard shortcuts")
+	})
+	input <- webui.TerminalInput{Kind: "key", Key: "Escape"}
+	see(func(text string, _ webui.TerminalFrame) bool {
+		return strings.Contains(text, " topics ") && !strings.Contains(text, "Keyboard shortcuts")
+	})
 	cancel()
 	select {
 	case err := <-done:

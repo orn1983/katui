@@ -11,15 +11,16 @@ import (
 )
 
 type TerminalInput struct {
-	Kind  string `json:"kind"`
-	Key   string `json:"key"`
-	Text  string `json:"text"`
-	Alt   bool   `json:"alt"`
-	Ctrl  bool   `json:"ctrl"`
-	Shift bool   `json:"shift"`
-	X     int    `json:"x"`
-	Y     int    `json:"y"`
-	Mouse int    `json:"mouse"`
+	Kind    string `json:"kind"`
+	Key     string `json:"key"`
+	Text    string `json:"text"`
+	Alt     bool   `json:"alt"`
+	Ctrl    bool   `json:"ctrl"`
+	Shift   bool   `json:"shift"`
+	X       int    `json:"x"`
+	Y       int    `json:"y"`
+	Mouse   int    `json:"mouse"`
+	Enabled bool   `json:"enabled"`
 }
 
 type TerminalRun struct {

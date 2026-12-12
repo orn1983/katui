@@ -145,6 +145,8 @@ dialog::backdrop { background: #040910b5; }
 .header-list dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .header-list dt { color: var(--muted); overflow-wrap: anywhere; }
 .shortcut-content { padding: .8rem 1rem; }
+.command-list { list-style: none; display: grid; gap: .28rem; padding: 0; margin: 0; }
+.command-list button { width: 100%; text-align: left; }
 .shortcut-content h3 { margin: .9rem 0 .5rem; }
 .shortcut-content dl { display: grid; grid-template-columns: 7rem 1fr; gap: .5rem .7rem; margin: 0; }
 .shortcut-content dd { margin: 0; color: var(--muted); }

@@ -24,8 +24,10 @@ func (b *webBroker) RunTerminal(ctx context.Context, columns, lines int, input <
 	if err := connection.open(); err != nil {
 		return err
 	}
+	shortcutsOff := false
 	for ctx.Err() == nil {
 		ui := newUI(ctx, connection)
+		ui.webShortcutsOff.Store(shortcutsOff)
 		screen := &terminalScreen{
 			SimulationScreen: tcell.NewSimulationScreen("UTF-8"),
 			columns:          columns, lines: lines, ready: make(chan struct{}), publish: publish,
@@ -46,6 +48,7 @@ func (b *webBroker) RunTerminal(ctx context.Context, columns, lines int, input <
 		if err != nil || ui.nextBroker == nil {
 			return err
 		}
+		shortcutsOff = ui.webShortcutsOff.Load()
 		connection = ui.nextBroker
 		columns, lines = screen.columns, screen.lines
 	}
@@ -207,6 +210,8 @@ func (s *terminalScreen) accept(ctx context.Context, input <-chan webui.Terminal
 				return
 			}
 			switch event.Kind {
+			case "shortcuts":
+				ui.webShortcutsOff.Store(!event.Enabled)
 			case "key":
 				if key := browserKey(event); key != nil {
 					s.PostEventWait(key)

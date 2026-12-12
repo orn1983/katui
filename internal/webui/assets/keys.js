@@ -38,7 +38,11 @@ function shortcutCommands() {
       action("n", "Next payload match", () => movePayloadMatch(1)),
       action("x", "Stop", () => { if (activeReaderStates.has(readerState)) $("tail").click(); }),
       action("f", "Follow newest", () => $("follow-records").click()),
-      action("i", "Records / inspector", focusRecordPane),
+      action("i", "Switch records / inspector", focusRecordPane),
+      action("b", "Focus records", () => {
+        if (!$("messages-panel").querySelector(".inspector").contains(document.activeElement)) return;
+        focusRecordPane();
+      }),
       action("z", "Zoom pane", zoomRecordPane),
       action("m", "Change payload view", nextPayloadView),
       action("u", "Protobuf schema", openSchema),
@@ -97,6 +101,12 @@ function focusRow(row, rows) {
   row.focus();
 }
 
+function focusWorkspaceRows() {
+  const rows = rowsForWorkspace();
+  if (rows.length) focusRow(rows.find(row => row.getAttribute("aria-current") === "true") || rows[0], rows);
+  else $(workspace + "-tab").focus();
+}
+
 function focusRecordPane() {
   const message = $("messages-panel");
   const inspector = message.querySelector(".inspector");
@@ -136,28 +146,58 @@ function nextPayloadView() {
 }
 
 const modalKeys = {
-  consume: {c: "consume-submit"},
-  "produce-dialog": {r: "produce-review", a: "produce-send", u: "produce-schema"},
-  "admin-dialog": {r: "admin-review", a: "admin-apply"},
-  "schema-dialog": {l: "schema-load"},
+  consume: {
+    p: ["consume-partitions", "Partitions"], s: ["consume-start", "Start"], c: ["consume-submit", "Start consuming"],
+  },
+  "produce-dialog": {
+    p: ["produce-partition", "Partition"], k: ["produce-key", "Key"], f: ["produce-type", "Format"],
+    v: ["produce-value", "Value"], h: ["add-header", "Add header"], u: ["produce-schema", "Protobuf schema"],
+    r: ["produce-review", "Review"], a: ["produce-send", "Send record"],
+  },
+  "admin-dialog": {r: ["admin-review", "Review"], a: ["admin-apply", "Apply"]},
+  "schema-dialog": {b: ["schema-files", "Browse files"], i: ["schema-folder", "Import folder"], l: ["schema-load", "Load schema"]},
 };
 
 function handleWorkspaceKey(event) {
   if (nativeActive) return;
-  if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey) return;
+  if (event.defaultPrevented || event.isComposing || event.metaKey) return;
   const target = event.target;
   const modal = [...document.querySelectorAll("dialog[open]")].at(-1);
+  const paletteKey = event.ctrlKey && !event.altKey && event.key.toLowerCase() === "p";
+  if (paletteKey && (!modal || modal.id === "shortcuts")) {
+    event.preventDefault();
+    if (modal) modal.close();
+    else toggleShortcuts();
+    return;
+  }
+  if (event.ctrlKey) return;
   if (modal) {
     if (event.key === "?" && modal.id === "shortcuts" && !event.altKey) {
       event.preventDefault();
-      modal.close();
-    } else if (event.altKey && !event.shiftKey) {
-      const key = /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : event.key.toLowerCase();
-      const id = modalKeys[modal.id]?.[key];
-      const button = id && $(id);
-      if (button && !button.disabled && !button.closest("[hidden]")) {
+      if ($("shortcut-content").dataset.page === "reference") modal.close();
+      else showKeyboardReference();
+    } else if (modal.id === "shortcuts" && $("shortcut-content").dataset.page === "commands" && !event.altKey) {
+      const choices = [...$("shortcut-content").querySelectorAll("button[data-key]")];
+      const active = choices.indexOf(document.activeElement);
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        button.click();
+        const next = active + (event.key === "ArrowDown" ? 1 : -1);
+        choices[Math.max(0, Math.min(choices.length - 1, next))]?.focus();
+      } else if ($("tui-shortcuts").checked) {
+        const choice = choices.find(button => button.dataset.key === event.key);
+        if (choice) {
+          event.preventDefault();
+          choice.click();
+        }
+      }
+    } else if ($("tui-shortcuts").checked && event.altKey && !event.shiftKey) {
+      const key = /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : event.key.toLowerCase();
+      const binding = modalKeys[modal.id]?.[key];
+      const control = binding && $(binding[0]);
+      if (control && !control.disabled && !control.closest("[hidden]")) {
+        event.preventDefault();
+        if (control.matches('button, input[type="file"]')) control.click();
+        else control.focus();
       }
     }
     return;
@@ -166,16 +206,11 @@ function handleWorkspaceKey(event) {
   const search = filterForWorkspace();
   const editing = target.closest("input:not([type=checkbox]), select, textarea, [contenteditable]");
   if (editing) {
-    if (editing !== search || event.altKey || event.shiftKey) return;
+    if (!$("tui-shortcuts").checked || editing !== search || event.altKey || event.shiftKey) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      if (search.value) {
-        search.value = "";
-        search.dispatchEvent(new Event("input"));
-      } else {
-        $(workspace + "-tab").focus();
-      }
-    } else if (event.key === "ArrowDown") {
+      focusWorkspaceRows();
+    } else if (event.key === "Enter" || event.key === "Tab" || event.key === "ArrowDown") {
       const rows = rowsForWorkspace();
       if (rows.length) { event.preventDefault(); focusRow(rows[0], rows); }
     }
@@ -187,7 +222,7 @@ function handleWorkspaceKey(event) {
     toggleShortcuts();
     return;
   }
-  if (event.shiftKey && event.key !== "T") return;
+  if (!$("tui-shortcuts").checked || event.shiftKey && event.key !== "T") return;
   if (/^[1-6]$/.test(event.key)) {
     event.preventDefault();
     showWorkspace(workspaces[Number(event.key) - 1]);
@@ -216,30 +251,83 @@ function toggleShortcuts() {
     dialog.close();
     return;
   }
-  const rows = [
-    ["1–6", "Switch workspaces"], ["← / →", "Move between tabs"],
-    ["↑ / ↓ · j / k", "Move through rows"], ["PgUp / PgDn", "Move ten rows"],
-    ["Home / End", "First or last row"], ["Enter", "Open or select the focused row"],
-    ["Tab / Shift+Tab", "Move focus"], ["?", "Open or close shortcut help"],
-    ...shortcutCommands().map(({key, label}) => [keyName(key), label]),
+  const content = $("shortcut-content");
+  content.dataset.page = "commands";
+  $("shortcuts-title").textContent = "Help & Commands";
+  const entries = [
+    ...workspaces.map((name, index) => action(String(index + 1), workspaceLabels[index], () => showWorkspace(name))),
+    ...shortcutCommands(),
+    action("?", "Keyboard shortcuts", showKeyboardReference),
+    action("t", "Change theme", () => $("theme").focus()),
   ];
-  const list = document.createElement("dl");
-  for (const [key, label] of rows) {
-    const term = document.createElement("dt");
-    const hint = document.createElement("kbd");
-    hint.textContent = key;
-    term.append(hint);
-    const description = document.createElement("dd");
-    description.textContent = label;
-    list.append(term, description);
+  const list = document.createElement("ul");
+  list.className = "command-list";
+  for (const command of entries) {
+    const row = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.key = command.key;
+    if ($("tui-shortcuts").checked || command.key === "?") button.append(keyHint(keyName(command.key), command.label));
+    else button.textContent = command.label;
+    button.onclick = () => {
+      if (command.run !== showKeyboardReference) dialog.close();
+      command.run();
+    };
+    row.append(button);
+    list.append(row);
   }
-  $("shortcut-content").replaceChildren(list);
+  content.replaceChildren(list);
   dialog.showModal();
+  list.querySelector("button").focus();
+}
+
+const workspaceLabels = ["Topics", "Consumer Groups", "Messages", "Clusters", "ACLs", "SCRAM Users"];
+
+function showKeyboardReference() {
+  const content = $("shortcut-content");
+  content.dataset.page = "reference";
+  $("shortcuts-title").textContent = "Keyboard shortcuts";
+  const navigation = [
+    ["Tab / Shift+Tab", "Move focus"], ["Enter / Esc", "Open, go back, or cancel"],
+    ["? / Ctrl+P", "Help & Commands"],
+  ];
+  if ($("tui-shortcuts").checked) navigation.unshift(
+    ["1–6", "Switch workspaces"], ["↑ / ↓ · j / k", "Move through rows"],
+    ["PgUp / PgDn", "Move ten rows"], ["Home / End", "First or last row"],
+    ["/", "Search the current workspace"],
+  );
+  const sections = [["Navigation", navigation]];
+  if ($("tui-shortcuts").checked) {
+    sections.push([workspaceLabels[workspaces.indexOf(workspace)],
+      shortcutCommands().map(({key, label}) => [keyName(key), label])]);
+    const forms = [["consume", "Consume"], ["schema-dialog", "Protobuf schema"]];
+    if (canProduce) forms.push(["produce-dialog", "Produce"]);
+    if (canAdmin) forms.push(["admin-dialog", "Administration"]);
+    for (const [id, name] of forms) sections.push([name,
+      Object.entries(modalKeys[id]).map(([key, [, label]]) => ["Alt+" + key.toUpperCase(), label])]);
+  }
+  content.replaceChildren();
+  for (const [heading, rows] of sections) {
+    const title = document.createElement("h3");
+    title.textContent = heading;
+    const list = document.createElement("dl");
+    for (const [key, label] of rows) {
+      const term = document.createElement("dt");
+      const hint = document.createElement("kbd");
+      hint.textContent = key;
+      term.append(hint);
+      const description = document.createElement("dd");
+      description.textContent = label;
+      list.append(term, description);
+    }
+    content.append(title, list);
+  }
+  $("shortcuts").querySelector("button").focus();
 }
 
 function drawShortcutGuide() {
   const guide = $("key-guide");
-  guide.hidden = nativeActive || document.documentElement.dataset.theme !== "tui";
+  guide.hidden = nativeActive || !$("tui-shortcuts").checked || document.documentElement.dataset.theme !== "tui";
   if (guide.hidden) return;
   const content = document.createDocumentFragment();
   for (const [key, label] of [["← / →", "Tabs"], ["↑ ↓ / j k", "Move"], ["PgUp / PgDn", "Page"],
@@ -282,11 +370,25 @@ function initKeyboard() {
       showWorkspace(workspaces[targets[event.key]]);
     };
   }
+  const shortcuts = $("tui-shortcuts");
+  try { shortcuts.checked = localStorage.getItem("katui-tui-shortcuts") !== "off"; } catch {}
+  const updateShortcuts = () => {
+    document.documentElement.dataset.tuiShortcuts = shortcuts.checked ? "on" : "off";
+    if (nativeActive) sendShortcutPreference();
+    drawShortcutGuide();
+  };
+  shortcuts.onchange = () => {
+    try { localStorage.setItem("katui-tui-shortcuts", shortcuts.checked ? "on" : "off"); } catch {}
+    updateShortcuts();
+    if (nativeActive) $("native-canvas").focus();
+    else $(workspace + "-tab").focus({preventScroll: true});
+  };
+  updateShortcuts();
   document.addEventListener("keydown", handleWorkspaceKey);
   for (const [id, shortcuts] of Object.entries(modalKeys)) {
     const guide = document.createElement("p");
     guide.className = "dialog-keys";
-    const items = Object.entries(shortcuts).map(([key, target]) => "Alt+" + key.toUpperCase() + " " + $(target).textContent);
+    const items = Object.entries(shortcuts).map(([key, [, label]]) => "Alt+" + key.toUpperCase() + " " + label);
     guide.textContent = [...items, "Esc Close", "Tab Focus"].join("  ·  ");
     $(id).querySelector(".pane-head").after(guide);
   }

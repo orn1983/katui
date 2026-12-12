@@ -60,7 +60,7 @@
 [data-theme="tui"] .workspaces { border: 0; padding: .2rem .65rem; gap: .15rem; }
 [data-theme="tui"] .workspaces button { border: 0; min-height: 1.8rem; padding: .15rem .38rem; }
 [data-theme="tui"] .workspaces button[aria-selected="true"] { background: var(--selected); color: var(--selected-text); font-weight: 700; }
-[data-theme="tui"] .tab-key { display: inline; }
+[data-theme="tui"][data-tui-shortcuts="on"] .tab-key { display: inline; }
 [data-theme="tui"] kbd { background: #352b14; color: #ffe191; border: 0; padding: .08em .2em; }
 [data-theme="tui"] :is(.pane, dialog, button, select, input, textarea, kbd) { border-radius: 0; }
 [data-theme="tui"] .pane { border: 3px double var(--line); }
@@ -73,7 +73,7 @@
 #key-guide button { padding: .08rem 0; border: 0; background: transparent; color: var(--text); white-space: nowrap; }
 #key-guide button:hover { color: var(--accent); }
 .dialog-keys { display: none; }
-[data-theme="tui"] .dialog-keys { display: block; margin: .35rem .8rem; color: var(--muted); }
+[data-theme="tui"][data-tui-shortcuts="on"] .dialog-keys { display: block; margin: .35rem .8rem; color: var(--muted); }
 @media (min-width: 731px) {
   [data-theme="tui"] main { padding: .45rem .65rem; }
   [data-theme="tui"] :is(.pane-head, #topics button, #groups button, #records button, th, td) { padding-block: .18rem; line-height: 1.4; }

@@ -80,6 +80,10 @@ function nativeSend(event) {
   });
 }
 
+function sendShortcutPreference() {
+  nativeSend({kind: "shortcuts", enabled: $("tui-shortcuts").checked});
+}
+
 function showNativeTerminal() {
   if (!nativeActive) {
     nativeActive = true;
@@ -109,6 +113,7 @@ function showNativeTerminal() {
     if (nativeStream !== source) return;
     $("native-status").textContent = "Terminal client";
     $("connection").textContent = "Connected";
+    sendShortcutPreference();
     $("native-canvas").focus();
   };
   source.addEventListener("frame", event => {

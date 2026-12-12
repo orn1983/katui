@@ -225,7 +225,10 @@ does not need npm:
 Open `http://127.0.0.1:8080`. Use `1` for **Topics**, `2` for **Consumer
 Groups**, and `3` for **Messages**. Use `4`, `5`, or `6` to inspect the active
 cluster, Kafka ACLs, or SCRAM credential metadata. Press `?` or choose **Help** for the active
-workspace’s shortcuts. Topics shows replica health, partition offsets, replica
+workspace’s commands. From Help & Commands, press another question mark or
+choose **Keyboard shortcuts** for the reference. **TUI shortcuts** is a separate
+checkbox. Turn it on for console bindings such as slash to search, numbered
+tabs, and Alt shortcuts in forms. Topics shows replica health, partition offsets, replica
 sizes, and incoming rates. Consumer Groups shows committed and log-end offsets,
 lag, owner, consumption rates, and catch-up estimates. Partition histories grow
 while the selected topic or group is being watched.

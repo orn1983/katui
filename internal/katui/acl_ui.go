@@ -47,6 +47,7 @@ func (u *ui) newACLBrowser() *dialog {
 			{edit, "Edit", "e", busy || !loaded || !ok},
 			{remove, "Delete", "d", busy || !loaded || !ok},
 		} {
+			action.disabled = action.disabled || u.b.disableAdmin
 			label := action.label
 			if !action.disabled {
 				label = buttonLabel(label, action.key)
@@ -99,6 +100,8 @@ func (u *ui) newACLBrowser() *dialog {
 		updateButtons()
 		if loaded && !busy {
 			switch {
+			case len(all) == 0 && u.b.disableAdmin:
+				d.say("No ACL bindings.")
 			case len(all) == 0:
 				d.say("No ACL bindings. Press n to add one.")
 			case len(visible) == 0:
@@ -139,13 +142,13 @@ func (u *ui) newACLBrowser() *dialog {
 		}()
 	}
 	editSelected := func() {
-		if a, ok := selected(); !busy && loaded && ok {
+		if a, ok := selected(); !u.b.disableAdmin && !busy && loaded && ok {
 			u.aclEditor(a, refresh)
 		}
 	}
 	deleteSelected := func() {
 		a, ok := selected()
-		if busy || !loaded || !ok {
+		if u.b.disableAdmin || busy || !loaded || !ok {
 			return
 		}
 		busy = true

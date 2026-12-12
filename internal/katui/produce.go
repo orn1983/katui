@@ -162,6 +162,12 @@ func (b *broker) prepareProduce(ctx context.Context, d produceDraft) (producePla
 // The boolean means a send was attempted. A transport failure after that
 // point can leave the record committed even when no acknowledgment arrived.
 func (b *broker) sendProduce(ctx context.Context, plan producePlan) (*kgo.Record, bool, error) {
+	if b.disableProduce {
+		return nil, false, errors.New("Producing is disabled. Start katui-web with --enable-produce.")
+	}
+	if b.requireProduceReview && plan.target == (produceTarget{}) {
+		return nil, false, errors.New("Review the record before sending.")
+	}
 	client, err := b.producer(plan)
 	if err != nil {
 		return nil, false, err

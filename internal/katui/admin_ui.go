@@ -12,6 +12,10 @@ import (
 )
 
 func (u *ui) topicForm(topic, initial string) {
+	if u.b.disableAdmin {
+		u.say("Administration is disabled. Start katui-web with --enable-admin.")
+		return
+	}
 	form := tview.NewForm().SetItemPadding(0)
 	operations := []string{opConfig, opDeleteTopic}
 	labels := []string{opConfig, opDeleteTopic + " (permanent)"}
@@ -373,6 +377,10 @@ func topicDurationHelp(content *tview.Flex, key, value *tview.InputField, enable
 }
 
 func (u *ui) groupForm(group, scope, topic string, partition int32) {
+	if u.b.disableAdmin {
+		u.say("Administration is disabled. Start katui-web with --enable-admin.")
+		return
+	}
 	form := tview.NewForm().SetItemPadding(0)
 	selector := newPartitionSelector(u, true)
 	body := tview.NewFlex().SetDirection(tview.FlexRow)

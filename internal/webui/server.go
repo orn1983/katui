@@ -62,7 +62,7 @@ type Backend interface {
 	AdminFields(context.Context, string, string) (AdminFields, error)
 	PrepareAdmin(context.Context, AdminDraft) (AdminReview, error)
 	LoadSchema(context.Context, string, map[string][]byte) (Schema, error)
-	RunTerminal(context.Context, int, int, <-chan TerminalInput, func(TerminalFrame)) error
+	RunTerminal(context.Context, Features, int, int, <-chan TerminalInput, func(TerminalFrame)) error
 }
 
 type Features struct {

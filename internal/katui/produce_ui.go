@@ -15,6 +15,10 @@ import (
 )
 
 func (u *ui) produceMessage(topic string, partition int32) {
+	if u.b.disableProduce {
+		u.say("Producing is disabled. Start katui-web with --enable-produce.")
+		return
+	}
 	cluster := u.b.cluster
 	if u.b.profileName != "" {
 		cluster = u.b.profileName + " (" + cluster + ")"
@@ -81,7 +85,7 @@ func (u *ui) produceMessage(topic string, partition int32) {
 	setBusy := func(active bool) {
 		busy = active
 		for _, button := range []*tview.Button{sendButton, reviewButton, headerButton, schemaButton} {
-			button.SetDisabled(active)
+			button.SetDisabled(active || button == sendButton && u.b.requireProduceReview)
 		}
 		if protoFields != nil {
 			protoFields.disabled = active
@@ -160,7 +164,7 @@ func (u *ui) produceMessage(topic string, partition int32) {
 			d.close()
 		}
 	}
-	sendButton = d.button("Send", "Alt+A", func() { run(true) })
+	sendButton = d.button("Send", "Alt+A", func() { run(true) }).SetDisabled(u.b.requireProduceReview)
 	reviewButton = d.button("Review", "Alt+R", func() { run(false) })
 	headerButton = d.button("Headers", "Alt+H", func() {
 		if !protobufMode || protoFields.leaveInline() {

@@ -279,7 +279,8 @@ storage stay with the operator.
 For the full-page terminal layout, start `katui-web` with
 `--enable-native-tui` on a direct loopback listener and choose **Theme → TUI**.
 It uses Katui's terminal screens, commands, and dialogs, with mouse support.
-Its Kafka permissions and file operations are those of the local process.
+It follows the same produce and administration flags as the Web interface.
+Kafka permissions and local file operations are those of the server process.
 Choosing TUI opens a separate terminal session and ends the Web reader.
 Choose another theme to return to the Web workspace.
 

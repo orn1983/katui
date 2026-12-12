@@ -33,6 +33,8 @@ type options struct {
 	structuredInput, renderedOutput int
 	payloadStorage                  int64
 	payloadStorageSet               bool
+	disableProduce, disableAdmin    bool
+	requireProduceReview            bool
 
 	once        bool
 	noCache     bool

@@ -121,7 +121,7 @@ func (s *server) terminalEvents(w http.ResponseWriter, r *http.Request) {
 	frames := make(chan TerminalFrame, 1)
 	result := make(chan error, 1)
 	go func() {
-		result <- s.backend.RunTerminal(ctx, columns, lines, session.input, func(frame TerminalFrame) {
+		result <- s.backend.RunTerminal(ctx, s.features, columns, lines, session.input, func(frame TerminalFrame) {
 			// Every frame is complete, so a slow tab can skip older frames.
 			select {
 			case <-frames:

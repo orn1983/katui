@@ -118,6 +118,9 @@ func (b *broker) prepareSCRAM(ctx context.Context, operation scramOperation, tar
 }
 
 func (b *broker) applySCRAM(ctx context.Context, p scramPlan, password string) (bool, error) {
+	if b.disableAdmin {
+		return false, errors.New("Administration is disabled. Start katui-web with --enable-admin.")
+	}
 	var deletion []kadm.DeleteSCRAM
 	var upsert []kadm.UpsertSCRAM
 	switch p.operation {

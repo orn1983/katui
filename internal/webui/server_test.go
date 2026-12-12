@@ -68,7 +68,7 @@ func (f *fixture) LoadSchema(context.Context, string, map[string][]byte) (Schema
 	return nil, nil
 }
 
-func (f *fixture) RunTerminal(context.Context, int, int, <-chan TerminalInput, func(TerminalFrame)) error {
+func (f *fixture) RunTerminal(context.Context, Features, int, int, <-chan TerminalInput, func(TerminalFrame)) error {
 	return nil
 }
 

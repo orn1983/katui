@@ -633,6 +633,9 @@ func comparePart(a, b partKey) int {
 }
 
 func (b *broker) applyAdmin(ctx context.Context, p adminPlan) (bool, error) {
+	if b.disableAdmin {
+		return false, errors.New("Administration is disabled. Start katui-web with --enable-admin.")
+	}
 	cluster, brokerID, err := b.metadataBroker(ctx)
 	if err != nil {
 		return false, err

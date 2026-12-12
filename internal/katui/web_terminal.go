@@ -15,7 +15,7 @@ import (
 )
 
 // A terminal session owns its broker and runs the same event loop as katui.
-func (b *webBroker) RunTerminal(ctx context.Context, columns, lines int, input <-chan webui.TerminalInput, publish func(webui.TerminalFrame)) error {
+func (b *webBroker) RunTerminal(ctx context.Context, features webui.Features, columns, lines int, input <-chan webui.TerminalInput, publish func(webui.TerminalFrame)) error {
 	o := b.options
 	o.interval = 5 * time.Second
 	o.sizeInterval = 30 * time.Second
@@ -26,6 +26,9 @@ func (b *webBroker) RunTerminal(ctx context.Context, columns, lines int, input <
 	}
 	shortcutsOff := false
 	for ctx.Err() == nil {
+		connection.disableProduce = !features.Produce
+		connection.disableAdmin = !features.Admin
+		connection.requireProduceReview = true
 		ui := newUI(ctx, connection)
 		ui.webShortcutsOff.Store(shortcutsOff)
 		ui.graphicalCharts = true

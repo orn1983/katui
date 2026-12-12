@@ -22,7 +22,7 @@ func TestBrowserTerminalUsesNativeSearchAndHelp(t *testing.T) {
 	frames := make(chan webui.TerminalFrame, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- b.RunTerminal(ctx, 118, 27, input, func(frame webui.TerminalFrame) {
+		done <- b.RunTerminal(ctx, webui.Features{}, 118, 27, input, func(frame webui.TerminalFrame) {
 			select {
 			case <-frames:
 			default:
@@ -54,6 +54,14 @@ func TestBrowserTerminalUsesNativeSearchAndHelp(t *testing.T) {
 	}
 	see(func(text string, _ webui.TerminalFrame) bool {
 		return strings.Contains(text, "orders") && strings.Contains(text, "shipments")
+	})
+	input <- webui.TerminalInput{Kind: "key", Key: "p"}
+	see(func(text string, _ webui.TerminalFrame) bool {
+		return strings.Contains(text, "Producing is disabled") && !strings.Contains(text, "Produce message")
+	})
+	input <- webui.TerminalInput{Kind: "key", Key: "n"}
+	see(func(text string, _ webui.TerminalFrame) bool {
+		return strings.Contains(text, "Administration is disabled") && !strings.Contains(text, "Create topic")
 	})
 	click := func(x, y int) {
 		input <- webui.TerminalInput{Kind: "mouse", Mouse: 1, X: x, Y: y}

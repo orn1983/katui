@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -157,11 +155,13 @@ func TestRenderTextKeepsUTF8AndHonorsBudget(t *testing.T) {
 
 func TestBoundedDisplayKeepsOriginalPayload(t *testing.T) {
 	const value = "abc☃def"
-	path := filepath.Join(t.TempDir(), "payload")
-	if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+	store := newPayloadStore(t.TempDir(), 64)
+	t.Cleanup(store.close)
+	path, err := store.save([]byte(value))
+	if err != nil {
 		t.Fatal(err)
 	}
-	record := &storedRecord{valueSize: len(value), fullPath: path}
+	record := &storedRecord{valueSize: len(value), fullPath: path, store: store}
 	prefix, limited, err := renderValue(context.Background(), record, 4)
 	if err != nil || !limited || string(prefix) != "abc" {
 		t.Fatalf("display prefix %q, limited %t, error %v", prefix, limited, err)

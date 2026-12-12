@@ -77,6 +77,41 @@ func TestReaderTimestampRange(t *testing.T) {
 	}
 }
 
+func TestPayloadStoreKeepsReservationUntilReadersClose(t *testing.T) {
+	store := newPayloadStore(t.TempDir(), 4)
+	t.Cleanup(store.close)
+	path, err := store.save([]byte("demo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = first.Close(); _ = second.Close() })
+	store.remove(path)
+	if reader, err := store.open(path); err == nil {
+		_ = reader.Close()
+		t.Fatal("an evicted payload accepted a new reader")
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.save([]byte("x")); err != errPayloadQuota {
+		t.Fatalf("save while an evicted payload is open: %v", err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.save([]byte("next")); err != nil {
+		t.Fatalf("save after the last reader closed: %v", err)
+	}
+}
+
 func TestPayloadStoreQuota(t *testing.T) {
 	dir := t.TempDir()
 	value := bytes.Repeat([]byte{'x'}, 65_537)

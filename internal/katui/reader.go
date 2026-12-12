@@ -96,14 +96,9 @@ func (r *storedRecord) openFull() (io.ReadCloser, error) {
 	if r.fullPath == "" {
 		return io.NopCloser(bytes.NewReader(r.value)), nil
 	}
-	file, err := os.Open(r.fullPath)
+	file, err := r.store.open(r.fullPath)
 	if err != nil {
 		return nil, fmt.Errorf("original unavailable: %w", err)
-	}
-	info, err := file.Stat()
-	if err != nil || info.Size() != int64(r.valueSize) {
-		file.Close()
-		return nil, errors.New("retained payload is incomplete")
 	}
 	return file, nil
 }

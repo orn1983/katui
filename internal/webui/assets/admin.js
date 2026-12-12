@@ -28,10 +28,10 @@ function describeAccessMode() {
     canAdmin ? "Admin enabled" : canProduce ? "Produce enabled" : "Read only";
 }
 
-function inventoryAction(name, action) {
+function inventoryAction(name, action, origin = document.activeElement) {
   const view = inventories.get(name);
-  const binding = view && (view.body.contains(document.activeElement)
-    ? view.data?.rows[Number(document.activeElement.dataset.rowIndex)] : view.selected);
+  const binding = view && (view.body.contains(origin)
+    ? view.data?.rows[Number(origin.dataset.rowIndex)] : view.selected);
   const actions = name === "acls" ? ["acl-create", "acl-edit", "acl-delete"] : ["scram-add", "scram-rotate", "scram-revoke"];
   if (action !== 0 && !binding) return;
   openAdmin([actions[action]], "", binding);

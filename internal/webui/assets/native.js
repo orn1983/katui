@@ -101,6 +101,7 @@ function showNativeTerminal() {
       updatePartitions();
     }
     stream?.close();
+    resetStreamSchema();
     $("access-mode").textContent = "Local terminal";
     $("native-toolbar").hidden = false;
     $("reconnect").hidden = true;

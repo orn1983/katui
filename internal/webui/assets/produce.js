@@ -12,8 +12,8 @@ function showProduceCapability(enabled) {
   if (changed) drawShortcutGuide();
 }
 
-function openProduce() {
-  const selected = catalog.find(item => item.name === selectedTopic);
+function openProduce(topicName) {
+  const selected = catalog.find(item => item.name === topicName);
   if (!canProduce || !selected) return;
   if (produceTopic !== selected.name) {
     produceTopic = selected.name;
@@ -47,7 +47,7 @@ async function produceRequest(path, data) {
 }
 
 function initProduce() {
-  $("produce-button").onclick = openProduce;
+  $("produce-button").onclick = () => openProduce(selectedTopic);
   $("produce-edit").onclick = () => { if (!producing) editProduce(); };
   $("produce-cancel").onclick = () => { if (!producing) $("produce-dialog").close(); };
   $("produce-dialog").oncancel = event => { if (producing) event.preventDefault(); };

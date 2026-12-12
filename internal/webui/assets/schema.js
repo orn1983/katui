@@ -1,7 +1,7 @@
 "use strict";
 
 let schemaVersion = 0;
-let schemaBusy = false;
+let schemaRequest;
 
 function openSchema() {
   const dialog = $("schema-dialog");
@@ -44,11 +44,21 @@ function setSchemaTypes(types) {
   drawPayloadOptions(records.get(selectedRecord));
 }
 
+function resetStreamSchema() {
+  schemaRequest?.abort();
+  schemaRequest = undefined;
+  $("schema-load").disabled = false;
+  if ($("proto-override").options.length <= 1) return;
+  setSchemaTypes([]);
+  $("produce-type").onchange();
+  $("schema-state").textContent = "The connection changed. Load the schema again.";
+}
+
 function initSchema() {
   $("inspect-schema").onclick = openSchema;
   $("produce-schema").onclick = openSchema;
-  $("schema-close").onclick = () => { if (!schemaBusy) $("schema-dialog").close(); };
-  $("schema-dialog").oncancel = event => { if (schemaBusy) event.preventDefault(); };
+  $("schema-close").onclick = () => { if (!schemaRequest) $("schema-dialog").close(); };
+  $("schema-dialog").oncancel = event => { if (schemaRequest) event.preventDefault(); };
   $("schema-files").onchange = schemaOptionsChanged;
   $("schema-folder").onchange = schemaOptionsChanged;
   $("schema-source").oninput = schemaOptionsChanged;
@@ -57,7 +67,7 @@ function initSchema() {
   }
   $("schema-form").onsubmit = async event => {
     event.preventDefault();
-    if (schemaBusy) return;
+    if (schemaRequest) return;
     const error = $("schema-error");
     error.hidden = true;
     const source = $("schema-source").value;
@@ -75,19 +85,25 @@ function initSchema() {
     const data = new FormData();
     data.append("root", root);
     for (const [path, file] of files) data.append("file:" + path, file);
-    schemaBusy = true;
+    const request = new AbortController();
+    schemaRequest = request;
     $("schema-load").disabled = true;
     try {
-      const response = await fetch("./schema?" + new URLSearchParams({session}), {method: "POST", body: data});
+      const response = await fetch("./schema?" + new URLSearchParams({session}), {
+        method: "POST", body: data, signal: request.signal,
+      });
       if (!response.ok) throw new Error((await response.text()).trim());
       const schema = await response.json();
-      setSchemaTypes(schema.types);
+      if (schemaRequest === request) setSchemaTypes(schema.types);
     } catch (failure) {
+      if (schemaRequest !== request) return;
       error.textContent = failure.message;
       error.hidden = false;
     } finally {
-      schemaBusy = false;
-      $("schema-load").disabled = false;
+      if (schemaRequest === request) {
+        schemaRequest = undefined;
+        $("schema-load").disabled = false;
+      }
     }
   };
   setSchemaTypes([]);

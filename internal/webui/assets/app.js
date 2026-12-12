@@ -100,7 +100,10 @@ function updatePartitions(preserve = true) {
 }
 
 function connect() {
-  if (stream) stream.close();
+  if (stream) {
+    stream.close();
+    resetStreamSchema();
+  }
   const source = new EventSource("./events?" + new URLSearchParams({session}));
   stream = source;
   source.onopen = () => {
@@ -113,6 +116,7 @@ function connect() {
     if (stream !== source) return;
     $("connection").textContent = source.readyState === EventSource.CLOSED ? "Disconnected" : "Reconnecting…";
     $("reconnect").hidden = source.readyState !== EventSource.CLOSED;
+    resetStreamSchema();
     if (activeReaderStates.has(readerState)) {
       setReaderState("INTERRUPTED", "The event stream disconnected. Start a new reader to continue.");
       updatePartitions();

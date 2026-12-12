@@ -10,21 +10,23 @@ function action(key, label, run) {
   return {key, label, run};
 }
 
-function shortcutCommands() {
+function shortcutCommands(origin = document.activeElement) {
+  const catalogRow = (workspace === "topics" || workspace === "groups") &&
+    rowsForWorkspace().includes(origin) ? origin.title : "";
   const commands = [
     action("/", workspace === "messages" ? "Search records / payload" : "Search", searchWorkspace),
   ];
   if (workspace === "topics") {
     commands.push(action("h", "Internal topics", () => $("internal-topics").click()),
-      action("c", "Consume", consumeFromTopics));
-    if (canProduce) commands.push(action("p", "Produce", openProduce));
+      action("c", "Consume", () => consumeFromTopics(catalogRow)));
+    if (canProduce) commands.push(action("p", "Produce", () => actOnCatalogRow(catalogRow, openProduce)));
     if (canAdmin) commands.push(
       action("n", "Create topic", () => $("topic-create").click()),
-      action("a", "Manage topic", () => $("topic-manage").click()),
-      action("d", "Delete topic", () => openAdmin(topicActions, selectedTopic, null, "topic-delete")),
+      action("a", "Manage topic", () => actOnCatalogRow(catalogRow, name => openAdmin(topicActions, name))),
+      action("d", "Delete topic", () => actOnCatalogRow(catalogRow, name => openAdmin(topicActions, name, null, "topic-delete"))),
     );
   } else if (workspace === "groups" && canAdmin) {
-    commands.push(action("a", "Manage group", () => $("group-manage").click()));
+    commands.push(action("a", "Manage group", () => actOnCatalogRow(catalogRow, name => openAdmin(groupActions, name))));
   } else if (workspace === "messages") {
     commands.push(
       action("c", "Consume options", openConsume),
@@ -61,12 +63,12 @@ function shortcutCommands() {
     commands.push(action("r", "Reload", () => loadInventory(workspace, true)));
     if (canAdmin && (workspace === "acls" || workspace === "scram")) commands.push(
       action("n", "Add", () => inventoryAction(workspace, 0)),
-      action("e", workspace === "scram" ? "Rotate password" : "Edit", () => inventoryAction(workspace, 1)),
-      action("d", workspace === "scram" ? "Revoke credential" : "Delete", () => inventoryAction(workspace, 2)),
+      action("e", workspace === "scram" ? "Rotate password" : "Edit", () => inventoryAction(workspace, 1, origin)),
+      action("d", workspace === "scram" ? "Revoke credential" : "Delete", () => inventoryAction(workspace, 2, origin)),
     );
   }
   if (workspace === "clusters") commands.push(action("c", "Connect to focused profile", () => {
-    if (document.activeElement.matches("#cluster-picker button")) document.activeElement.click();
+    if (origin?.matches("#cluster-picker button")) origin.click();
   }));
   return commands;
 }
@@ -83,10 +85,22 @@ function searchWorkspace() {
   }
 }
 
-async function consumeFromTopics() {
+function catalogActionRow(name, useFirst = false) {
   const rows = rowsForWorkspace();
-  const row = rows.find(item => item === document.activeElement)
-    || rows.find(item => item.getAttribute("aria-current") === "true") || rows[0];
+  return (name ? rows.find(row => row.title === name) : undefined)
+    || rows.find(row => row.getAttribute("aria-current") === "true")
+    || (useFirst ? rows[0] : undefined);
+}
+
+function actOnCatalogRow(catalogRow, run) {
+  const row = catalogActionRow(catalogRow);
+  if (!row) return;
+  row.click();
+  run(row.title);
+}
+
+async function consumeFromTopics(catalogRow) {
+  const row = catalogActionRow(catalogRow, true);
   if (!row) return;
   row.click();
   if (await openMessages()) openConsume();
@@ -366,7 +380,7 @@ function drawShortcutGuide() {
   const commands = [action("/", search, () => filterForWorkspace()?.focus())];
   if (tuiKeys) {
     const primaryKeys = {topics: "ch", groups: "a", messages: "cm", clusters: "c", acls: "r", scram: "r"};
-    commands.push(...shortcutCommands().filter(command => command.key !== "/" &&
+    commands.push(...shortcutCommands(null).filter(command => command.key !== "/" &&
       (compact || primaryKeys[workspace].includes(command.key))));
   }
   for (const command of commands) {

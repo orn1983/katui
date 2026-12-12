@@ -243,8 +243,8 @@ shares one five-second monitor across tabs and samples details only for watched
 topics and groups. If a browser loses its event stream, start a fresh reader
 after it reconnects.
 
-**Theme** offers Midnight, Daylight, Amber, and TUI. TUI uses a compact
-terminal layout and shows the available keys by workspace. Arrow keys and
+**Theme** offers Midnight, Daylight, Amber, and Compact. Compact uses a
+dense layout and shows the available keys by workspace. Arrow keys and
 `j`/`k` move through rows, Page Up and Page Down move ten rows, and Home and
 End jump to the first and last rows. Press Enter to open the focused row.
 In Messages, `i` switches panes, `z` zooms the focused pane, and `m` cycles
@@ -269,11 +269,12 @@ type hints from Kafka headers, a fallback, and a manual override. Browser users
 switch between operator-configured profiles. Connection editing and credential
 storage stay with the operator.
 
-For the actual terminal key bindings, start `katui-web` with
-`--enable-native-tui` on a direct loopback listener and choose **Shortcuts →
-Terminal client**. This mode runs the same Katui screens, commands, and dialogs
-as the terminal binary. Its Kafka permissions and file operations are those of
-the local process. **Return to Web** switches back to the browser workspace.
+For the full-page terminal layout, start `katui-web` with
+`--enable-native-tui` on a direct loopback listener and choose **Theme → TUI**.
+It uses Katui's terminal screens, commands, and dialogs, with mouse support.
+Its Kafka permissions and file operations are those of the local process.
+Choosing TUI opens a separate terminal session and ends the Web reader.
+Choose another theme to return to the Web workspace.
 
 The server defaults to read-only. `--enable-produce` adds reviewed text
 or Protobuf production with optional partition, key, and headers. For Protobuf,

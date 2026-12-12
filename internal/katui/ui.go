@@ -194,6 +194,26 @@ func (u *ui) run() error {
 	}()
 	u.header = tview.NewTextView().SetTextColor(u.accent)
 	u.tabs = tview.NewTextView().SetDynamicColors(true)
+	u.tabs.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		x, y := event.Position()
+		if (action != tview.MouseLeftClick && action != tview.MouseLeftDoubleClick) || !u.tabs.InRect(x, y) {
+			return action, event
+		}
+		left, _, _, _ := u.tabs.GetInnerRect()
+		for index, label := range u.workspaceNames() {
+			width := len(label) + 2 // Digit and space.
+			if x >= left && x < left+width {
+				if index == clustersWorkspace {
+					u.showClusters()
+				} else {
+					u.changeWorkspace(index)
+				}
+				break
+			}
+			left += width + 2
+		}
+		return tview.MouseConsumed, nil
+	})
 	u.controls = tview.NewTextView().SetDynamicColors(true).SetWordWrap(true)
 	u.status = tview.NewTextView().SetDynamicColors(true).SetTextColor(tcell.ColorSilver).SetWrap(false)
 	u.search = tview.NewInputField().SetLabel(buttonLabel("Search", "/") + "  ")
@@ -416,6 +436,14 @@ func (u *ui) savePosition() {
 		u.current().top, _ = u.table.GetOffset()
 	}
 }
+func (u *ui) workspaceNames() []string {
+	names := []string{"Topics", "Consumer Groups", "Messages", "Clusters"}
+	if u.b.client != nil {
+		names = append(names, "ACLs", "SCRAM Users")
+	}
+	return names
+}
+
 func (u *ui) changeWorkspace(w int) {
 	if w == u.workspace {
 		return
@@ -967,11 +995,7 @@ func (u *ui) refreshView() {
 	}
 	u.header.SetText(header)
 	var labels []string
-	names := []string{"Topics", "Consumer Groups", "Messages", "Clusters"}
-	if u.b.client != nil {
-		names = append(names, "ACLs", "SCRAM Users")
-	}
-	for i, label := range names {
+	for i, label := range u.workspaceNames() {
 		if i == u.workspace {
 			label = "[black:" + u.accent.String() + ":b]" + label + "[-:-:-]"
 		}

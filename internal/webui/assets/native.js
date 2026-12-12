@@ -6,7 +6,8 @@ let nativeQueue = Promise.resolve();
 let nativeClipboard = "";
 let frameSize;
 let lastRequestedSize;
-let restoredNativePreference = false;
+let restoredNativeTheme = false;
+let nativeSession;
 const terminalFont = "ui-monospace, Menlo, Consolas, monospace";
 const terminalFontSize = 14;
 const lineHeight = 19;
@@ -72,7 +73,7 @@ function nativeSend(event) {
   nativeQueue = nativeQueue.then(async () => {
     if (!nativeActive || source !== nativeStream || source?.readyState !== EventSource.OPEN) return;
     const response = await fetch("./native/input", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({session, event})});
+      body: JSON.stringify({session: nativeSession, event})});
     if (!response.ok) throw new Error((await response.text()).trim());
   }).catch(error => {
     if (source === nativeStream) $("native-status").textContent = error.message;
@@ -88,7 +89,8 @@ function showNativeTerminal() {
     }
     stream?.close();
     $("access-mode").textContent = "Local terminal";
-    $("help-button").hidden = true;
+    $("native-toolbar").hidden = false;
+    $("reconnect").hidden = true;
     document.querySelector(".workspaces").hidden = true;
     document.querySelector("main").hidden = true;
     drawShortcutGuide();
@@ -97,7 +99,8 @@ function showNativeTerminal() {
   nativeStream?.close();
   const {columns, lines} = nativeSize();
   lastRequestedSize = {columns, lines};
-  const source = new EventSource("./native/events?" + new URLSearchParams({session, columns, lines}));
+  nativeSession = makeSessionID();
+  const source = new EventSource("./native/events?" + new URLSearchParams({session: nativeSession, columns, lines}));
   nativeStream = source;
   $("native-reopen").hidden = true;
   $("native-status").textContent = "Opening terminal…";
@@ -127,9 +130,7 @@ function returnToWeb() {
   nativeActive = false;
   nativeStream?.close();
   nativeStream = null;
-  $("shortcut-mode").value = "web";
-  try { sessionStorage.removeItem("katui-shortcuts"); } catch {}
-  $("help-button").hidden = false;
+  $("native-toolbar").hidden = true;
   describeAccessMode();
   $("native-terminal").hidden = true;
   $("native-touch").hidden = true;
@@ -143,14 +144,16 @@ function returnToWeb() {
 }
 
 function updateNativeAvailability(enabled) {
-  $("shortcut-setting").hidden = !enabled;
-  if (!enabled || restoredNativePreference) return;
-  restoredNativePreference = true;
+  const theme = $("theme");
+  const option = theme.querySelector('[value="terminal"]');
+  option.disabled = option.hidden = !enabled;
+  if (!enabled || restoredNativeTheme) return;
+  restoredNativeTheme = true;
   try {
-    if (sessionStorage.getItem("katui-shortcuts") === "native") {
-      $("shortcut-mode").value = "native";
-      // Finish handling the initial Web frame before replacing its stream.
-      queueMicrotask(showNativeTerminal);
+    if (localStorage.getItem("katui-theme") === "terminal") {
+      theme.value = "terminal";
+      // Let the initial Web monitoring handler finish before switching streams.
+      queueMicrotask(theme.onchange);
     }
   } catch {}
 }
@@ -168,19 +171,11 @@ function pointerEvent(event, mouse) {
   const bounds = $("native-canvas").getBoundingClientRect();
   const x = Math.floor((event.clientX - bounds.left) / bounds.width * frameSize.width / frameSize.cell);
   const y = Math.floor((event.clientY - bounds.top) / bounds.height * frameSize.height / lineHeight);
-  nativeSend({kind: "mouse", x, y, mouse});
+  nativeSend({kind: "mouse", x: Math.max(0, x), y: Math.max(0, y), mouse, shift: event.shiftKey});
 }
 
 function initNativeTerminal() {
   const canvas = $("native-canvas");
-  const mode = $("shortcut-mode");
-  mode.onchange = () => {
-    if (mode.value === "native") {
-      try { sessionStorage.setItem("katui-shortcuts", "native"); } catch {}
-      showNativeTerminal();
-    } else returnToWeb();
-  };
-  $("native-back").onclick = returnToWeb;
   $("native-reopen").onclick = showNativeTerminal;
   $("native-copy").onclick = () => navigator.clipboard?.writeText(nativeClipboard);
   $("native-type").onclick = () => {
@@ -211,13 +206,30 @@ function initNativeTerminal() {
     event.preventDefault();
     nativeSend({kind: "text", text: event.clipboardData.getData("text/plain").slice(0, 4096)});
   };
+  let cellPosition;
   canvas.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary) return;
     canvas.focus();
-    if (event.button === 0) pointerEvent(event, 1);
+    canvas.setPointerCapture(event.pointerId);
+    cellPosition = "";
+    pointerEvent(event, 1);
   };
-  canvas.onpointerup = event => { if (event.button === 0) pointerEvent(event, 0); };
+  canvas.onpointermove = event => {
+    if (!canvas.hasPointerCapture(event.pointerId) || !frameSize) return;
+    const bounds = canvas.getBoundingClientRect();
+    const position = Math.floor((event.clientX - bounds.left) / frameSize.cell) + ":" +
+      Math.floor((event.clientY - bounds.top) / lineHeight);
+    if (position === cellPosition) return;
+    cellPosition = position;
+    pointerEvent(event, 1);
+  };
+  const releasePointer = event => {
+    if (canvas.hasPointerCapture(event.pointerId)) pointerEvent(event, 0);
+  };
+  canvas.onpointerup = releasePointer;
+  canvas.onpointercancel = releasePointer;
   canvas.addEventListener("wheel", event => {
-    if (event.shiftKey || event.ctrlKey) return;
+    if (event.shiftKey || event.ctrlKey || !event.deltaY) return;
     event.preventDefault();
     pointerEvent(event, event.deltaY < 0 ? 2 : 3);
   }, {passive: false});

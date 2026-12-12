@@ -2,7 +2,10 @@
 
 const $ = id => document.getElementById(id);
 const workspaces = ["topics", "groups", "messages", "clusters", "acls", "scram"];
-const session = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+function makeSessionID() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+const session = makeSessionID();
 let workspace = "topics";
 let catalog = [];
 let selectedTopic = "";

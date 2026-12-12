@@ -231,7 +231,11 @@ func (s *terminalScreen) accept(ctx context.Context, input <-chan webui.Terminal
 					button = tcell.WheelDown
 				}
 				if event.X >= 0 && event.Y >= 0 {
-					s.PostEventWait(tcell.NewEventMouse(event.X, event.Y, button, 0))
+					var modifiers tcell.ModMask
+					if event.Shift {
+						modifiers = tcell.ModShift
+					}
+					s.PostEventWait(tcell.NewEventMouse(event.X, event.Y, button, modifiers))
 				}
 			case "resize":
 				ui.post(func() {

@@ -25,21 +25,17 @@
       <button id="reconnect" type="button" hidden>Reconnect</button>
       <button id="help-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="Shift+/" aria-label="Keyboard shortcuts">Help</button>
       <label class="theme-picker">Theme
-        <select id="theme"><option value="midnight">Midnight</option><option value="daylight">Daylight</option><option value="amber">Amber</option><option value="tui">TUI</option></select>
+        <select id="theme"><option value="midnight">Midnight</option><option value="daylight">Daylight</option><option value="amber">Amber</option><option value="tui">Compact</option><option value="terminal" disabled hidden>TUI</option></select>
       </label>
-      <label id="shortcut-setting" class="theme-picker" hidden>Shortcuts
-        <select id="shortcut-mode"><option value="web">Web</option><option value="native">Terminal client</option></select>
-      </label>
+      <div class="native-tools" id="native-toolbar" hidden>
+        <button id="native-reopen" type="button" hidden>Reconnect TUI</button>
+        <button id="native-copy" type="button" hidden>Copy selection</button>
+        <button id="native-type" type="button" aria-expanded="false">Type</button>
+        <span id="native-status" class="screen-reader" role="status"></span>
+      </div>
     </div>
   </header>
-  <section id="native-terminal" aria-label="Local terminal client" hidden>
-    <div class="native-tools">
-      <button id="native-back" type="button">Return to Web</button>
-      <button id="native-reopen" type="button" hidden>Open terminal</button>
-      <button id="native-copy" type="button" hidden>Copy from terminal</button>
-      <button id="native-type" type="button" aria-expanded="false">Type on screen</button>
-      <span id="native-status" role="status"></span>
-    </div>
+  <section id="native-terminal" aria-label="Katui TUI workspace" hidden>
     <div class="native-tools" id="native-touch" hidden>
       <label>Terminal input <input id="native-text-input" type="text" spellcheck="false" autocomplete="off"></label>
       <button data-terminal-key="Escape" type="button">Esc</button>

@@ -55,6 +55,18 @@ func TestBrowserTerminalUsesNativeSearchAndHelp(t *testing.T) {
 	see(func(text string, _ webui.TerminalFrame) bool {
 		return strings.Contains(text, "orders") && strings.Contains(text, "shipments")
 	})
+	click := func(x, y int) {
+		input <- webui.TerminalInput{Kind: "mouse", Mouse: 1, X: x, Y: y}
+		input <- webui.TerminalInput{Kind: "mouse", X: x, Y: y}
+	}
+	click(12, 1)
+	see(func(text string, _ webui.TerminalFrame) bool {
+		return strings.Contains(text, " groups ") && strings.Contains(text, "Open group")
+	})
+	click(3, 1)
+	see(func(text string, _ webui.TerminalFrame) bool {
+		return strings.Contains(text, " topics ") && strings.Contains(text, "orders")
+	})
 	input <- webui.TerminalInput{Kind: "key", Key: "/"}
 	see(func(_ string, frame webui.TerminalFrame) bool { return frame.Cursor != nil })
 	input <- webui.TerminalInput{Kind: "key", Key: "o"}

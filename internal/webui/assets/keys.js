@@ -290,16 +290,24 @@ function initKeyboard() {
     guide.textContent = [...items, "Esc Close", "Tab Focus"].join("  ·  ");
     $(id).querySelector(".pane-head").after(guide);
   }
-  $("help-button").onclick = toggleShortcuts;
+  $("help-button").onclick = () => {
+    if (nativeActive) nativeSend({kind: "key", key: "p", ctrl: true});
+    else toggleShortcuts();
+  };
   const theme = $("theme");
   const readTheme = () => {
     try { return localStorage.getItem("katui-theme") || (localStorage.getItem("katui-layout") === "console" ? "tui" : "midnight"); }
     catch { return "midnight"; }
   };
   const stored = readTheme();
-  if ([...theme.options].some(option => option.value === stored)) theme.value = stored;
+  if ([...theme.options].some(option => !option.disabled && option.value === stored)) theme.value = stored;
   const applyTheme = () => {
     document.documentElement.dataset.theme = theme.value;
+    if (theme.value === "terminal") {
+      showNativeTerminal();
+      return;
+    }
+    if (nativeActive) returnToWeb();
     drawShortcutGuide();
     drawTopicDetails();
     drawGroupDetails();
@@ -307,7 +315,7 @@ function initKeyboard() {
   theme.onchange = () => {
     try { localStorage.setItem("katui-theme", theme.value); } catch {}
     applyTheme();
-    $(workspace + "-tab").focus({preventScroll: true});
+    if (!nativeActive) $(workspace + "-tab").focus({preventScroll: true});
   };
   applyTheme();
 }

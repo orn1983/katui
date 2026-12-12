@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package katui.demo;
+
+message Shipment {
+  string order_id = 1;
+  string status = 2;
+  uint32 packages = 3;
+  Location destination = 4;
+  repeated string checkpoints = 5;
+}
+
+message Location {
+  string country = 1;
+  string city = 2;
+}

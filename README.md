@@ -301,3 +301,32 @@ only the needed Kafka Describe/Read permissions. Disable ingress response
 buffering for `/events` and allow long-lived requests (the server sends a heartbeat
 every 15 seconds). `/healthz` is liveness; `/readyz` requires successful Kafka
 metadata.
+
+### Try the web preview with demo data
+
+Run the disposable Kafka broker in one terminal:
+
+```sh
+go run ./internal/webdemo
+```
+
+In another terminal, build and start the preview:
+
+```sh
+make web
+./bin/katui-web -b 127.0.0.1:19092 --enable-native-tui
+```
+
+Open `http://127.0.0.1:8080`. Select a topic, choose **Open Messages** and
+**Start tail**, then select a record.
+
+- **demo.orders** has nested JSON across two partitions. Try JSON Tree.
+- **demo.warehouse.csv** has depot inventory snapshots. Try CSV Table or CSV Pivot.
+- **demo.shipments.protobuf** has encoded shipments and message type headers.
+  Choose **Protobuf Tree**, open **Schema…**, load
+  [shipment.proto](internal/webdemo/shipment.proto), and keep the message
+  type on Auto.
+- **demo-fulfillment** and **demo-analytics** in Consumer Groups have
+  different committed offsets for checking lag.
+
+The broker listens on loopback and resets its data when restarted.

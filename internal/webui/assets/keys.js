@@ -357,19 +357,31 @@ function showKeyboardReference() {
 
 function drawShortcutGuide() {
   const guide = $("key-guide");
-  guide.hidden = nativeActive || !$("tui-shortcuts").checked || document.documentElement.dataset.theme !== "tui";
+  guide.hidden = nativeActive;
   if (guide.hidden) return;
+  const tuiKeys = $("tui-shortcuts").checked;
+  const compact = document.documentElement.dataset.theme === "tui";
   const content = document.createDocumentFragment();
-  for (const [key, label] of [["← / →", "Tabs"], ["↑ ↓ / j k", "Move"], ["PgUp / PgDn", "Page"],
-    ["Home / End", "First / last"], ["Enter", "Open"], ["Tab / Shift+Tab", "Focus"]]) {
-    content.append(keyHint(key, label));
+  const search = workspace === "messages" ? "Search records" : "Search";
+  const commands = [action("/", search, () => filterForWorkspace()?.focus())];
+  if (tuiKeys) {
+    const primaryKeys = {topics: "ch", groups: "a", messages: "cm", clusters: "c", acls: "r", scram: "r"};
+    commands.push(...shortcutCommands().filter(command => command.key !== "/" &&
+      (compact || primaryKeys[workspace].includes(command.key))));
   }
-  for (const command of [...shortcutCommands(), action("?", "Help", toggleShortcuts)]) {
+  for (const command of commands) {
     const button = document.createElement("button");
     button.type = "button";
     button.append(keyHint(keyName(command.key), command.label));
     button.onclick = command.run;
     content.append(button);
+  }
+  content.append(keyHint(tuiKeys ? "↑ ↓ / j k" : "↑ ↓", "Move"));
+  if (compact) {
+    for (const [key, label] of [["← / →", "Tabs"], ["PgUp / PgDn", "Page"],
+      ["Home / End", "First / last"], ["Enter", "Open"], ["Tab / Shift+Tab", "Focus"]]) {
+      content.append(keyHint(key, label));
+    }
   }
   guide.replaceChildren(content);
 }
@@ -404,6 +416,11 @@ function initKeyboard() {
   try { shortcuts.checked = localStorage.getItem("katui-tui-shortcuts") !== "off"; } catch {}
   const updateShortcuts = () => {
     document.documentElement.dataset.tuiShortcuts = shortcuts.checked ? "on" : "off";
+    for (const [index, name] of workspaces.entries()) {
+      const tab = $(name + "-tab");
+      if (shortcuts.checked) tab.setAttribute("aria-keyshortcuts", String(index + 1));
+      else tab.removeAttribute("aria-keyshortcuts");
+    }
     if (nativeActive) sendShortcutPreference();
     drawShortcutGuide();
   };

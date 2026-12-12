@@ -228,8 +228,10 @@ cluster, Kafka ACLs, or SCRAM credential metadata. Press `?` or choose **Help** 
 workspace’s commands. From Help & Commands, press another question mark or
 choose **Keyboard shortcuts** for the reference. **TUI shortcuts** is a separate
 checkbox. Turn it on for console bindings such as numbered tabs, j/k, and Alt
-shortcuts in forms. Slash search, arrow navigation, and Help work either way. Topics shows replica health, partition offsets, replica
-sizes, and incoming rates. Consumer Groups shows committed and log-end offsets,
+shortcuts in forms. The Web themes show slash search, arrow navigation, and Help
+either way. Enable TUI shortcuts to show numbers on the workspace tabs and
+context-specific keys below them. Topics shows replica health, partition
+offsets, replica sizes, and incoming rates. Consumer Groups shows committed and log-end offsets,
 lag, owner, consumption rates, and catch-up estimates. Browser rate charts show
 five minutes of timestamped history for a watched partition. Hover over the plot
 or focus it and use the left and right arrows to inspect a sample. Opening a

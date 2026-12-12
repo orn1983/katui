@@ -10,8 +10,7 @@
   --text: #152d3b;
   --muted: #435d6b;
   --accent: #075780;
-  --selected: #cee5f3;
-  --selected-text: #073754;
+  --selected: #d9e9f5;
   --control: #f3f7fa;
   --hover: #eaf3f9;
   --payload-text: #123f51;
@@ -27,8 +26,7 @@
   --text: #f9eaca;
   --muted: #cbb587;
   --accent: #ffd572;
-  --selected: #49360f;
-  --selected-text: #fff1ce;
+  --selected: #3e2e19;
   --control: #34280f;
   --hover: #3b2d14;
   --payload-text: #ffe7ab;
@@ -44,8 +42,7 @@
   --text: #f1f2f3;
   --muted: #b6babc;
   --accent: #89d3f8;
-  --selected: #89d3f8;
-  --selected-text: #050d10;
+  --selected: #1b3140;
   --control: #0f171c;
   --hover: #152631;
   --payload-text: #e7f4fc;
@@ -60,15 +57,14 @@
 [data-theme="tui"] .badge { border-radius: 0; }
 [data-theme="tui"] .workspaces { border: 0; padding: .2rem .65rem; gap: .15rem; }
 [data-theme="tui"] .workspaces button { border: 0; min-height: 1.8rem; padding: .15rem .38rem; }
-[data-theme="tui"] .workspaces button[aria-selected="true"] { background: var(--selected); color: var(--selected-text); font-weight: 700; }
+[data-theme="tui"] .workspaces button[aria-selected="true"] { background: var(--accent); color: #050d10; font-weight: 700; }
 [data-theme="tui"] kbd { background: #352b14; color: #ffe191; border: 0; padding: .08em .2em; }
 [data-theme="tui"] :is(.pane, dialog, button, select, input, textarea, kbd) { border-radius: 0; }
 [data-theme="tui"] .pane { border: 3px double var(--line); }
 [data-theme="tui"] .pane-head { color: var(--accent); }
 [data-theme="tui"] .pane-head h2 { font: inherit; color: inherit; }
 [data-theme="tui"] :is(.split, .work) { gap: .45rem; }
-[data-theme="tui"] button[data-row]:focus-visible { outline-offset: -2px; outline-width: 1px; }
-[data-theme="tui"] button[data-row][aria-current="true"] :is(.critical,.degraded) { color: var(--selected-text); }
+[data-theme="tui"] button[data-row]:focus-visible { outline-width: 1px; }
 #key-guide { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .75rem; padding: .3rem clamp(.65rem, 2vw, 1.3rem); border-bottom: 1px solid var(--line); color: var(--muted); font-size: .84rem; }
 #key-guide button { padding: .08rem 0; border: 0; background: transparent; color: var(--text); white-space: nowrap; }
 #key-guide button:hover { color: var(--accent); }

@@ -6,8 +6,7 @@
   --text: #ecf4fb;
   --muted: #a5b9cc;
   --accent: #8fd5ff;
-  --selected: #1a3e57;
-  --selected-text: #e1f6ff;
+  --selected: #22384c;
   --control: #152737;
   --hover: #172e41;
   --payload-text: #c9edff;
@@ -67,12 +66,12 @@ th:first-child, .text-cell, .error-cell { text-align: left; }
 .inventory .metrics-scroll { max-height: 65vh; }
 .cluster-picker { display: grid; gap: .25rem; padding: .55rem .8rem; }
 .cluster-picker button { text-align: left; overflow-wrap: anywhere; }
-.cluster-picker button[aria-current="true"] { background: var(--selected); color: var(--selected-text); }
+.cluster-picker button[aria-current="true"] { background: var(--selected); }
 .cluster-picker button .muted { color: inherit; }
 .masthead > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .header-actions { flex: 0 0 auto; max-width: min(100%, 25rem); }
 .inventory tbody button[data-row] { background: transparent; border-color: transparent; text-align: left; }
-.inventory tbody button[data-row][aria-current="true"] { background: var(--selected); color: var(--selected-text); }
+.inventory tbody tr:has(button[data-row][aria-current="true"]) { background: var(--selected); }
 .critical { color: var(--error); }
 .degraded, .error-cell { color: var(--warning); }
 .error-cell { white-space: normal; }
@@ -80,6 +79,7 @@ button, select, input, textarea { color: var(--text); background: var(--control)
 button:not(:disabled), select:not(:disabled) { cursor: pointer; }
 button:disabled, select:disabled { opacity: .5; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button[data-row]:focus-visible { outline-offset: -2px; }
 .search { color: var(--muted); display: grid; gap: .25rem; margin: .65rem .8rem; }
 .search input { min-width: 0; }
 #topics, #groups, #records, #payload { overflow: auto; overscroll-behavior: contain; scrollbar-color: var(--line) transparent; }
@@ -90,7 +90,7 @@ button:disabled, select:disabled { opacity: .5; }
 .topic-labels, #topics button { display: grid; grid-template-columns: minmax(0, 1fr) 5ch 7ch 8ch; }
 .topic-labels > :not(:first-child), #topics button > :not(:first-child) { text-align: right; }
 #topics button:hover, #groups button:hover, #records button:hover { background: var(--hover); }
-#topics button[aria-current="true"], #groups button[aria-current="true"], #records button[aria-current="true"] { background: var(--selected); color: var(--selected-text); box-shadow: inset .2rem 0 var(--accent); }
+#topics button[aria-current="true"], #groups button[aria-current="true"], #records button[aria-current="true"] { background: var(--selected); }
 .record-labels, #records button { display: grid; grid-template-columns: 4ch minmax(4rem, 1fr) minmax(0, 1.35fr) minmax(3rem, auto); gap: .5rem; padding: .4rem .8rem; font: .83rem/1.5 ui-monospace, monospace; }
 .topic-labels, .record-labels { color: var(--muted); border-bottom: 1px solid var(--line); }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -86,17 +86,16 @@ func (f *fixture) PrepareAdmin(context.Context, AdminDraft) (AdminReview, error)
 	}}, nil
 }
 
-func (f *fixture) Monitor(_ context.Context, _, groups []string) Observation {
+func (f *fixture) Monitor(context.Context, []string, []string) Observation {
 	topics := []Topic{{Name: "orders", Partitions: []int32{0, 1}}}
 	if f.topicAdded.Load() {
 		topics = append(topics, Topic{Name: "events", Partitions: []int32{0}})
 	}
-	out := Observation{Topics: topics, Groups: []string{"fulfillment"}}
-	if len(groups) == 1 && groups[0] == "fulfillment" {
-		out.GroupDetails = map[string]Detail{"fulfillment": {Name: "fulfillment", State: "Empty",
-			Partitions: []Partition{{Topic: "orders", ID: 1, Commit: "9007199254740993", Lag: "12"}}}}
+	return Observation{
+		Topics: topics, Groups: []string{"fulfillment"},
+		GroupDetails: map[string]Detail{"fulfillment": {Name: "fulfillment", State: "Empty",
+			Partitions: []Partition{{Topic: "orders", ID: 1, Commit: "9007199254740993", Lag: "12"}}}},
 	}
-	return out
 }
 
 func (f *fixture) Read(ctx context.Context, options ReadOptions, _ <-chan bool, emit func(Update) bool) error {
@@ -153,7 +152,16 @@ func TestEventStreamPushesMetadataAndRecords(t *testing.T) {
 		}
 		t.Fatalf("did not receive %s: %v", want, scan.Err())
 	}
-	read("monitor", func(s string) bool { return strings.Contains(s, "orders") && strings.Contains(s, "fulfillment") })
+	read("monitor", func(s string) bool {
+		var update monitoring
+		if json.Unmarshal([]byte(s), &update) != nil || len(update.Topics) == 0 || len(update.Groups) == 0 {
+			return false
+		}
+		if update.Group != nil {
+			t.Fatalf("stream included details for an unselected group: %+v", update.Group)
+		}
+		return true
+	})
 	command, err := http.NewRequestWithContext(ctx, http.MethodPut, h.URL+"/reader",
 		strings.NewReader(`{"session":"`+id+`","id":1,"action":"start","options":{"topic":"orders","partitions":[1],"start":"recent","recent":"20","follow":true}}`))
 	if err != nil {

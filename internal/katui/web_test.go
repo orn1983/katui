@@ -3,6 +3,7 @@ package katui
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -104,21 +105,43 @@ func TestWebMonitorReportsGroupLagAndTopicOffsets(t *testing.T) {
 	var commits kadm.Offsets
 	commits.AddOffset("orders", 0, 0, -1)
 	seedTestGroup(t, ctx, b.admin, "fulfillment", commits)
+	seedTestGroup(t, ctx, b.admin, "analytics", commits)
 	web := &webBroker{broker: b}
-	first := web.Monitor(ctx, []string{"orders"}, []string{"fulfillment"})
-	if first.GroupsError != nil || len(first.Groups) != 1 || len(first.GroupDetails["fulfillment"].Partitions) != 1 {
-		t.Fatalf("groups = %+v; error = %v; details = %+v", first.Groups, first.GroupsError, first.GroupDetails)
+
+	first := web.Monitor(ctx, []string{"orders"}, nil)
+	if first.GroupsError != nil || len(first.Groups) != 2 || len(first.GroupDetails) != 2 {
+		t.Fatalf("startup should sample both groups: groups = %v, error = %v, details = %+v", first.Groups, first.GroupsError, first.GroupDetails)
 	}
-	partition := first.GroupDetails["fulfillment"].Partitions[0]
-	if partition.Commit != "0" || partition.End != "1" || partition.Lag != "1" {
-		t.Fatalf("unexpected group partition: %+v", partition)
+	for _, name := range []string{"fulfillment", "analytics"} {
+		rows := first.GroupDetails[name].Partitions
+		if len(rows) != 1 || rows[0].Commit != "0" || rows[0].End != "1" || rows[0].Lag != "1" {
+			t.Fatalf("unexpected %s snapshot: %+v", name, rows)
+		}
 	}
 	if rows := first.TopicDetails["orders"].Partitions; len(rows) != 1 || rows[0].Low != "0" || rows[0].End != "1" {
 		t.Fatalf("unexpected topic partitions: %+v", rows)
 	}
+
 	second := web.Monitor(ctx, []string{"orders"}, []string{"fulfillment"})
 	if rows := second.GroupDetails["fulfillment"].Partitions; len(rows) != 1 || rows[0].Rate == nil || *rows[0].Rate != 0 {
-		t.Fatalf("a known zero should appear after two samples: %+v", rows)
+		t.Fatalf("the selected group should have a new rate sample: %+v", rows)
+	}
+	analytics := second.GroupDetails["analytics"]
+	if !analytics.At.Equal(first.GroupDetails["analytics"].At) || len(analytics.Partitions[0].History) != 1 {
+		t.Fatalf("an unselected group should keep its cached sample until the next background poll: %+v", analytics)
+	}
+
+	// Make the background sample due without waiting on the wall clock.
+	web.groupDetails = maps.Clone(web.groupDetails)
+	analytics.At = time.Now().Add(-webGroupBackgroundInterval)
+	web.groupDetails["analytics"] = analytics
+	commits.AddOffset("orders", 0, 1, -1)
+	seedTestGroup(t, ctx, b.admin, "analytics", commits)
+
+	warmed := web.Monitor(ctx, nil, nil).GroupDetails["analytics"].Partitions
+	if len(warmed) != 1 || warmed[0].Lag != "0" || warmed[0].Rate == nil || *warmed[0].Rate <= 0 ||
+		len(warmed[0].History) != 2 {
+		t.Fatalf("the background sample should update the lag and warm the rate without a selection: %+v", warmed)
 	}
 }
 
@@ -153,7 +176,7 @@ func TestWebMonitorKeepsHistoryAcrossDroppedSamples(t *testing.T) {
 		}
 		next := make(map[observationKey]*measurement)
 		failed := start.Add(2 * time.Second)
-		b.preserveWebGaps(&out, next, []string{"orders"}, []string{"fulfillment"}, nil, failed)
+		b.preserveWebGaps(&out, next, []string{"orders"}, map[string]bool{"fulfillment": true}, nil, failed)
 		detail := out.TopicDetails["orders"]
 		if group != "" {
 			detail = out.GroupDetails[group]

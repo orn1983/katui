@@ -53,7 +53,7 @@ type Detail struct {
 	Error      string      `json:"error,omitempty"`
 }
 
-// Observation holds the catalog and only the details currently requested by streams.
+// Observation holds the catalog and cached details. Streams receive only their selections.
 type Observation struct {
 	Topics       []Topic
 	Groups       []string
@@ -172,7 +172,7 @@ func (s *server) watched() ([]string, []string) {
 	return slices.Compact(topics), slices.Compact(groups)
 }
 
-// All streams share one catalog sample and one request per watched resource.
+// All streams share the same sampler and its cached observations.
 func (s *server) observe(ctx context.Context, interval time.Duration) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()

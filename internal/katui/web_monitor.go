@@ -13,11 +13,14 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 )
 
+const webGroupBackgroundInterval = 15 * time.Second
+
 type webBroker struct {
 	*broker
 	store *payloadStore
-	// The server calls Monitor serially. Histories are kept while a detail is watched.
+	// The server calls Monitor serially. Published detail snapshots are immutable.
 	measurements map[observationKey]*measurement
+	groupDetails map[string]webui.Detail
 }
 
 func (b *webBroker) Monitor(ctx context.Context, watchTopics, watchGroups []string) webui.Observation {
@@ -30,6 +33,7 @@ func (b *webBroker) Monitor(ctx context.Context, watchTopics, watchGroups []stri
 		sizeError error
 	)
 	topicErrors := make(map[string]string)
+	groupPoll := make(map[string]bool)
 	var pending sync.WaitGroup
 	pending.Go(func() {
 		md, err := b.metadata(ctx)
@@ -79,22 +83,31 @@ func (b *webBroker) Monitor(ctx context.Context, watchTopics, watchGroups []stri
 	})
 	pending.Go(func() {
 		out.Groups, out.GroupsError = b.groupNames(ctx)
+		names := out.Groups
 		if out.GroupsError != nil {
-			return
+			names = sortedKeys(b.groupDetails)
 		}
-		near := make([]string, 0, len(watchGroups))
-		for _, name := range watchGroups {
-			if _, found := slices.BinarySearch(out.Groups, name); found {
-				near = append(near, name)
+		out.GroupDetails = make(map[string]webui.Detail, len(names))
+		var due []string
+		now := time.Now()
+		for _, name := range names {
+			previous, cached := b.groupDetails[name]
+			poll := !cached || !now.Before(previous.At.Add(webGroupBackgroundInterval)) || slices.Contains(watchGroups, name)
+			groupPoll[name] = poll
+			if poll {
+				due = append(due, name)
+			} else {
+				out.GroupDetails[name] = previous
 			}
 		}
-		groups = b.groupSnapshots(ctx, near)
+		if out.GroupsError == nil {
+			groups = b.groupSnapshots(ctx, due)
+		}
 	})
 	pending.Wait()
 
 	next := make(map[observationKey]*measurement)
 	out.TopicDetails = make(map[string]webui.Detail, len(topics))
-	out.GroupDetails = make(map[string]webui.Detail, len(groups))
 	for name, sample := range topics {
 		detail := webui.Detail{Name: name, At: sample.At, Error: sample.Error, Partitions: []webui.Partition{}}
 		if sizeError != nil && detail.Error == "" {
@@ -126,24 +139,32 @@ func (b *webBroker) Monitor(ctx context.Context, watchTopics, watchGroups []stri
 		}
 		out.GroupDetails[name] = detail
 	}
-	b.preserveWebGaps(&out, next, watchTopics, watchGroups, topicErrors, time.Now())
+	b.preserveWebGaps(&out, next, watchTopics, groupPoll, topicErrors, time.Now())
 	b.measurements = next
+	b.groupDetails = out.GroupDetails
 	return out
 }
 
-func (b *webBroker) preserveWebGaps(out *webui.Observation, next map[observationKey]*measurement, topics, groups []string, topicErrors map[string]string, at time.Time) {
+func (b *webBroker) preserveWebGaps(out *webui.Observation, next map[observationKey]*measurement, topics []string, groupPoll map[string]bool, topicErrors map[string]string, at time.Time) {
 	touchedTopics, touchedGroups := map[string]bool{}, map[string]bool{}
 	for key, m := range b.measurements {
 		if next[key] != nil {
 			continue
 		}
-		name, watched, details, touched := key.Topic, topics, out.TopicDetails, touchedTopics
+		name, details, touched := key.Topic, out.TopicDetails, touchedTopics
 		sampleErr := out.TopicsError
 		if key.group != "" {
-			name, watched, details, touched = key.group, groups, out.GroupDetails, touchedGroups
+			poll, listed := groupPoll[key.group]
+			if !listed {
+				continue
+			}
+			if !poll {
+				next[key] = m
+				continue
+			}
+			name, details, touched = key.group, out.GroupDetails, touchedGroups
 			sampleErr = out.GroupsError
-		}
-		if !slices.Contains(watched, name) {
+		} else if !slices.Contains(topics, name) {
 			continue
 		}
 		detail := details[name]

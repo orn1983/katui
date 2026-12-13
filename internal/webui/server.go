@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"reflect"
 	"strconv"
 	"sync"
 	"time"
@@ -215,9 +216,14 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var changed, selection <-chan struct{}
+	var last monitoring
 	pushMonitoring := func() bool {
 		var current monitoring
 		current, changed, selection = s.monitoring(active)
+		if reflect.DeepEqual(last, current) {
+			return true
+		}
+		last = current
 		return send("monitor", current)
 	}
 	if !pushMonitoring() {

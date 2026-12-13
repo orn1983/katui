@@ -216,141 +216,44 @@ To include broker integration tests, set `KATUI_TEST_BROKER` to a disposable Kaf
 
 ## Web preview
 
-`katui-web` provides a browser interface for topics, consumer groups, live
-records, and Kafka administration. It embeds its assets in the Go binary and
-starts in read-only mode.
-
-### Start katui-web
-
 ```sh
 make web
 ./bin/katui-web -b broker.example.net:9092 --client-config /path/to/client.json
 ```
 
-Open [the local Katui UI](http://127.0.0.1:8080). The Go process connects to
-Kafka from the machine running it, using the configured TLS and SASL settings.
+Open [Katui in your browser](http://127.0.0.1:8080). The Go process connects to
+Kafka from wherever `katui-web` is running. For a local demo, start
+`go run ./internal/webdemo` in another terminal and use `-b 127.0.0.1:19092`.
+The demo includes a [Protobuf schema](internal/webdemo/shipment.proto).
 
-![Midnight theme showing the topic list, the selected topic's partition table, and its incoming-rate chart.](docs/screenshots/web-topics.jpg)
+### Differences from the terminal client
 
-### Topics and consumer groups
+- **Write access.** Both browser layouts start read-only. Pass
+  `--enable-produce` for reviewed sends or `--enable-admin` for admin writes.
+- **Connections.** Web profiles and credentials live on the server. Pick a
+  saved profile with `--cluster`, or offer several with `--profiles-file`.
+- **Themes.** The Web layout has its own themes and an optional **TUI shortcuts**
+  checkbox. With `--enable-native-tui` on loopback, **Theme → TUI** opens the
+  terminal interface in a separate session. It includes the browser’s rate
+  chart and a **Type** button for the phone keyboard.
+- **Inspection.** The Web layout compares two previews and stores uploaded
+  Protobuf schemas for the active stream. Reconnect and start a new reader or
+  reload the schema as needed. Use the terminal interface for multi-record
+  comparison, saved per-topic inspector profiles, or inline Protobuf editing.
+  Web downloads retain up to 64 KiB per value by default. Use
+  `--payload-storage-mib` for larger values.
 
-**Topics** shows replica health, offsets, replica sizes, and incoming rates.
-**Consumer Groups** shows committed and log-end offsets, lag, owner,
-consumption rates, and catch-up estimates. Select a partition to see up to
-five minutes of rate history. Hover over the chart or focus it and use the
-left and right arrows to inspect a sample.
+For Kubernetes, bind with `--listen 0.0.0.0:8080` behind authenticated ingress.
+Mount Kafka credentials as Secrets, disable ingress buffering for
+`/events` and `/clusters/*/events`, and use one replica or session affinity.
+Use `/healthz` for liveness and `/readyz` for Kafka metadata readiness.
 
-<img src="docs/screenshots/web-groups-phone.jpg" alt="Consumer group details at phone width, with the partition rate chart and the committed, end, and lag columns." width="350">
+### Screenshots
 
-### Read and inspect records
+![Topics and partition history in the Midnight theme.](docs/screenshots/web-topics.jpg)
 
-Select a topic and choose **Open Messages**. **Start tail** follows one partition
-from its most recent 20 offsets. **Consume…** lets you choose multiple partitions,
-a start position, a match limit, and key and value filters. You can pause or
-resume, search buffered records, follow the newest match, and compare previews.
-Switching workspaces keeps the reader running.
+![A decoded Protobuf record in the Daylight theme.](docs/screenshots/web-messages.jpg)
 
-![Daylight theme showing a filtered live record list next to a decoded Protobuf shipment.](docs/screenshots/web-messages.jpg)
+<img src="docs/screenshots/web-groups-phone.jpg" alt="Consumer-group lag at phone width." width="350">
 
-The reader uses Katui’s fetcher without joining a group or committing offsets.
-Each tab receives monitoring and records on one server-sent event stream. The
-server shares a five-second sampler across tabs and samples details for watched
-topics and groups. If the stream disconnects, start a fresh reader after it
-reconnects.
-
-The inspector supports raw values, JSON trees, CSV tables and pivots, and
-Protobuf. Use **Schema…** to paste a schema, upload a descriptor set, or upload a
-root `.proto` with its imports. Protobuf supports raw and Confluent framing,
-type hints from Kafka headers, a fallback type, and a manual override. Reload
-the schema after the stream reconnects.
-
-The browser keeps the latest 200 previews and caps payload text at 8 KiB
-before formatting. Binary previews use base64. Full values up to 64 KiB
-are downloadable by default. Set `--payload-storage-mib` to allocate shared
-temporary disk space for larger values. Structured inspection accepts values
-up to 1 MiB and applies display limits to trees and tables. Starting a new
-reader or disconnecting the tab releases its retained values.
-
-### Themes and shortcuts
-
-**Theme** offers Midnight, Daylight, Amber, and Compact. All four show basic
-shortcut hints. Press `/` to search, use the arrow keys to navigate, and
-press `?` to open **Help & Commands**. Press `?` again in that dialog for
-the keyboard reference. Enable **TUI shortcuts** for context-specific commands
-and Alt shortcuts in forms. Use `j` and `k` to move through rows, or use the
-numbered tabs. `1` opens Topics, `2` Consumer Groups, `3` Messages, `4`
-Clusters, `5` ACLs, and `6` SCRAM Users. In Messages, use `i` to switch panes,
-`z` to zoom, and `m` to change the payload view. In the
-inspector, `/` finds text, `n` and `p` step through matches, `g` copies
-raw text, `.` copies the view, and `s` downloads the value. Switching between
-these four themes preserves the selection and reader.
-
-For the full-page terminal layout, start `katui-web` with
-`--enable-native-tui` on a direct loopback listener and choose **Theme → TUI**.
-It uses Katui’s terminal screens and mouse controls, with a browser chart
-under the partition details. On a phone, **Type** opens an input field and
-touch navigation keys. The TUI theme follows the same produce and admin flags
-as the Web interface. Opening it ends the Web reader and starts a separate
-terminal session.
-
-![Full-page TUI theme showing terminal shortcuts and topic partition details above the browser rate chart.](docs/screenshots/web-tui.jpg)
-
-### Connection profiles and write access
-
-Start from a saved TUI connection with `--cluster name`. To offer several
-connections in the browser, pass `--profiles-file /path/to/connections.json`
-with named profiles in the TUI connection format and select the initial
-`--cluster`. The **Clusters** tab switches the current browser tab to the
-chosen profile and ends its old reader. Each profile uses its own sampler and
-Kafka identity. The operator manages connection settings and credentials.
-
-With `--enable-produce`, select a topic and choose **Produce…** to draft,
-review, and send a record. You can choose a partition, key, and headers. For
-Protobuf, load a schema, choose a type, and enter the value as Protobuf JSON.
-
-With `--enable-admin`, you can review topic and group changes, ACL changes,
-and SCRAM credential changes before applying them. Kafka validates supported
-changes during review, and Katui checks the target again before applying.
-Entering SCRAM passwords requires a secure browser context and TLS to Kafka.
-Restrict ingress access for enabled write operations and give the Kafka
-identity only the permissions it needs.
-
-### Run in an internal pod
-
-Katui defaults to loopback and relies on authenticated ingress for access
-control when exposed from a pod. Use `--listen 0.0.0.0:8080` behind ingress
-restricted to authorized users. All users can see what the configured Kafka
-identity can read. Mount the connection JSON and TLS credentials as Secrets
-and grant the identity only the Describe and Read permissions it needs for
-read-only use.
-
-Disable ingress buffering for event streams such as `/events` and
-`/clusters/*/events` and allow long-lived requests. Katui sends a heartbeat
-every 15 seconds. Run one replica or enable session affinity to route each
-tab’s stream and commands to the same pod. Restarting a pod clears active
-readers, schemas, retained payloads, and pending reviews. Use `/healthz` for
-liveness and `/readyz` to check Kafka metadata availability.
-
-### Try the web preview with demo data
-
-Start the disposable Kafka broker in its own terminal.
-
-```sh
-go run ./internal/webdemo
-```
-
-Build and start the preview in a second terminal.
-
-```sh
-make web
-./bin/katui-web -b 127.0.0.1:19092 --enable-native-tui --enable-produce
-```
-
-Open [the local Katui UI](http://127.0.0.1:8080) to explore the demo topics and groups.
-
-- **demo.orders** has nested JSON across two partitions. Select a record and choose **JSON tree**, or use **Produce…** to send your own example.
-- **demo.warehouse.csv** contains depot inventory snapshots. Try **CSV table** or **CSV pivot**.
-- **demo.shipments.protobuf** contains encoded shipments with message type headers. Choose **Protobuf tree**, open **Schema…**, load [shipment.proto](internal/webdemo/shipment.proto), and keep the type on **Auto**.
-- **demo-fulfillment** and **demo-analytics** in **Consumer Groups** have different committed offsets for checking lag.
-
-The demo broker listens on loopback and resets its data when restarted.
+![The full-page TUI theme with partition details and a browser rate chart.](docs/screenshots/web-tui.jpg)

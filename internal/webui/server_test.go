@@ -87,6 +87,7 @@ func (f *fixture) PrepareAdmin(context.Context, AdminDraft) (AdminReview, error)
 }
 
 func (f *fixture) Monitor(context.Context, []string, []string) Observation {
+	rate := 1.5
 	topics := []Topic{{Name: "orders", Partitions: []int32{0, 1}}}
 	if f.topicAdded.Load() {
 		topics = append(topics, Topic{Name: "events", Partitions: []int32{0}})
@@ -94,7 +95,7 @@ func (f *fixture) Monitor(context.Context, []string, []string) Observation {
 	return Observation{
 		Topics: topics, Groups: []string{"fulfillment"},
 		GroupDetails: map[string]Detail{"fulfillment": {Name: "fulfillment", State: "Empty",
-			Partitions: []Partition{{Topic: "orders", ID: 1, Commit: "9007199254740993", Lag: "12"}}}},
+			Partitions: []Partition{{Topic: "orders", ID: 1, Commit: "9007199254740993", Lag: "12", Rate: &rate}}}},
 	}
 }
 
@@ -112,6 +113,29 @@ func (f *fixture) Read(ctx context.Context, options ReadOptions, _ <-chan bool, 
 				return ctx.Err()
 			}
 		}
+	}
+}
+
+func TestGroupSummaryDistinguishesPartialTotalsFromMissingSamples(t *testing.T) {
+	rate, zero := 1.25, 0.0
+	partial := summarizeGroup(Detail{Partitions: []Partition{
+		{Lag: "9223372036854775807", Rate: &rate}, {Lag: "1", Rate: &zero}, {},
+	}})
+	if partial.Lag != "9223372036854775808" || !partial.LagPartial ||
+		partial.Rate == nil || *partial.Rate != 1.25 || !partial.RatePartial {
+		t.Fatalf("wrong partial totals: %+v", partial)
+	}
+	empty := summarizeGroup(Detail{Partitions: []Partition{{}}})
+	if empty.Lag != "" || empty.Rate != nil || empty.LagPartial || empty.RatePartial {
+		t.Fatalf("missing samples were counted: %+v", empty)
+	}
+	measured := summarizeGroup(Detail{Partitions: []Partition{{Lag: "0", Rate: &zero}}})
+	if measured.Lag != "0" || measured.Rate == nil || *measured.Rate != 0 || measured.LagPartial || measured.RatePartial {
+		t.Fatalf("measured zero became missing: %+v", measured)
+	}
+	failed := summarizeGroup(Detail{Error: "incomplete group response", Partitions: []Partition{{Lag: "4", Rate: &rate}}})
+	if !failed.LagPartial || !failed.RatePartial {
+		t.Fatalf("an incomplete response was presented as exact totals: %+v", failed)
 	}
 }
 
@@ -159,6 +183,10 @@ func TestEventStreamPushesMetadataAndRecords(t *testing.T) {
 		}
 		if update.Group != nil {
 			t.Fatalf("stream included details for an unselected group: %+v", update.Group)
+		}
+		group := update.GroupMetrics["fulfillment"]
+		if update.Groups[0] != "fulfillment" || group.Lag != "12" || group.Rate == nil || *group.Rate != 1.5 {
+			t.Fatalf("stream is missing cached group totals: %+v", group)
 		}
 		return true
 	})

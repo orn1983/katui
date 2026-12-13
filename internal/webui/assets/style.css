@@ -86,13 +86,17 @@ button[data-row]:focus-visible { outline-offset: -2px; }
 #topics, #groups { max-height: 66vh; }
 #records, #payload { max-height: 64vh; max-height: 64dvh; }
 #topics button, #groups button, #records button { display: grid; border: 0; border-radius: 0; width: 100%; text-align: left; background: transparent; }
-.topic-labels, #topics button, #groups button { gap: .4rem; padding: .45rem .8rem; font: .83rem/1.5 ui-monospace, monospace; }
+.topic-labels, .group-labels, #topics button, #groups button { gap: .4rem; padding: .45rem .8rem; font: .83rem/1.5 ui-monospace, monospace; }
 .topic-labels, #topics button { display: grid; grid-template-columns: minmax(0, 1fr) 5ch 7ch 8ch; }
-.topic-labels > :not(:first-child), #topics button > :not(:first-child) { text-align: right; }
+.group-labels, #groups button { display: grid; grid-template-columns: minmax(0, 1fr) 9ch 10ch; }
+.topic-labels > :not(:first-child), #topics button > :not(:first-child),
+.group-labels > :not(:first-child), #groups button > :not(:first-child) { text-align: right; }
+#groups .unknown-metric { color: var(--muted); }
+#groups .positive-lag { font-weight: 700; }
 #topics button:hover, #groups button:hover, #records button:hover { background: var(--hover); }
 #topics button[aria-current="true"], #groups button[aria-current="true"], #records button[aria-current="true"] { background: var(--selected); }
 .record-labels, #records button { display: grid; grid-template-columns: 4ch minmax(4rem, 1fr) minmax(0, 1.35fr) minmax(3rem, auto); gap: .5rem; padding: .4rem .8rem; font: .83rem/1.5 ui-monospace, monospace; }
-.topic-labels, .record-labels { color: var(--muted); border-bottom: 1px solid var(--line); }
+.topic-labels, .group-labels, .record-labels { color: var(--muted); border-bottom: 1px solid var(--line); }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .muted { color: var(--muted); margin: .65rem .8rem; }
 #topic-state:empty, #group-state:empty { display: none; }

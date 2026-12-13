@@ -3,6 +3,7 @@ package webui
 import (
 	"context"
 	"encoding/hex"
+	"math/big"
 	"net/http"
 	"reflect"
 	"slices"
@@ -63,11 +64,19 @@ type Observation struct {
 	GroupDetails map[string]Detail
 }
 
+type groupSummary struct {
+	Lag         string   `json:"lag,omitempty"`
+	LagPartial  bool     `json:"lag_partial,omitempty"`
+	Rate        *float64 `json:"rate,omitempty"`
+	RatePartial bool     `json:"rate_partial,omitempty"`
+}
+
 type catalog struct {
-	Topics     []Topic  `json:"topics"`
-	Groups     []string `json:"groups"`
-	TopicState string   `json:"topic_state"`
-	GroupState string   `json:"group_state"`
+	Topics       []Topic                 `json:"topics"`
+	Groups       []string                `json:"groups"`
+	GroupMetrics map[string]groupSummary `json:"group_metrics,omitempty"`
+	TopicState   string                  `json:"topic_state"`
+	GroupState   string                  `json:"group_state"`
 }
 
 type monitoring struct {
@@ -204,6 +213,15 @@ func (s *server) publish(next Observation) {
 	if current.Groups == nil {
 		current.Groups = []string{}
 	}
+	for _, name := range current.Groups {
+		summary := summarizeGroup(next.GroupDetails[name])
+		if summary.Lag != "" || summary.Rate != nil {
+			if current.GroupMetrics == nil {
+				current.GroupMetrics = make(map[string]groupSummary)
+			}
+			current.GroupMetrics[name] = summary
+		}
+	}
 	if !reflect.DeepEqual(s.catalog, current) ||
 		!reflect.DeepEqual(s.topicDetails, next.TopicDetails) ||
 		!reflect.DeepEqual(s.groupDetails, next.GroupDetails) {
@@ -212,6 +230,32 @@ func (s *server) publish(next Observation) {
 		close(s.changed)
 		s.changed = make(chan struct{})
 	}
+}
+
+func summarizeGroup(detail Detail) groupSummary {
+	var result groupSummary
+	var lag, value big.Int
+	var rate float64
+	knownLag, knownRate := 0, 0
+	for _, partition := range detail.Partitions {
+		if _, ok := value.SetString(partition.Lag, 10); ok {
+			lag.Add(&lag, &value)
+			knownLag++
+		}
+		if partition.Rate != nil {
+			rate += *partition.Rate
+			knownRate++
+		}
+	}
+	if knownLag != 0 {
+		result.Lag = lag.String()
+		result.LagPartial = detail.Error != "" || knownLag != len(detail.Partitions)
+	}
+	if knownRate != 0 {
+		result.Rate = &rate
+		result.RatePartial = detail.Error != "" || knownRate != len(detail.Partitions)
+	}
+	return result
 }
 
 func (s *server) monitoring(active *watch) (monitoring, <-chan struct{}, <-chan struct{}) {

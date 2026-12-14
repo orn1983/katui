@@ -55,7 +55,7 @@ type Update struct {
 }
 
 type Backend interface {
-	Monitor(context.Context, []string, []string) Observation
+	Monitor(context.Context, MonitorRequest) Observation
 	Read(context.Context, ReadOptions, <-chan bool, func(Update) bool) error
 	Inventory(context.Context, string) (Inventory, error)
 	PrepareProduce(context.Context, Draft, Schema) (ProduceReview, error)
@@ -81,6 +81,9 @@ type server struct {
 	catalog                    catalog
 	topicDetails, groupDetails map[string]Detail
 	watches                    map[string]*watch
+	wake                       chan struct{}
+	resetHistory               bool
+	refresh                    bool
 	changed                    chan struct{}
 	streams                    chan struct{}
 	terminals                  map[string]*terminalSession
@@ -90,7 +93,7 @@ func newServer(ctx context.Context, backend Backend, interval time.Duration, fea
 	s := &server{
 		backend: backend, features: features, catalog: catalog{Topics: []Topic{}, Groups: []string{}, TopicState: "connecting", GroupState: "connecting"},
 		watches: make(map[string]*watch), changed: make(chan struct{}), streams: make(chan struct{}, 16),
-		terminals: make(map[string]*terminalSession),
+		terminals: make(map[string]*terminalSession), wake: make(chan struct{}, 1),
 	}
 	go s.observe(ctx, interval)
 	return s

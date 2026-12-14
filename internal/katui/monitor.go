@@ -8,11 +8,12 @@ import (
 	"slices"
 	"time"
 
+	"github.com/orn1983/katui/internal/sampling"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 )
 
-const topicMetadataInterval = 30 * time.Second
+const topicMetadataInterval = sampling.Metadata
 
 type isrSummary struct {
 	inSync, assigned, degraded int
@@ -356,13 +357,13 @@ func (u *ui) poll() {
 				}, err
 			})
 		}
-		u.pollGroupList(max(15*time.Second, u.b.interval))
+		u.pollGroupList(max(sampling.BackgroundGroups, u.b.interval))
 		return
 	}
 	if loc.group == "" {
-		interval := max(5*time.Second, u.b.interval)
+		interval := max(sampling.Interval, u.b.interval)
 		if loc.kind == "picker" {
-			interval = max(15*time.Second, u.b.interval)
+			interval = max(sampling.BackgroundGroups, u.b.interval)
 		}
 		u.pollGroupList(interval)
 	}

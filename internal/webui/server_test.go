@@ -86,7 +86,7 @@ func (f *fixture) PrepareAdmin(context.Context, AdminDraft) (AdminReview, error)
 	}}, nil
 }
 
-func (f *fixture) Monitor(context.Context, []string, []string) Observation {
+func (f *fixture) Monitor(context.Context, MonitorRequest) Observation {
 	rate := 1.5
 	topics := []Topic{{Name: "orders", Partitions: []int32{0, 1}}}
 	if f.topicAdded.Load() {
@@ -339,7 +339,7 @@ type clusterFixture struct {
 	topic string
 }
 
-func (f *clusterFixture) Monitor(context.Context, []string, []string) Observation {
+func (f *clusterFixture) Monitor(context.Context, MonitorRequest) Observation {
 	return Observation{Topics: []Topic{{Name: f.topic, Partitions: []int32{0}}}}
 }
 

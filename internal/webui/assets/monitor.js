@@ -11,12 +11,13 @@ const compactMetricFormat = new Intl.NumberFormat(undefined, {notation: "compact
 
 function watchDetails() {
   const source = stream;
+  const body = JSON.stringify({session, workspace, topic: selectedTopic, group: selectedGroup});
   watchPending = watchPending.then(async () => {
-    if (source !== stream || source.readyState !== EventSource.OPEN) return;
+    if (source !== stream || source?.readyState !== EventSource.OPEN) return;
     const response = await fetch("./watch", {
       method: "PUT",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({session, topic: selectedTopic, group: selectedGroup}),
+      body,
     });
     if (!response.ok) throw new Error("Could not watch the selection.");
   }).catch(() => {
@@ -130,6 +131,11 @@ function drawPartitionSample(kind, detail) {
       new Date(detail.sampled_at).toLocaleTimeString()].filter(Boolean).join(" · ");
   const statusBox = $(kind + "-sample-state");
   if (statusBox.textContent !== status) statusBox.textContent = status;
+  if (!detail) {
+    // Keep the partition choice while the topic is off-screen between polls.
+    updateRateChart(kind, "");
+    return;
+  }
   const select = $(kind + "-chart-partition");
   if (partitions.length !== select.length || partitions.some((p, i) => select.options[i].value !== partitionKey(p))) {
     const previous = select.value;

@@ -165,6 +165,12 @@ func (s *server) applyAdmin(w http.ResponseWriter, r *http.Request) {
 	active.admin = nil
 	s.mu.Unlock()
 	result := review.Apply(r.Context(), req.Password)
+	if result.Accepted {
+		// Pick up catalog changes on the next tick instead of waiting up to 30s.
+		s.mu.Lock()
+		s.refresh = true
+		s.mu.Unlock()
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(result)
 }

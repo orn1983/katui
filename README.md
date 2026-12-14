@@ -226,6 +226,13 @@ Kafka from wherever `katui-web` is running. For a local demo, start
 `go run ./internal/webdemo` in another terminal and use `-b 127.0.0.1:19092`.
 The demo includes a [Protobuf schema](internal/webdemo/shipment.proto).
 
+Tabs on the same cluster share a sampler. It checks selected topics and opened
+consumer groups every 5 seconds. Opened groups keep updating when you switch
+views. The full group list refreshes every 5 seconds in Consumer Groups and
+every 15 seconds in Topics. Metadata and disk sizes refresh every 30 seconds.
+When the last tab disconnects, Katui clears rate history and only checks
+metadata for readiness.
+
 ### Differences from the terminal client
 
 - **Write access.** Both browser layouts start read-only. Pass

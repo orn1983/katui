@@ -5,7 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"time"
+
+	"github.com/orn1983/katui/internal/sampling"
 )
 
 // Cluster is a connection opened by the operator. Browser requests select a
@@ -33,7 +34,7 @@ func clusterRoutes(ctx context.Context, features Features, clusters []Cluster) h
 		links[i] = profileLink{Name: cluster.Name, URL: address}
 	}
 	for i, cluster := range clusters {
-		server := newServer(ctx, cluster.Backend, 5*time.Second, features)
+		server := newServer(ctx, cluster.Backend, sampling.Interval, features)
 		server.streams = streams
 		server.profiles = append([]profileLink(nil), links...)
 		server.profiles[i].Active = true

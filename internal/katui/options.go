@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/orn1983/katui/internal/sampling"
 )
 
 type options struct {
@@ -63,10 +65,10 @@ func arguments(args []string, stderr io.Writer) (options, error) {
 		flags.IntVar(&o.partition, name, -1, "partition (requires group or topic)")
 	}
 	for _, name := range []string{"i", "interval"} {
-		flags.Float64Var(&interval, name, 5, "monitoring interval in seconds")
+		flags.Float64Var(&interval, name, sampling.Interval.Seconds(), "monitoring interval in seconds")
 	}
 	flags.Float64Var(&timeout, "timeout", 20, "request timeout in seconds")
-	flags.Float64Var(&size, "size-interval", 30, "disk sampling interval in seconds")
+	flags.Float64Var(&size, "size-interval", sampling.Disk.Seconds(), "disk sampling interval in seconds")
 	flags.IntVar(&inputMiB, "structured-input-mib", defaultStructuredInput>>20, "initial fullscreen structured input budget in MiB")
 	flags.IntVar(&outputMiB, "rendered-output-mib", defaultRenderedOutput>>20, "initial fullscreen rendered output budget in MiB")
 	flags.Int64Var(&storageMiB, "payload-storage-mib", payloadQuota>>20, "temporary storage for complete payloads in MiB (0 disables spilling)")

@@ -3,7 +3,6 @@ package katui
 import (
 	"context"
 	"errors"
-	"maps"
 	"testing"
 	"time"
 
@@ -24,7 +23,7 @@ func TestWebBrokerReusesLiveKafkaReader(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	web := &webBroker{broker: b}
-	sample := web.Monitor(ctx, nil, nil)
+	sample := web.Monitor(ctx, webui.MonitorRequest{Idle: true, RefreshMetadata: true})
 	if sample.TopicsError != nil || len(sample.Topics) != 1 || sample.Topics[0].Name != "orders" || len(sample.Topics[0].Partitions) != 1 {
 		t.Fatalf("topics = %+v; error = %v", sample.Topics, sample.TopicsError)
 	}
@@ -108,7 +107,7 @@ func TestWebMonitorReportsGroupLagAndTopicOffsets(t *testing.T) {
 	seedTestGroup(t, ctx, b.admin, "analytics", commits)
 	web := &webBroker{broker: b}
 
-	first := web.Monitor(ctx, []string{"orders"}, nil)
+	first := web.Monitor(ctx, webui.MonitorRequest{Topics: []string{"orders"}, RefreshMetadata: true, RefreshGroups: true, RefreshSizes: true})
 	if first.GroupsError != nil || len(first.Groups) != 2 || len(first.GroupDetails) != 2 {
 		t.Fatalf("startup should sample both groups: groups = %v, error = %v, details = %+v", first.Groups, first.GroupsError, first.GroupDetails)
 	}
@@ -122,7 +121,10 @@ func TestWebMonitorReportsGroupLagAndTopicOffsets(t *testing.T) {
 		t.Fatalf("unexpected topic partitions: %+v", rows)
 	}
 
-	second := web.Monitor(ctx, []string{"orders"}, []string{"fulfillment"})
+	second := web.Monitor(ctx, webui.MonitorRequest{Topics: []string{"orders"}, Groups: map[string]bool{"fulfillment": true}})
+	if rows := second.TopicDetails["orders"].Partitions; len(rows) != 1 || rows[0].Rate == nil || rows[0].Bytes != first.TopicDetails["orders"].Partitions[0].Bytes {
+		t.Fatalf("lost topic sample or cached sizes between refreshes: %+v", rows)
+	}
 	if rows := second.GroupDetails["fulfillment"].Partitions; len(rows) != 1 || rows[0].Rate == nil || *rows[0].Rate != 0 {
 		t.Fatalf("the selected group should have a new rate sample: %+v", rows)
 	}
@@ -131,17 +133,21 @@ func TestWebMonitorReportsGroupLagAndTopicOffsets(t *testing.T) {
 		t.Fatalf("an unselected group should keep its cached sample until the next background poll: %+v", analytics)
 	}
 
-	// Make the background sample due without waiting on the wall clock.
-	web.groupDetails = maps.Clone(web.groupDetails)
-	analytics.At = time.Now().Add(-webGroupBackgroundInterval)
-	web.groupDetails["analytics"] = analytics
 	commits.AddOffset("orders", 0, 1, -1)
 	seedTestGroup(t, ctx, b.admin, "analytics", commits)
 
-	warmed := web.Monitor(ctx, nil, nil).GroupDetails["analytics"].Partitions
+	warmed := web.Monitor(ctx, webui.MonitorRequest{RefreshGroups: true}).GroupDetails["analytics"].Partitions
 	if len(warmed) != 1 || warmed[0].Lag != "0" || warmed[0].Rate == nil || *warmed[0].Rate <= 0 ||
 		len(warmed[0].History) != 2 {
 		t.Fatalf("the background sample should update the lag and warm the rate without a selection: %+v", warmed)
+	}
+	idle := web.Monitor(ctx, webui.MonitorRequest{Idle: true})
+	if len(idle.Topics) != 1 || len(idle.GroupDetails) != 0 || len(web.measurements) != 0 || len(web.diskSizes) != 0 {
+		t.Fatalf("idle sampler should retain only the topic catalog: %+v", idle)
+	}
+	resumed := web.Monitor(ctx, webui.MonitorRequest{RefreshGroups: true}).GroupDetails["analytics"].Partitions
+	if len(resumed) != 1 || resumed[0].Rate != nil || len(resumed[0].History) != 1 {
+		t.Fatalf("rates should restart after the last browser leaves: %+v", resumed)
 	}
 }
 

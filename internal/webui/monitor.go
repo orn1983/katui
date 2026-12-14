@@ -2,12 +2,15 @@ package webui
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"math/big"
 	"net/http"
 	"reflect"
 	"slices"
 	"time"
+
+	"github.com/orn1983/katui/internal/sampling"
 )
 
 type Topic struct {
@@ -89,14 +92,27 @@ type monitoring struct {
 	Group      *Detail `json:"group_detail,omitempty"`
 }
 
+// MonitorRequest combines all tabs on one cluster into a single batch.
+type MonitorRequest struct {
+	Topics          []string
+	Groups          map[string]bool
+	RefreshMetadata bool
+	RefreshGroups   bool
+	RefreshSizes    bool
+	Idle            bool
+}
+
 type watchRequest struct {
-	Session string `json:"session"`
-	Topic   string `json:"topic"`
-	Group   string `json:"group"`
+	Session   string `json:"session"`
+	Workspace string `json:"workspace"`
+	Topic     string `json:"topic"`
+	Group     string `json:"group"`
 }
 
 type watch struct {
 	topic, group string
+	workspace    string
+	opened       map[string]bool
 	changed      chan struct{}
 	reader       chan readerCommand
 	done         <-chan struct{}
@@ -123,12 +139,24 @@ func (s *server) watch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid monitor selection", http.StatusBadRequest)
 		return
 	}
+	switch req.Workspace {
+	case "":
+		req.Workspace = "topics"
+	case "topics", "groups", "messages", "clusters", "acls", "scram":
+	default:
+		http.Error(w, "invalid workspace", http.StatusBadRequest)
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	active := s.watches[req.Session]
 	if active == nil {
 		http.Error(w, "monitor stream unavailable", http.StatusConflict)
 		return
+	}
+	active.workspace = req.Workspace
+	if req.Group != "" && !active.opened[req.Group] && slices.Contains(s.catalog.Groups, req.Group) {
+		active.opened[req.Group] = true
 	}
 	if active.topic != req.Topic || active.group != req.Group {
 		active.topic, active.group = req.Topic, req.Group
@@ -139,13 +167,19 @@ func (s *server) watch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) register(ctx context.Context, id string) (*watch, func()) {
-	active := &watch{changed: make(chan struct{}), reader: make(chan readerCommand), done: ctx.Done()}
+	active := &watch{changed: make(chan struct{}), reader: make(chan readerCommand), done: ctx.Done(),
+		workspace: "topics", opened: make(map[string]bool)}
 	if id == "" {
-		return active, func() {}
+		// Anonymous event streams also count as viewers.
+		id = rand.Text()
 	}
 	s.mu.Lock()
 	if previous := s.watches[id]; previous != nil {
 		active.topic, active.group = previous.topic, previous.group
+		active.workspace, active.opened = previous.workspace, previous.opened
+	}
+	if len(s.watches) == 0 {
+		s.wakeObserver()
 	}
 	s.watches[id] = active
 	s.mu.Unlock()
@@ -154,45 +188,109 @@ func (s *server) register(ctx context.Context, id string) (*watch, func()) {
 		defer s.mu.Unlock()
 		if s.watches[id] == active {
 			delete(s.watches, id)
+			if len(s.watches) == 0 {
+				s.resetHistory = true
+				s.topicDetails, s.groupDetails = nil, nil
+				s.catalog.Groups, s.catalog.GroupMetrics, s.catalog.GroupState = []string{}, nil, "connecting"
+				s.wakeObserver()
+			}
 		}
 	}
 }
 
-func (s *server) watched() ([]string, []string) {
+func (s *server) wakeObserver() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+type schedule struct {
+	metadata, groups, sizes time.Time
+	topics                  []string
+	idle                    bool
+}
+
+func (s *server) watched(now time.Time, last *schedule) (MonitorRequest, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var topics, groups []string
-	for _, w := range s.watches {
-		if w.produce != nil && time.Now().After(w.produce.expires) {
+	// The snapshot below includes any registration that raced this tick.
+	select {
+	case <-s.wake:
+	default:
+	}
+	watches := s.watches
+	if s.resetHistory {
+		// Even a reconnect during a slow Kafka request must start a fresh series.
+		s.resetHistory = false
+		if len(watches) > 0 {
+			s.wakeObserver()
+		}
+		watches = nil
+	}
+	req := MonitorRequest{Idle: len(watches) == 0, Groups: make(map[string]bool)}
+	var topicsVisible, groupsVisible bool
+	for _, w := range watches {
+		if w.produce != nil && now.After(w.produce.expires) {
 			w.produce = nil
 		}
-		if w.admin != nil && time.Now().After(w.admin.expires) {
+		if w.admin != nil && now.After(w.admin.expires) {
 			w.admin = nil
 		}
-		if w.topic != "" {
-			topics = append(topics, w.topic)
+		switch w.workspace {
+		case "topics":
+			topicsVisible = true
+			if w.topic != "" {
+				req.Topics = append(req.Topics, w.topic)
+			}
+		case "groups":
+			groupsVisible = true
 		}
-		if w.group != "" {
-			groups = append(groups, w.group)
+		for name := range w.opened {
+			req.Groups[name] = true
 		}
 	}
-	slices.Sort(topics)
-	slices.Sort(groups)
-	return slices.Compact(topics), slices.Compact(groups)
+	slices.Sort(req.Topics)
+	req.Topics = slices.Compact(req.Topics)
+	req.RefreshMetadata = s.refresh || now.Sub(last.metadata) >= sampling.Metadata
+	req.RefreshGroups = groupsVisible || (topicsVisible && (s.refresh || now.Sub(last.groups) >= sampling.BackgroundGroups))
+	req.RefreshSizes = len(req.Topics) != 0 && (!slices.Equal(req.Topics, last.topics) || now.Sub(last.sizes) >= sampling.Disk)
+	s.refresh = false
+	if req.RefreshMetadata {
+		last.metadata = now
+	}
+	if req.RefreshGroups {
+		last.groups = now
+	} else if req.Idle {
+		last.groups = time.Time{}
+	}
+	if req.RefreshSizes {
+		last.sizes = now
+	}
+	run := req.RefreshMetadata || req.RefreshGroups || len(req.Topics) > 0 || len(req.Groups) > 0 ||
+		len(last.topics) > 0 || last.idle != req.Idle
+	last.topics, last.idle = req.Topics, req.Idle
+	return req, run
 }
 
 // All streams share the same sampler and its cached observations.
 func (s *server) observe(ctx context.Context, interval time.Duration) {
+	var last schedule
+	now := time.Now()
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for ctx.Err() == nil {
-		topics, groups := s.watched()
-		next := s.backend.Monitor(ctx, topics, groups)
-		s.publish(next)
+		req, run := s.watched(now, &last)
+		if run {
+			s.publish(s.backend.Monitor(ctx, req))
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case now = <-tick.C:
+		case <-s.wake:
+			now = time.Now()
+			tick.Reset(interval)
 		}
 	}
 }
@@ -200,12 +298,33 @@ func (s *server) observe(ctx context.Context, interval time.Duration) {
 func (s *server) publish(next Observation) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.resetHistory {
+		return // All viewers left while this sample was in flight.
+	}
 	current := catalog{Topics: next.Topics, Groups: next.Groups, TopicState: "ready", GroupState: "ready"}
 	if next.TopicsError != nil {
 		current.Topics, current.TopicState = s.catalog.Topics, "unavailable"
 	}
 	if next.GroupsError != nil {
 		current.Groups, current.GroupState = s.catalog.Groups, "unavailable"
+	} else if next.GroupDetails == nil && next.Groups == nil {
+		current.GroupState = "connecting"
+	} else if !slices.Equal(current.Groups, s.catalog.Groups) {
+		// Keep the watch set bounded by groups that still exist.
+		listed := make(map[string]bool, len(current.Groups))
+		for _, name := range current.Groups {
+			listed[name] = true
+		}
+		for _, w := range s.watches {
+			for name := range w.opened {
+				if !listed[name] {
+					delete(w.opened, name)
+				}
+			}
+			if listed[w.group] {
+				w.opened[w.group] = true
+			}
+		}
 	}
 	if current.Topics == nil {
 		current.Topics = []Topic{}

@@ -14,6 +14,7 @@ let stream;
 function showWorkspace(name) {
   if (workspace !== name) {
     workspace = name;
+    watchDetails();
     for (const workspaceName of workspaces) {
       const active = workspaceName === name;
       $(workspaceName + "-panel").hidden = !active;
@@ -110,7 +111,7 @@ function connect() {
     if (stream !== source) return;
     $("connection").textContent = "Connected";
     $("reconnect").hidden = true;
-    if (selectedTopic || selectedGroup) watchDetails();
+    watchDetails();
   };
   source.onerror = () => {
     if (stream !== source) return;

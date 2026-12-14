@@ -13,94 +13,126 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 )
 
-const webGroupBackgroundInterval = 15 * time.Second
-
 type webBroker struct {
 	*broker
 	store *payloadStore
 	// The server calls Monitor serially. Published detail snapshots are immutable.
 	measurements map[observationKey]*measurement
-	groupDetails map[string]webui.Detail
+	last         webui.Observation
+	catalog      kadm.TopicDetails
+	diskSizes    map[partKey]int64
+	sizeError    error
 }
 
-func (b *webBroker) Monitor(ctx context.Context, watchTopics, watchGroups []string) webui.Observation {
+func (b *webBroker) refreshTopics(ctx context.Context, out *webui.Observation) {
+	md, err := b.metadata(ctx)
+	out.TopicsError = err
+	if err != nil {
+		return
+	}
+	b.catalog = md
+	out.Topics = nil
+	for _, name := range md.Names() {
+		detail := md[name]
+		if detail.Err != nil {
+			continue
+		}
+		summary := summarizeTopicISR(detail)
+		out.Topics = append(out.Topics, webui.Topic{
+			Name: name, Partitions: detail.Partitions.Numbers(),
+			Internal: detail.IsInternal || strings.HasPrefix(name, "__"),
+			InSync:   summary.inSync, Replicas: summary.assigned, Affected: summary.degraded,
+			Complete: summary.complete, Critical: summary.critical,
+		})
+	}
+}
+
+func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui.Observation {
 	ctx, cancel := context.WithTimeout(ctx, b.timeout)
 	defer cancel()
+	out := b.last
+	if req.Idle {
+		// Keep metadata for /readyz, but never calculate rates across sessions.
+		out = webui.Observation{Topics: out.Topics, TopicsError: out.TopicsError}
+		if req.RefreshMetadata {
+			b.refreshTopics(ctx, &out)
+		}
+		b.measurements, b.diskSizes, b.sizeError = nil, nil, nil
+		b.last = out
+		return out
+	}
 	var (
-		out       webui.Observation
-		topics    map[string]topicSample
-		groups    map[string]groupSample
-		sizeError error
+		topics map[string]topicSample
+		groups map[string]groupSample
 	)
 	topicErrors := make(map[string]string)
 	groupPoll := make(map[string]bool)
 	var pending sync.WaitGroup
 	pending.Go(func() {
-		md, err := b.metadata(ctx)
-		out.TopicsError = err
-		if err != nil {
+		previous := b.catalog
+		if req.RefreshMetadata {
+			b.refreshTopics(ctx, &out)
+		}
+		if out.TopicsError != nil {
+			b.diskSizes, b.sizeError = nil, nil
 			return
 		}
-		for _, name := range md.Names() {
-			detail := md[name]
-			if detail.Err != nil {
+		md := make(kadm.TopicDetails, len(req.Topics))
+		refreshSizes := req.RefreshSizes || b.diskSizes == nil
+		for _, name := range req.Topics {
+			t, ok := b.catalog[name]
+			if !ok {
 				continue
 			}
-			summary := summarizeTopicISR(detail)
-			out.Topics = append(out.Topics, webui.Topic{
-				Name: name, Partitions: detail.Partitions.Numbers(),
-				Internal: detail.IsInternal || strings.HasPrefix(name, "__"),
-				InSync:   summary.inSync, Replicas: summary.assigned, Affected: summary.degraded,
-				Complete: summary.complete, Critical: summary.critical,
-			})
-		}
-		watched := make(kadm.TopicDetails, len(watchTopics))
-		for _, name := range watchTopics {
-			if t, ok := md[name]; ok {
-				if t.Err == nil {
-					watched[name] = t
-				} else {
-					topicErrors[name] = t.Err.Error()
-				}
+			if t.Err != nil {
+				topicErrors[name] = t.Err.Error()
+				continue
+			}
+			md[name] = t
+			// A recreated topic may reuse the same name and partition IDs.
+			old := previous[name]
+			if old.ID != t.ID || old.Err != nil || len(old.Partitions) != len(t.Partitions) {
+				refreshSizes = true
 			}
 		}
-		md = watched
 		if len(md) == 0 {
+			b.diskSizes, b.sizeError = nil, nil
 			return
 		}
-		var sizes map[partKey]int64
 		var disk sync.WaitGroup
-		disk.Go(func() { sizes, sizeError = b.sizes(ctx, md) })
+		if refreshSizes {
+			disk.Go(func() { b.diskSizes, b.sizeError = b.sizes(ctx, md) })
+		}
 		topics, _ = b.topicOffsets(ctx, md)
 		disk.Wait()
 		for _, topic := range topics {
 			for i, p := range topic.Partitions {
-				if size, ok := sizes[p.partKey]; ok {
+				if size, ok := b.diskSizes[p.partKey]; ok {
 					topic.Partitions[i].Bytes = ptr(size)
 				}
 			}
 		}
 	})
 	pending.Go(func() {
-		out.Groups, out.GroupsError = b.groupNames(ctx)
-		names := out.Groups
-		if out.GroupsError != nil {
-			names = sortedKeys(b.groupDetails)
+		if req.RefreshGroups {
+			var names []string
+			names, out.GroupsError = b.groupNames(ctx)
+			if out.GroupsError == nil {
+				out.Groups = names
+			}
 		}
-		out.GroupDetails = make(map[string]webui.Detail, len(names))
+		out.GroupDetails = make(map[string]webui.Detail, len(out.Groups))
 		var due []string
-		now := time.Now()
-		for _, name := range names {
-			previous, cached := b.groupDetails[name]
-			poll := !cached || !now.Before(previous.At.Add(webGroupBackgroundInterval)) || slices.Contains(watchGroups, name)
+		for _, name := range out.Groups {
+			poll := req.RefreshGroups || req.Groups[name]
 			groupPoll[name] = poll
 			if poll {
 				due = append(due, name)
 			} else {
-				out.GroupDetails[name] = previous
+				out.GroupDetails[name] = b.last.GroupDetails[name]
 			}
 		}
-		if out.GroupsError == nil {
+		if len(due) > 0 && (out.GroupsError == nil || !req.RefreshGroups) {
 			groups = b.groupSnapshots(ctx, due)
 		}
 	})
@@ -110,7 +142,7 @@ func (b *webBroker) Monitor(ctx context.Context, watchTopics, watchGroups []stri
 	out.TopicDetails = make(map[string]webui.Detail, len(topics))
 	for name, sample := range topics {
 		detail := webui.Detail{Name: name, At: sample.At, Error: sample.Error, Partitions: []webui.Partition{}}
-		if sizeError != nil && detail.Error == "" {
+		if b.sizeError != nil && detail.Error == "" {
 			detail.Error = "Some replica sizes are unavailable."
 		}
 		for _, p := range sample.Partitions {
@@ -139,9 +171,9 @@ func (b *webBroker) Monitor(ctx context.Context, watchTopics, watchGroups []stri
 		}
 		out.GroupDetails[name] = detail
 	}
-	b.preserveWebGaps(&out, next, watchTopics, groupPoll, topicErrors, time.Now())
+	b.preserveWebGaps(&out, next, req.Topics, groupPoll, topicErrors, time.Now())
 	b.measurements = next
-	b.groupDetails = out.GroupDetails
+	b.last = out
 	return out
 }
 

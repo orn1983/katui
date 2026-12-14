@@ -7,18 +7,18 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/orn1983/katui/internal/sampling"
 	"github.com/orn1983/katui/internal/webui"
 )
 
 // A terminal session owns its broker and runs the same event loop as katui.
 func (b *webBroker) RunTerminal(ctx context.Context, features webui.Features, columns, lines int, input <-chan webui.TerminalInput, publish func(webui.TerminalFrame)) error {
 	o := b.options
-	o.interval = 5 * time.Second
-	o.sizeInterval = 30 * time.Second
+	o.interval = sampling.Interval
+	o.sizeInterval = sampling.Disk
 	o.inspector = defaultPath("XDG_CONFIG_HOME", ".config", "inspectors.json")
 	connection := &broker{options: o}
 	if err := connection.open(); err != nil {

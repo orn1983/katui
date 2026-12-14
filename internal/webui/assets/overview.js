@@ -64,14 +64,18 @@ function drawCatalogRows(kind, items, selected, cells, select) {
       list.insertBefore(row, cursor);
       reordered = true;
     }
-    if (item.name === selected && !row.hasAttribute("aria-current")) row.setAttribute("aria-current", "true");
+    if (item.name === selected) {
+      if (!row.hasAttribute("aria-current")) row.setAttribute("aria-current", "true");
+    } else row.removeAttribute("aria-current");
     cells(row.children, item);
     const label = [item.name, ...[...row.children].slice(1).map(cell => cell.title)].join(", ");
     if (row.getAttribute("aria-label") !== label) row.setAttribute("aria-label", label);
   }
   for (const row of existing.values()) row.remove();
   if (focused && document.activeElement !== focused) {
-    const fallback = $(kind === "topic" ? "filter" : "group-filter");
+    // Returning from Messages can briefly leave a scoped group list empty
+    // until the topic membership arrives. Keep Esc and j/k in navigation.
+    const fallback = $(kind === "topic" ? "filter" : groupTopic ? "groups-tab" : "group-filter");
     (focused.isConnected ? focused : fallback).focus({preventScroll: true});
   }
   if (reordered || existing.size) {
@@ -216,8 +220,19 @@ function groupCells(cells, item) {
 
 function drawGroups() {
   const filter = $("group-filter").value.toLowerCase();
-  const items = groupCatalog.filter(group => group.name.toLowerCase().includes(filter));
-  $("group-count").textContent = items.length + " / " + groupCatalog.length;
+  $("group-scope").hidden = !groupTopic;
+  let visible = groupCatalog;
+  if (groupTopic) {
+    const matches = overview.topic_consumers?.topic === groupTopic ? overview.topic_consumers.groups : null;
+    const names = new Set(matches);
+    visible = groupCatalog.filter(group => names.has(group.name));
+    const note = !matches ? " · Checking…" : overview.consumers_partial || overview.group_state === "unavailable"
+      ? " · Partial results" : !visible.length ? " · No matching groups" : "";
+    $("group-scope-label").textContent = "Consumers of " + groupTopic + note;
+    if (matches && selectedGroup && !names.has(selectedGroup)) selectedGroup = "";
+  }
+  const items = visible.filter(group => group.name.toLowerCase().includes(filter));
+  $("group-count").textContent = items.length + " / " + visible.length;
   $("partial-note").hidden = !items.some(item => item.incomplete || item.rate_partial);
   drawCatalogRows("group", items, selectedGroup, groupCells, name => {
     selectedGroup = name;

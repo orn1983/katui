@@ -2,6 +2,7 @@
 
 let groupCatalog = [];
 let selectedGroup = "";
+let groupTopic = "";
 let topicDetail;
 let groupDetail;
 let watchPending = Promise.resolve();
@@ -9,9 +10,10 @@ const integerFormat = new Intl.NumberFormat();
 const rateFormat = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 const compactMetricFormat = new Intl.NumberFormat(undefined, {notation: "compact", maximumFractionDigits: 1});
 
-function watchDetails() {
+function watchDetails(refresh = false) {
   const source = stream;
-  const body = JSON.stringify({session, workspace, topic: selectedTopic, group: selectedGroup});
+  const topic = workspace === "groups" ? groupTopic : workspace === "topics" ? selectedTopic : "";
+  const body = JSON.stringify({session, workspace, topic, group: selectedGroup, refresh});
   watchPending = watchPending.then(async () => {
     if (source !== stream || source?.readyState !== EventSource.OPEN) return;
     const response = await fetch("./watch", {
@@ -29,11 +31,15 @@ function watchDetails() {
 
 function drawGroupDetails() {
   const found = groupCatalog.some(group => group.name === selectedGroup);
+  const couldConsume = !$("group-details").hidden && !$("group-metrics").hidden;
   $("group-details").hidden = !found;
   $("group-details-empty").hidden = found;
-  if (!found) return;
-  showName("selected-group", selectedGroup);
-  drawPartitionSample("group", groupDetail?.name === selectedGroup ? groupDetail : null);
+  if (!found) delete $("groups-panel").dataset.zoom;
+  if (found) {
+    showName("selected-group", selectedGroup);
+    drawPartitionSample("group", groupDetail?.name === selectedGroup ? groupDetail : null);
+  }
+  if (workspace === "groups" && couldConsume !== (found && !$("group-metrics").hidden)) drawShortcutGuide();
 }
 
 function number(value) {
@@ -44,17 +50,40 @@ function rate(value) {
   return value == null ? "—" : rateFormat.format(value);
 }
 
+const perMinute = p => p.average_rate == null ? null : p.average_rate * 60;
+const caughtUp = p => p.progress == null ? "—" : p.progress.toFixed(1) + "%";
+
+function drawCatchup(p) {
+  $("group-catchup").hidden = !p;
+  if (!p) return;
+  const withUnit = (value, unit) => value == null ? "—" : rate(value) + unit;
+  const fields = {
+    "consume-rate": withUnit(p.rate, "/s"), "avg-rate": withUnit(perMinute(p), "/min"),
+    "incoming-rate": withUnit(p.incoming_rate, "/s"), eta: p.eta || "—", percent: caughtUp(p),
+    committed: number(p.commit), end: number(p.end), lag: number(p.lag), "initial-lag": number(p.initial_lag),
+    owner: p.owner || "Unassigned", client: p.client || "—", host: p.host || "—", changes: number(p.owner_changes || 0),
+  };
+  for (const [field, text] of Object.entries(fields)) showName("group-" + field, text);
+  const bar = $("group-progress");
+  bar.hidden = p.progress == null;
+  bar.value = Math.max(0, Math.min(100, p.progress ?? 0));
+  $("group-percent").classList.toggle("critical", p.progress < 0);
+}
+
 const detailFields = {
   topic: [
-    [p => number(p.id)], [p => number(p.leader)],
+    [p => number(p.id)], [p => p.low && p.end ? number(BigInt(p.end) - BigInt(p.low)) : "—"],
+    [p => rate(p.rate)], [p => rate(p.average_rate)], [p => number(p.leader)],
     [p => p.replicas?.length ? (p.in_sync?.length || 0) + " / " + p.replicas.length : "—", false,
       p => !p.replicas?.length ? "" : replicaHealth(p.critical, p.in_sync?.length !== p.replicas.length)],
-    [p => number(p.low)], [p => number(p.end)], [p => number(p.bytes)], [p => rate(p.rate)],
+    [p => number(p.low)], [p => number(p.end)], [p => number(p.bytes)],
   ],
   group: [
-    [p => p.topic, true], [p => number(p.id)], [p => number(p.commit)], [p => number(p.end)],
+    [p => p.topic, true], [p => number(p.id)], [p => number(p.commit)],
     [p => number(p.lag), false, p => p.lag && p.lag !== "0" ? "positive-lag" : ""],
-    [p => rate(p.rate)], [p => p.eta || "—"], [p => p.owner || "—", true],
+    [p => rate(p.rate)], [p => rate(perMinute(p))], [p => rate(p.incoming_rate)],
+    [p => p.eta_compact || p.eta || "—"], [caughtUp, false, p => p.progress < 0 ? "critical" : ""],
+    [p => number(p.end)], [p => number(p.owner_changes || 0)], [p => p.owner || "—", true],
   ],
 };
 
@@ -62,7 +91,9 @@ const partitionKey = p => p.topic + "/" + p.id;
 
 function drawPartitionSample(kind, detail) {
   const partitions = detail?.partitions ?? [];
-  $(kind + "-metrics").hidden = partitions.length === 0;
+  const table = $(kind + "-metrics");
+  const waitingForRows = table.hidden && document.activeElement === $(kind + "-zoom");
+  table.hidden = partitions.length === 0;
   $(kind + "-chart-picker").hidden = partitions.length === 0;
   const status = !detail ? "Waiting for a sample…" :
     [detail.state, detail.error, !partitions.length && "No partition data.",
@@ -71,6 +102,7 @@ function drawPartitionSample(kind, detail) {
   if (statusBox.textContent !== status) statusBox.textContent = status;
   if (!detail) {
     // Keep the partition choice while the topic is off-screen between polls.
+    if (kind === "group") drawCatchup(null);
     updateRateChart(kind, "");
     return;
   }
@@ -83,7 +115,9 @@ function drawPartitionSample(kind, detail) {
     if (partitions.some(p => partitionKey(p) === previous)) select.value = previous;
   }
   select.onchange = () => {
+    for (const row of $(kind + "-rows").rows) row.toggleAttribute("data-current", row.dataset.partition === select.value);
     const partition = partitions.find(p => partitionKey(p) === select.value);
+    if (kind === "group") drawCatchup(partition);
     const label = (kind === "topic" ? "Incoming" : "Consumption") + " rate";
     const details = [
       partition?.lag != null && "Lag " + number(partition.lag),
@@ -91,7 +125,6 @@ function drawPartitionSample(kind, detail) {
     ].filter(Boolean).join(" · ");
     updateRateChart(kind, partition ? JSON.stringify([detail.name, select.value]) : "", partition?.history, label, details);
   };
-  select.onchange();
 
   // Keep live table rows in place unless the partition list changes.
   const body = $(kind + "-rows");
@@ -113,6 +146,8 @@ function drawPartitionSample(kind, detail) {
     }
   }
   for (const stale of existing.values()) stale.remove();
+  select.onchange();
+  if (waitingForRows && !table.hidden && table.closest("[data-zoom]")) table.focus({preventScroll: true});
 }
 
 function catalogStatus(state, hasItems, subject) {

@@ -33,6 +33,7 @@ function schemaOptionsChanged() {
   const roots = [...namedSchemaFiles().keys()].sort();
   fillSchemaSelect($("schema-root"), roots.map(name => [name, name]));
   $("schema-root-label").hidden = !roots.length || !!$("schema-source").value.trim();
+  updateDialogHints($("schema-dialog"));
 }
 
 function setSchemaTypes(types) {

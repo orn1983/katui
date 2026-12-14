@@ -24,24 +24,31 @@ type Topic struct {
 }
 
 type Partition struct {
-	Topic    string       `json:"topic"`
-	ID       int32        `json:"id"`
-	Low      string       `json:"low,omitempty"`
-	End      string       `json:"end,omitempty"`
-	Commit   string       `json:"commit,omitempty"`
-	Lag      string       `json:"lag,omitempty"`
-	Bytes    string       `json:"bytes,omitempty"`
-	Leader   *int32       `json:"leader,omitempty"`
-	Replicas []int32      `json:"replicas,omitempty"`
-	InSync   []int32      `json:"in_sync,omitempty"`
-	Critical bool         `json:"critical,omitempty"`
-	Owner    string       `json:"owner,omitempty"`
-	Client   string       `json:"client,omitempty"`
-	Rate     *float64     `json:"rate,omitempty"`
-	ETA      string       `json:"eta,omitempty"`
-	History  []RateSample `json:"history,omitempty"`
-	Resets   int          `json:"resets,omitempty"`
-	Error    string       `json:"error,omitempty"`
+	Topic        string       `json:"topic"`
+	ID           int32        `json:"id"`
+	Low          string       `json:"low,omitempty"`
+	End          string       `json:"end,omitempty"`
+	Commit       string       `json:"commit,omitempty"`
+	Lag          string       `json:"lag,omitempty"`
+	InitialLag   string       `json:"initial_lag,omitempty"`
+	Bytes        string       `json:"bytes,omitempty"`
+	Leader       *int32       `json:"leader,omitempty"`
+	Replicas     []int32      `json:"replicas,omitempty"`
+	InSync       []int32      `json:"in_sync,omitempty"`
+	Critical     bool         `json:"critical,omitempty"`
+	Owner        string       `json:"owner,omitempty"`
+	OwnerChanges int          `json:"owner_changes,omitempty"`
+	Client       string       `json:"client,omitempty"`
+	Host         string       `json:"host,omitempty"`
+	Rate         *float64     `json:"rate,omitempty"`
+	AverageRate  *float64     `json:"average_rate,omitempty"` // Records per second over the last minute.
+	IncomingRate *float64     `json:"incoming_rate,omitempty"`
+	Progress     *float64     `json:"progress,omitempty"`
+	ETA          string       `json:"eta,omitempty"`
+	ETACompact   string       `json:"eta_compact,omitempty"`
+	History      []RateSample `json:"history,omitempty"`
+	Resets       int          `json:"resets,omitempty"`
+	Error        string       `json:"error,omitempty"`
 }
 
 type RateSample struct {
@@ -91,11 +98,17 @@ type catalog struct {
 
 type monitoring struct {
 	catalog
-	CanProduce bool    `json:"can_produce"`
-	CanAdmin   bool    `json:"can_admin"`
-	Connection string  `json:"connection"`
-	Topic      *Detail `json:"topic_detail,omitempty"`
-	Group      *Detail `json:"group_detail,omitempty"`
+	CanProduce     bool            `json:"can_produce"`
+	CanAdmin       bool            `json:"can_admin"`
+	Connection     string          `json:"connection"`
+	Topic          *Detail         `json:"topic_detail,omitempty"`
+	Group          *Detail         `json:"group_detail,omitempty"`
+	TopicConsumers *topicConsumers `json:"topic_consumers,omitempty"`
+}
+
+type topicConsumers struct {
+	Topic  string   `json:"topic"`
+	Groups []string `json:"groups"`
 }
 
 // MonitorRequest combines all tabs on one cluster into a single batch.
@@ -114,6 +127,7 @@ type watchRequest struct {
 	Workspace string `json:"workspace"`
 	Topic     string `json:"topic"`
 	Group     string `json:"group"`
+	Refresh   bool   `json:"refresh,omitempty"`
 }
 
 type watch struct {
@@ -161,14 +175,20 @@ func (s *server) watch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "monitor stream unavailable", http.StatusConflict)
 		return
 	}
-	active.workspace = req.Workspace
 	if req.Group != "" && !active.opened[req.Group] && slices.Contains(s.catalog.Groups, req.Group) {
 		active.opened[req.Group] = true
 	}
-	if active.topic != req.Topic || active.group != req.Group {
-		active.topic, active.group = req.Topic, req.Group
+	if active.topic != req.Topic || active.group != req.Group || active.workspace != req.Workspace {
+		active.topic, active.group, active.workspace = req.Topic, req.Group, req.Workspace
 		close(active.changed)
 		active.changed = make(chan struct{})
+	}
+	// Keyboard repeats and other tabs share a single pending refresh. Keep
+	// expensive disk reads on their own cadence.
+	if req.Refresh && (req.Workspace == "topics" || req.Workspace == "groups") && time.Since(s.lastManualRefresh) >= time.Second {
+		s.lastManualRefresh = time.Now()
+		s.refresh = true
+		s.wakeObserver()
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -198,6 +218,7 @@ func (s *server) register(ctx context.Context, id string) (*watch, func()) {
 			if len(s.watches) == 0 {
 				s.resetHistory = true
 				s.topicDetails, s.groupDetails = nil, nil
+				s.groupsByTopic = nil
 				s.catalog = catalog{Topics: s.catalog.Topics, TopicState: s.catalog.TopicState,
 					Groups: []string{}, GroupState: "connecting"}
 				s.wakeObserver()
@@ -355,7 +376,9 @@ func (s *server) publish(next Observation, req MonitorRequest) {
 		current.Groups = []string{}
 	}
 	current.TopicMetrics = next.TopicMetrics
-	if current.GroupState != "connecting" {
+	if current.GroupState == "connecting" {
+		s.groupsByTopic = nil
+	} else {
 		current.GroupsAt = s.catalog.GroupsAt
 		if req.RefreshGroups && next.GroupsError == nil {
 			current.GroupsAt = time.Now().UTC()
@@ -365,7 +388,7 @@ func (s *server) publish(next Observation, req MonitorRequest) {
 			for _, name := range current.Groups {
 				current.GroupMetrics[name] = summarizeGroup(next.GroupDetails[name])
 			}
-			current.Consumers, current.ConsumersPartial = summarizeConsumers(current.Groups, next.GroupDetails)
+			current.Consumers, s.groupsByTopic, current.ConsumersPartial = summarizeConsumers(current.Groups, next.GroupDetails)
 		} else {
 			current.GroupMetrics = s.catalog.GroupMetrics
 			current.Consumers, current.ConsumersPartial = s.catalog.Consumers, s.catalog.ConsumersPartial
@@ -385,6 +408,13 @@ func (s *server) monitoring(active *watch) (monitoring, <-chan struct{}, <-chan 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := monitoring{catalog: s.catalog, CanProduce: s.features.Produce, CanAdmin: s.features.Admin, Connection: s.profileName}
+	if active.topic != "" && (active.workspace == "topics" || active.workspace == "groups") && s.catalog.GroupState != "connecting" {
+		groups := s.groupsByTopic[active.topic]
+		if groups == nil {
+			groups = []string{}
+		}
+		out.TopicConsumers = &topicConsumers{Topic: active.topic, Groups: groups}
+	}
 	if topic, ok := s.topicDetails[active.topic]; ok {
 		out.Topic = &topic
 	}

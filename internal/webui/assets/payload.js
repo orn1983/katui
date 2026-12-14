@@ -113,6 +113,7 @@ function treeElement(node, root = false) {
   const label = span(node.label, "json-" + node.kind);
   if (!node.children?.length) {
     label.classList.add("tree-leaf");
+    label.tabIndex = -1;
     return label;
   }
   const branch = document.createElement("details");
@@ -147,14 +148,140 @@ function describeRecord(record) {
 }
 
 function updateCompare(record) {
-  $("compare-record").disabled = !record || pinnedRecord === record;
-  $("compare-record").textContent = pinnedRecord ? "Compare with pin" : "Pin for comparison";
+  const count = checkedRecords.size;
+  $("compare-record").disabled = !count && (!record || pinnedRecord === record);
+  $("compare-record").textContent = count ? "View checked (" + count + ")" : pinnedRecord ? "Compare with pin" : "Pin for comparison";
   $("clear-comparison").hidden = !pinnedRecord;
   $("compare-status").textContent = pinnedRecord ? describeRecord(pinnedRecord) + " pinned" : "";
 }
 
+function previewMetadata(row) {
+  const key = row.key_missing ? "∅" : row.key.text;
+  const lines = [row.timestamp, "Key  " + key, "Size  " + row.value_bytes + " B",
+    "Headers  " + (row.headers?.length || 0) + " / " + row.header_count];
+  for (const header of row.headers || []) {
+    lines.push(header.key + "  " + (header.missing ? "∅" : header.value.text +
+      (header.value.encoding === "base64" ? " (base64)" : "") + (header.value.truncated ? " (truncated)" : "")));
+  }
+  return lines.join("\n");
+}
+
+// Keep a snapshot while the reader continues. Only highlight two previews
+// at once, even when the entire record buffer was checked.
+function showComparison(rows) {
+  if (!rows.length) return;
+  const dialog = $("comparison");
+  let index = 0;
+  let metadata = false;
+  function draw() {
+    $("compare-values").setAttribute("aria-pressed", String(!metadata));
+    $("compare-metadata").setAttribute("aria-pressed", String(metadata));
+    $("compare-prev").hidden = $("compare-next").hidden = rows.length <= 2;
+    $("compare-prev").disabled = !index;
+    $("compare-next").disabled = index + 2 >= rows.length;
+    $("compare-position").textContent = rows.length > 2 ? (index + 1) + "–" + (index + 2) + " of " + rows.length : "";
+    for (const [side, row] of [["left", rows[index]], ["right", rows[index + 1]]]) {
+      const pre = $("compare-" + side);
+      pre.parentElement.hidden = !row;
+      if (!row) continue;
+      $("compare-" + side + "-title").textContent = describeRecord(row) + (!metadata && row.value.truncated ? " · truncated" : "");
+      pre.textContent = metadata ? previewMetadata(row) : row.value_missing ? "Null value" : row.value.text;
+      pre.classList.toggle("json", !metadata && row.value.encoding === "json");
+      pre.scrollTo(0, 0);
+    }
+    refreshJSONColors();
+  }
+  const commands = {"1": "compare-values", "2": "compare-metadata", ArrowLeft: "compare-prev", ArrowRight: "compare-next"};
+  $("compare-values").onclick = () => { metadata = false; draw(); };
+  $("compare-metadata").onclick = () => { metadata = true; draw(); };
+  $("compare-prev").onclick = () => { index--; draw(); };
+  $("compare-next").onclick = () => { index++; draw(); };
+  dialog.onkeydown = event => {
+    if (!$("tui-shortcuts").checked || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (!Object.hasOwn(commands, event.key)) return;
+    event.preventDefault();
+    $(commands[event.key]).click();
+  };
+  dialog.onclose = () => {
+    if (dialog.open) return;
+    dialog.onkeydown = dialog.onclose = null;
+    for (const id of Object.values(commands)) $(id).onclick = null;
+    for (const pre of dialog.querySelectorAll("pre")) pre.replaceChildren();
+    refreshJSONColors();
+  };
+  dialog.showModal();
+  draw();
+}
+
 function payloadPane() {
   return $("payload").hidden ? $("structured-payload") : $("payload");
+}
+
+// Each branch is a details element whose first child is its summary. Walk just
+// the path to the next visible node, even when the tree has thousands of rows.
+function moveTreeNode(pane, target, direction) {
+  const row = target.closest("summary, .tree-leaf") || pane.firstElementChild;
+  const node = row.matches("summary") ? row.parentElement : row;
+  let next = node;
+  if (direction === "left") {
+    if (node.open) node.open = false;
+    else if (node.parentElement !== pane) next = node.parentElement;
+  } else if (direction === "right") {
+    if (node.open) next = node.children[1];
+    else if (node.matches("details")) node.open = true;
+  } else if (direction === "up") {
+    next = node.previousElementSibling || node;
+    while (next.open) next = next.lastElementChild;
+  } else if (node.open) {
+    next = node.children[1];
+  } else {
+    while (!next.nextElementSibling && next.parentElement !== pane) next = next.parentElement;
+    next = next.nextElementSibling || node;
+  }
+  (next.matches("details") ? next.firstElementChild : next).focus();
+}
+
+function handlePayloadSelection(event) {
+  if (event.shiftKey || (event.altKey && event.ctrlKey)) return false;
+  const pane = payloadPane();
+  const selection = window.getSelection();
+  if ((event.altKey || event.ctrlKey) && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+    const step = event.ctrlKey ? pane.clientWidth / 2 : 64;
+    pane.scrollLeft += event.key === "ArrowLeft" ? -step : step;
+  } else if (event.ctrlKey && event.key === "a") {
+    selection.selectAllChildren(pane);
+  } else if (!event.ctrlKey && !event.altKey && event.key === "y" && !selection.isCollapsed &&
+      pane.contains(selection.anchorNode) && pane.contains(selection.focusNode)) {
+    const text = selection.toString();
+    if (!navigator.clipboard) inspectStatus("Use the browser's Copy command to copy the selection.");
+    else navigator.clipboard.writeText(text).then(() => {
+      if (selection.toString() === text && pane.contains(selection.anchorNode)) selection.removeAllRanges();
+    }).catch(() => inspectStatus("Use the browser's Copy command to copy the selection."));
+  } else return false;
+  event.preventDefault();
+  return true;
+}
+
+function navigatePayload(event) {
+  if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
+  if (event.key === "Escape" && !$("payload-finder").hidden) {
+    event.preventDefault();
+    closePayloadSearch();
+    return true;
+  }
+  const direction = {h: "left", j: "down", k: "up", l: "right",
+    ArrowLeft: "left", ArrowDown: "down", ArrowUp: "up", ArrowRight: "right"}[event.key];
+  if (!direction || !window.getSelection().isCollapsed) return false;
+  event.preventDefault();
+  const pane = payloadPane();
+  if (pane.firstElementChild?.matches("details, .tree-leaf")) {
+    moveTreeNode(pane, event.target, direction);
+  } else {
+    const line = parseFloat(getComputedStyle(pane).lineHeight);
+    if (direction === "up" || direction === "down") pane.scrollTop += line * (direction === "up" ? -4 : 4);
+    else pane.scrollLeft += direction === "left" ? -64 : 64;
+  }
+  return true;
 }
 
 function openPayloadSearch() {
@@ -262,10 +389,17 @@ function initPayload() {
   $("payload-prev").onclick = () => movePayloadMatch(-1);
   $("payload-next").onclick = () => movePayloadMatch(1);
   $("payload-search").oninput = refreshPayloadSearch;
-  $("payload-search").onkeydown = event => {
-    if (event.key === "Enter") {
+  $("payload-finder").onkeydown = event => {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Enter" && event.target === $("payload-search")) {
       event.preventDefault();
-      movePayloadMatch(event.shiftKey ? -1 : 1);
+      const pane = payloadPane();
+      if ($("tui-shortcuts").checked && !event.shiftKey && !pane.hidden) {
+        const match = matchedRanges[matchIndex]?.startContainer.parentElement;
+        (match?.closest("summary, .tree-leaf") || pane).focus({preventScroll: true});
+      } else {
+        movePayloadMatch(event.shiftKey ? -1 : 1);
+      }
     } else if (event.key === "Escape") {
       event.preventDefault();
       closePayloadSearch();
@@ -275,6 +409,10 @@ function initPayload() {
     $(id).onchange = () => drawPayloadOptions(records.get(selectedRecord));
   }
   $("compare-record").onclick = () => {
+    if (checkedRecords.size) {
+      showComparison([...checkedRecords].map(id => records.get(id)).filter(Boolean));
+      return;
+    }
     const record = records.get(selectedRecord);
     if (!record || record === pinnedRecord) return;
     if (!pinnedRecord) {
@@ -283,16 +421,8 @@ function initPayload() {
       $("clear-comparison").focus();
       return;
     }
-    for (const [side, row] of [["left", pinnedRecord], ["right", record]]) {
-      $("compare-" + side + "-title").textContent = describeRecord(row) + (row.value.truncated ? " · truncated" : "");
-      const pre = $("compare-" + side);
-      pre.textContent = row.value_missing ? "Null value" : row.value.text;
-      pre.classList.toggle("json", row.value.encoding === "json");
-    }
-    $("comparison").showModal();
-    refreshJSONColors();
+    showComparison([pinnedRecord, record]);
   };
-  $("comparison").onclose = refreshJSONColors;
   $("clear-comparison").onclick = () => {
     pinnedRecord = null;
     updateCompare(records.get(selectedRecord));

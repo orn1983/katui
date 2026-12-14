@@ -2,6 +2,7 @@ package webui
 
 import (
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -67,11 +68,14 @@ func TestConsumerCountsDeduplicateAcrossGroups(t *testing.T) {
 		"archive": {Stored: true},
 	}
 	names := []string{"first", "second", "empty"}
-	if got, partial := summarizeConsumers(names, details); partial || !maps.Equal(got, want) {
-		t.Fatalf("consumer relationships = %+v, partial=%t", got, partial)
+	wantNames := map[string][]string{"orders": {"first", "second"}, "other": {"first"}, "archive": {"first"}}
+	if got, grouped, partial := summarizeConsumers(names, details); partial || !maps.Equal(got, want) ||
+		!maps.EqualFunc(grouped, wantNames, slices.Equal[[]string]) {
+		t.Fatalf("consumer relationships = %+v, names=%v, partial=%t", got, grouped, partial)
 	}
 	for _, problem := range []string{"missing", "failed", "unknown"} {
-		if got, partial := summarizeConsumers(append(names, problem), details); !partial || !maps.Equal(got, want) {
+		if got, grouped, partial := summarizeConsumers(append(names, problem), details); !partial || !maps.Equal(got, want) ||
+			!maps.EqualFunc(grouped, wantNames, slices.Equal[[]string]) {
 			t.Fatalf("%s group data lost known counts: %+v, partial=%t", problem, got, partial)
 		}
 	}

@@ -90,8 +90,9 @@ func summarizeGroup(detail Detail) groupSummary {
 	return result
 }
 
-func summarizeConsumers(groups []string, details map[string]Detail) (map[string]sampling.TopicConsumers, bool) {
+func summarizeConsumers(groups []string, details map[string]Detail) (map[string]sampling.TopicConsumers, map[string][]string, bool) {
 	counter := sampling.NewConsumerCounter()
+	byTopic := make(map[string][]string)
 	var incomplete bool
 	for _, name := range groups {
 		detail := details[name]
@@ -105,7 +106,13 @@ func summarizeConsumers(groups []string, details map[string]Detail) (map[string]
 				continue
 			}
 			counter.Add(p.Topic, p.ID, p.Owner, p.Commit != "")
+			// Process one group at a time, so only its first partition on
+			// each topic needs to contribute a name.
+			names := byTopic[p.Topic]
+			if len(names) == 0 || names[len(names)-1] != name {
+				byTopic[p.Topic] = append(names, name)
+			}
 		}
 	}
-	return counter.Topics, incomplete
+	return counter.Topics, byTopic, incomplete
 }

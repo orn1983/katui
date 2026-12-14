@@ -240,8 +240,9 @@ func TestWebTopicOverviewBatchesWithoutOpeningCharts(t *testing.T) {
 	if m.Messages != "1" || m.Rate == nil || *m.Rate <= 0 || m.LastAdvance == nil || !m.LastAdvance.Equal(m.At) {
 		t.Fatalf("unselected topic failed to advance: %+v", m)
 	}
-	if rows := second.TopicDetails["orders"].Partitions; len(web.measurements) != 2 || len(second.TopicDetails) != 1 || len(rows) != 2 || rows[0].Rate != nil {
-		t.Fatalf("only the newly selected topic should start a chart: %+v", second.TopicDetails)
+	if rows := second.TopicDetails["orders"].Partitions; len(web.measurements) != 2 || len(second.TopicDetails) != 1 || len(rows) != 2 ||
+		rows[0].Rate == nil || *rows[0].Rate != 0 || len(rows[0].History) != 2 {
+		t.Fatalf("the newly selected topic should have a measured zero from the overview: %+v", second.TopicDetails)
 	}
 	if offsets.Load() != 4 || sizes.Load() != 1 {
 		t.Fatalf("want one low/high offset pair per poll, one disk batch in total; got offsets=%d disk=%d", offsets.Load(), sizes.Load())
@@ -274,6 +275,53 @@ func TestWebTopicOverviewBatchesWithoutOpeningCharts(t *testing.T) {
 	idle := web.Monitor(ctx, webui.MonitorRequest{Idle: true})
 	if len(idle.TopicMetrics) != 0 || len(web.topicEnds) != 0 {
 		t.Fatal("overview survived the end of the session")
+	}
+}
+
+func TestWebTopicRatesMatchTerminalWhenOpeningAfterManyPolls(t *testing.T) {
+	const topic = "orders"
+	md := kadm.TopicDetail{Topic: topic}
+	terminal := ui{metadata: kadm.TopicDetails{topic: md}, topics: map[string]topicSample{}, metrics: map[observationKey]*measurement{}}
+	var history topicEndHistory
+	var summary webui.TopicSummary
+	var ends []int64
+	at := time.Unix(100, 0)
+	var sample topicSample
+	for i := 0; i < 2*chartSamples; i++ {
+		at = at.Add(time.Duration(4+i%3) * time.Second)
+		sample = topicSample{Name: topic, ID: md.ID.String(), At: at, Partitions: []partition{
+			{partKey: partKey{topic, 0}, Low: ptr(int64(0)), End: ptr(int64(i * i))},
+			{partKey: partKey{topic, 1}, Low: ptr(int64(0)), End: ptr(int64(i / 3 * 30))},
+		}}
+		terminal.acceptTopics(map[string]topicSample{topic: sample})
+		summary, ends = summarizeWebTopic(sample, summary, ends)
+		history = history.add(at, ends)
+		want, ok := terminal.metric("", partKey{topic, -1}).end.instant()
+		if ok != (summary.Rate != nil) || ok && *summary.Rate != want {
+			t.Fatalf("overview diverged on poll %d: %+v, terminal %v", i, summary, want)
+		}
+	}
+	if len(history) != chartSamples+1 {
+		t.Fatalf("kept %d polls, want one baseline and %d rate samples", len(history), chartSamples)
+	}
+	for i, p := range sample.Partitions {
+		var m measurement
+		history.warm(&m, i)
+		m.observeTopic(sample.At, p.End)
+		got := monitoredPartition(p, &m, false)
+		want := terminal.metric("", p.partKey)
+		instant, _ := want.end.instant()
+		avg, _, _ := want.end.average()
+		if got.Rate == nil || *got.Rate != instant || got.AverageRate == nil || *got.AverageRate != avg || !slices.Equal(m.history, want.history) {
+			t.Fatalf("partition %d after opening: rates or history differ from the terminal", i)
+		}
+	}
+	history = history.add(at.Add(5*time.Second), nil).add(at.Add(10*time.Second), ends)
+	var afterGap measurement
+	history.warm(&afterGap, 0)
+	afterGap.observeTopic(at.Add(10*time.Second), &ends[0])
+	if _, ok := afterGap.end.instant(); ok {
+		t.Fatal("opening a chart computed a rate across an incomplete poll")
 	}
 }
 

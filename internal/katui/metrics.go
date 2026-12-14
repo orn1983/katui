@@ -18,6 +18,9 @@ type ratePoint struct {
 	rate  float64
 	known bool
 }
+
+const chartSamples = 90
+
 type series struct {
 	last   *int64
 	points []point
@@ -93,8 +96,8 @@ func (m *measurement) chartSample(at time.Time, s *series, reset bool) {
 	}
 	rate, known := s.instant()
 	m.history = append(m.history, ratePoint{at: at, rate: rate, known: known})
-	if len(m.history) > 90 {
-		m.history = m.history[len(m.history)-90:]
+	if len(m.history) > chartSamples {
+		m.history = m.history[len(m.history)-chartSamples:]
 	}
 }
 
@@ -198,7 +201,7 @@ func chart(title string, values []ratePoint, width, rows int) string {
 	if width >= axisWidth+1+2+4 { // Labels, a space, both borders, and at least four samples.
 		gutter = axisWidth + 1
 	}
-	plotWidth := max(0, min(width-gutter-2, 90))
+	plotWidth := max(0, min(width-gutter-2, chartSamples))
 	if len(values) > plotWidth {
 		values = values[len(values)-plotWidth:]
 	}

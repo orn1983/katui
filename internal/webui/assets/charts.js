@@ -1,7 +1,7 @@
 "use strict";
 
 const rateCharts = new Map();
-const chartWindow = 5 * 60 * 1000;
+const minChartWindow = 5 * 60 * 1000;
 const tickFormat = new Intl.NumberFormat(undefined, {notation: "compact", maximumFractionDigits: 2});
 const sampleTime = new Intl.DateTimeFormat(undefined, {hour: "numeric", minute: "2-digit", second: "2-digit"});
 
@@ -10,6 +10,15 @@ function initRateCharts() {
     for (const {target} of entries) queueRateChart(rateCharts.get(target.dataset.rateChart));
   });
   for (const name of ["topic", "group"]) {
+    // The table body survives sampling, even when its rows are replaced.
+    const picker = $(name + "-chart-partition");
+    $(name + "-rows").addEventListener("click", event => {
+      const row = event.target.closest("tr[data-partition]");
+      if (!row) return;
+      picker.value = row.dataset.partition;
+      picker.dispatchEvent(new Event("change"));
+      $(name + "-metrics").focus({preventScroll: true});
+    });
     const canvas = $(name + "-chart");
     const model = {canvas, caption: $(name + "-chart-caption"), series: [], epoch: "", scale: 1, selected: null};
     rateCharts.set(name, model);
@@ -60,8 +69,7 @@ function updateRateChart(name, seriesKey, history, label, detail = "") {
   }
   const points = (history || []).map(point => ({at: Date.parse(point.at), value: point.value}))
     .filter(point => Number.isFinite(point.at));
-  const cutoff = points.at(-1)?.at - chartWindow;
-  model.series = points.filter(point => point.at >= cutoff);
+  model.series = points;
   model.label = label;
   model.detail = detail;
   model.canvas.setAttribute("aria-label", label + ". Use left and right arrows to inspect samples.");
@@ -115,6 +123,8 @@ function drawRateChart(model) {
   const top = 12;
   const bottom = height - 23;
   const to = series.at(-1)?.at || 0;
+  // Keep all 90 samples even when slow polls stretch the time axis.
+  const chartWindow = Math.max(minChartWindow, to - (series[0]?.at ?? to));
   const from = to - chartWindow;
   const x = time => left + (time - from) / chartWindow * (right - left);
   const y = value => bottom - value / scale * (bottom - top);
@@ -132,8 +142,12 @@ function drawRateChart(model) {
     ctx.stroke();
     ctx.fillText(label, left - 7, row);
   }
-  const timeTicks = [[left, "5 min ago", "left"], [right, "Latest", "right"]];
-  if (width >= 300) timeTicks.splice(1, 0, [(left + right) / 2, "2 min 30 s ago", "center"]);
+  const ago = ms => {
+    const seconds = Math.round(ms / 1000);
+    return Math.floor(seconds / 60) + " min " + (seconds % 60 ? seconds % 60 + " s " : "") + "ago";
+  };
+  const timeTicks = [[left, ago(chartWindow), "left"], [right, "Latest", "right"]];
+  if (width >= 300) timeTicks.splice(1, 0, [(left + right) / 2, ago(chartWindow / 2), "center"]);
   for (const [position, text, align] of timeTicks) {
     ctx.textAlign = align;
     ctx.fillText(text, position, bottom + 14);

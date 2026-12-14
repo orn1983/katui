@@ -26,7 +26,7 @@
       <button id="reconnect" type="button" hidden>Reconnect</button>
       <button id="help-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="Shift+/" aria-label="Keyboard shortcuts"><kbd aria-hidden="true">?</kbd> Help</button>
       <label class="theme-picker">Theme
-        <select id="theme"><option value="midnight">Midnight</option><option value="daylight">Daylight</option><option value="amber">Amber</option><option value="tui">Compact</option></select>
+        <select id="theme"><option value="midnight">Midnight</option><option value="daylight">Daylight</option><option value="amber">Amber</option><option value="tui">katui</option></select>
       </label>
       <label class="theme-picker"><input id="tui-shortcuts" type="checkbox" checked> TUI shortcuts</label>
     </div>
@@ -79,12 +79,14 @@
           <div class="detail-summary">
             <h2 id="selected-topic"></h2>
             <dl><dt>Partitions</dt><dd id="selected-partition-count"></dd></dl>
-            <button id="open-messages" type="button" aria-keyshortcuts="c">Open Messages</button>
+            <button id="open-messages" type="button">Open Messages</button>
+            <button id="topic-consumers" type="button">Consumers</button>
             <button id="produce-button" type="button" aria-keyshortcuts="p" hidden>Produce…</button>
             <button id="topic-manage" type="button" aria-keyshortcuts="a" hidden>Manage topic</button>
             <p id="produce-outcome" class="muted" role="status" hidden></p>
             <p id="topic-sample-state" class="muted" role="status"></p>
             <label class="chart-picker" id="topic-chart-picker" hidden>Partition history <select id="topic-chart-partition"></select></label>
+            <button id="topic-zoom" type="button" class="zoom-toggle"><span>Zoom</span><span>Restore</span> <kbd class="tui-hint">z</kbd></button>
           </div>
           <figure id="topic-history" class="history" hidden>
             <canvas id="topic-chart" data-rate-chart="topic" tabindex="0" role="img" aria-describedby="topic-chart-caption"></canvas>
@@ -92,7 +94,7 @@
           </figure>
           <div class="metrics-scroll" id="topic-metrics" hidden tabindex="0" aria-label="Topic partition table">
             <table>
-              <thead><tr><th>Partition</th><th>Leader</th><th>ISR</th><th>Start</th><th>End</th><th>Replica bytes</th><th>Records/s</th></tr></thead>
+              <thead><tr><th>Partition</th><th>Messages ≈</th><th title="Incoming records per second since the previous poll">Now/s</th><th title="Average incoming records per second over the last 60 seconds">Avg60/s</th><th>Leader</th><th>ISR</th><th>Start</th><th>End</th><th>Replica bytes</th></tr></thead>
               <tbody id="topic-rows"></tbody>
             </table>
           </div>
@@ -117,6 +119,11 @@
             </label>
           </div>
         </div>
+        <div id="group-scope" hidden>
+          <span id="group-scope-label" role="status"></span>
+          <button type="button" id="all-groups">All groups</button>
+          <button type="button" id="back-to-topic">Back to topic</button>
+        </div>
         <div class="group-labels" aria-hidden="true">
           <span>Group</span><span>Total lag</span><span>Records/s</span>
           <span>Active min</span><span>Active max</span><span>Idle min</span><span>Idle max</span><span>Sample age</span>
@@ -133,6 +140,22 @@
             <button id="group-manage" type="button" aria-keyshortcuts="a" hidden>Manage group</button>
             <p id="group-sample-state" class="muted" role="status"></p>
             <label class="chart-picker" id="group-chart-picker" hidden>Partition history <select id="group-chart-partition"></select></label>
+            <button id="group-zoom" type="button" class="zoom-toggle"><span>Zoom</span><span>Restore</span> <kbd class="tui-hint">z</kbd></button>
+          </div>
+          <div id="group-catchup" hidden>
+            <span>Consume <strong id="group-consume-rate"></strong></span>
+            <span title="Committed offsets per minute based on up to 60 seconds of samples">Avg <strong id="group-avg-rate"></strong></span>
+            <span>Incoming <strong id="group-incoming-rate"></strong></span>
+            <span title="Time to catch up based on the net decrease in lag over the last 60 seconds">ETA <strong id="group-eta"></strong></span>
+            <span class="catchup-progress">Caught up <progress id="group-progress" max="100" aria-label="Caught up since first observed lag"></progress><strong id="group-percent"></strong></span>
+            <span class="zoom-stat">Committed <strong id="group-committed"></strong></span>
+            <span class="zoom-stat">Log end <strong id="group-end"></strong></span>
+            <span class="zoom-stat">Initial lag <strong id="group-initial-lag"></strong></span>
+            <span class="zoom-stat">Lag <strong id="group-lag"></strong></span>
+            <span class="zoom-stat">Owner <strong id="group-owner"></strong></span>
+            <span class="zoom-stat">Client <strong id="group-client"></strong></span>
+            <span class="zoom-stat">Host <strong id="group-host"></strong></span>
+            <span class="zoom-stat">Owner changes <strong id="group-changes"></strong></span>
           </div>
           <figure id="group-history" class="history" hidden>
             <canvas id="group-chart" data-rate-chart="group" tabindex="0" role="img" aria-describedby="group-chart-caption"></canvas>
@@ -140,7 +163,7 @@
           </figure>
           <div class="metrics-scroll" id="group-metrics" hidden tabindex="0" aria-label="Consumer group partition table">
             <table>
-              <thead><tr><th>Topic</th><th>Partition</th><th>Committed</th><th>End</th><th>Lag</th><th>Records/s</th><th>Catch-up ETA</th><th>Owner</th></tr></thead>
+              <thead><tr><th>Topic</th><th>Partition</th><th>Committed</th><th>Lag</th><th title="Committed offsets per second since the previous poll">Now/s</th><th title="Committed offsets per minute based on up to 60 seconds of samples">Avg/min</th><th title="Incoming records per second">In/s</th><th title="Catch-up ETA based on 60 seconds of net lag change">ETA60s</th><th>Caught up</th><th>End</th><th title="Number of changes in partition ownership">Changes</th><th>Owner</th></tr></thead>
               <tbody id="group-rows"></tbody>
             </table>
           </div>
@@ -156,14 +179,19 @@
         </div>
         <button id="browse-topics" type="button">Browse topics</button>
         <label>Partition <select id="partition" disabled></select></label>
-        <button id="tail" type="button" aria-keyshortcuts="x" disabled>Start tail</button>
+        <button id="tail" type="button" disabled>Start tail</button>
         <button id="consume-options" type="button" aria-keyshortcuts="c" disabled>Consume…</button>
         <button id="pause" type="button" aria-keyshortcuts="p" disabled>Pause</button>
         <span id="reader-state" role="status" class="badge">Idle</span>
       </header>
       <div class="split">
         <section class="pane records">
-          <div class="pane-head"><h2>Records</h2><span id="record-count">0 / 200</span></div>
+          <div class="pane-head">
+            <h2>Records</h2><span id="record-count">0 / 200</span>
+            <span class="katui-legend"><kbd>Space</kbd> Check</span>
+            <button id="check-visible" type="button" aria-keyshortcuts="a">All <kbd class="tui-hint">a</kbd></button>
+            <button id="uncheck-records" type="button" aria-keyshortcuts="n">None <kbd class="tui-hint">n</kbd></button>
+          </div>
           <div class="filters">
             <label class="search">Search buffered records <input type="search" id="record-filter" aria-keyshortcuts="/"></label>
             <label><input type="checkbox" id="follow-records" aria-keyshortcuts="f"> Follow newest</label>
@@ -194,21 +222,31 @@
             <button id="payload-next" type="button">Next</button>
             <button id="payload-search-close" type="button">Close</button>
             <span id="payload-search-result" role="status"></span>
+            <span class="katui-legend"><kbd>Enter</kbd> Payload <kbd>n</kbd> Next <kbd>N</kbd> Previous <kbd>Esc</kbd> Close</span>
           </div>
           <div id="proto-options" class="inspector-control" hidden>
             <button id="inspect-schema" type="button" aria-keyshortcuts="u">Schema…</button>
             <label>Fallback type <select id="proto-fallback" aria-label="Fallback type"></select></label>
             <label>Type <select id="proto-override" aria-label="Protobuf message type"></select></label>
             <label>Framing <select id="proto-framing"><option value="raw">Raw</option><option value="confluent">Confluent</option></select></label>
+            <span class="katui-legend"><kbd>Alt+B</kbd> Browse <kbd>Alt+M</kbd> Fallback <kbd>T</kbd> Type</span>
           </div>
           <div id="csv-options" class="inspector-control" hidden>
             <label>Delimiter <select id="csv-delimiter"><option value="">Auto</option><option value=",">Comma</option><option value=";">Semicolon</option><option value="Tab">Tab</option><option value="|">Pipe</option></select></label>
             <label><input id="csv-header" type="checkbox" checked> Header row</label>
+            <span class="katui-legend"><kbd>d</kbd> Delimiter <kbd>Alt+H</kbd> Header</span>
           </div>
           <p id="record-meta" class="muted" role="status">Select a record to inspect its payload.</p>
           <pre id="payload" tabindex="0" aria-label="Payload preview"></pre>
           <div id="structured-payload" class="structured-payload" tabindex="0" aria-label="Structured payload" hidden></div>
           <p id="inspection-state" class="muted" role="status" hidden></p>
+          <div class="katui-legend payload-keys">
+            <span><kbd>Arrows / hjkl</kbd> Navigate</span> <span><kbd>/</kbd> Find</span>
+            <span><kbd>m</kbd> View</span> <span><kbd>,</kbd> Toggle color</span>
+            <span><kbd>u</kbd> Schema</span> <span><kbd>g</kbd> Copy raw</span>
+            <span><kbd>.</kbd> Copy view</span> <span><kbd>s</kbd> Download</span>
+            <span><kbd>Ctrl+A</kbd> Select text</span> <span><kbd>y</kbd> Copy selection</span>
+          </div>
           <div class="inspector-control">
             <button id="compare-record" type="button" aria-keyshortcuts="w" disabled>Pin for comparison</button>
             <button id="clear-comparison" type="button" hidden>Clear pin</button>
@@ -249,14 +287,21 @@
       <p id="admin-apply-error" role="alert" hidden></p>
       <div class="form-actions">
         <button id="admin-edit" type="button">Back to draft</button>
-        <button id="admin-apply" type="submit">Apply reviewed change</button>
+        <button id="admin-apply" type="button">Apply reviewed change</button>
       </div>
     </form>
   </dialog>
   <dialog id="comparison" aria-labelledby="comparison-title">
     <div class="pane-head">
       <h2 id="comparison-title">Compare record previews</h2>
-      <form method="dialog"><button type="submit" autofocus>Close</button></form>
+      <form method="dialog"><button type="submit" autofocus>Close <kbd>Esc</kbd></button></form>
+    </div>
+    <div class="comparison-controls">
+      <button id="compare-values" type="button">Payloads <kbd class="tui-hint">1</kbd></button>
+      <button id="compare-metadata" type="button">Metadata <kbd class="tui-hint">2</kbd></button>
+      <button id="compare-prev" type="button" hidden>Previous <kbd class="tui-hint">←</kbd></button>
+      <span id="compare-position" role="status"></span>
+      <button id="compare-next" type="button" hidden>Next <kbd class="tui-hint">→</kbd></button>
     </div>
     <div class="split">
       <section><h3 id="compare-left-title"></h3><pre id="compare-left" tabindex="0"></pre></section>
@@ -325,30 +370,37 @@
     </div>
   </template>
   <dialog id="consume" aria-labelledby="consume-title">
-    <div class="pane-head"><h2 id="consume-title">Consume records</h2></div>
+    <div class="pane-head"><h2 id="consume-title">Consume · <span id="consume-topic"></span></h2></div>
     <form id="consume-form" class="consume-form">
-      <label>Partitions <select id="consume-partitions" multiple size="5" required></select></label>
-      <label>Start
-        <select id="consume-start">
-          <option value="recent">Recent offsets</option><option value="end">Live / end</option>
-          <option value="beginning">Retained beginning</option><option value="timestamp">Timestamp</option>
-          <option value="offset">Exact offset</option>
-        </select>
-      </label>
-      <label id="consume-position-label">Offsets back <input id="consume-position" inputmode="numeric" value="100" required></label>
-      <label class="inline-control"><input id="consume-follow" type="checkbox"> Keep following</label>
-      <label>Maximum matches <input id="consume-limit" type="text" inputmode="numeric" value="1000" required></label>
-      <div class="consume-filter">
-        <label>Key filter <input id="consume-key" maxlength="512"></label>
-        <label>Key match <select id="consume-key-op"><option value="0">Contains</option><option value="1">Starts with</option><option value="2">Equals</option></select></label>
+      <div class="partition-picker">
+        <div id="consume-partitions-label">Partitions</div>
+        <div id="consume-partitions" role="group" aria-labelledby="consume-partitions-label"></div>
+        <div id="consume-count" role="status"></div>
+        <div class="partition-actions">
+          <button id="consume-all" type="button">All</button>
+          <button id="consume-none" type="button">None</button>
+        </div>
       </div>
-      <div class="consume-filter">
-        <label>Value filter <input id="consume-value" maxlength="512"></label>
-        <label>Value match <select id="consume-value-op"><option value="0">Contains</option><option value="1">Starts with</option><option value="2">Equals</option></select></label>
+      <div class="consume-fields">
+        <label><span>Start</span>
+          <select id="consume-start">
+            <option value="recent">Recent offsets</option><option value="end">Live / end</option>
+            <option value="beginning">Retained beginning</option><option value="timestamp">Timestamp</option>
+            <option value="offset">Exact offset</option>
+          </select>
+        </label>
+        <label id="consume-position-label"><span>Recent per partition</span><input id="consume-position" inputmode="numeric" value="100" required></label>
+        <label><span>Key filter</span><input id="consume-key" maxlength="512"></label>
+        <label><span>Key operator</span><select id="consume-key-op"><option value="0">Contains</option><option value="1">Starts with</option><option value="2">Equals</option></select></label>
+        <label><span>Value filter</span><input id="consume-value" maxlength="512"></label>
+        <label><span>Value operator</span><select id="consume-value-op"><option value="0">Contains</option><option value="1">Starts with</option><option value="2">Equals</option></select></label>
+        <label><span>Matching limit</span><input id="consume-limit" type="text" inputmode="numeric" value="1000" required></label>
+        <label><span>Keep following</span><input id="consume-follow" type="checkbox"></label>
       </div>
       <p id="consume-error" role="alert" hidden></p>
       <div class="form-actions">
-        <button id="consume-cancel" type="button">Cancel</button>
+        <span class="partition-hint"><kbd>↑ ↓</kbd><span class="tui-hint"> / <kbd>j k</kbd></span> Move <kbd>Space</kbd> Toggle</span>
+        <button id="consume-cancel" type="button">Cancel <kbd>Esc</kbd></button>
         <button id="consume-submit" type="submit">Start reading</button>
       </div>
     </form>

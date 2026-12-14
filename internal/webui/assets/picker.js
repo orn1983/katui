@@ -16,9 +16,14 @@ async function startPicker() {
     retry.focus();
     return;
   }
-  help.append(keyHint(shortcuts ? "↑ ↓ / j k" : "↑ ↓", "Move"), keyHint("Enter", "Connect"));
+  help.append(keyHint(shortcuts ? "↑ ↓ / j k" : "↑ ↓", "Move"), keyHint(shortcuts ? "Enter / c" : "Enter", "Connect"));
   picker.onkeydown = event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+    if (shortcuts && event.key === "c") {
+      event.preventDefault();
+      if (!event.repeat) event.target.closest("button")?.click();
+      return;
+    }
     if (!Object.hasOwn(rowMovement, event.key) || (!shortcuts && /^[jk]$/.test(event.key))) return;
     event.preventDefault();
     moveRow(rows, rowMovement[event.key]);

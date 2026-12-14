@@ -3,9 +3,10 @@
 const maxRecords = 200;
 const records = new Map();
 const rowButtons = new Map();
+const checkedRecords = new Set();
 let selectedRecord = "";
 let inspectorRecord;
-let drawPending = false;
+let drawPending = 0;
 let readerID = 0;
 let nextReaderID = 0;
 let pendingRead;
@@ -20,9 +21,22 @@ const recordKey = record => record.partition + ":" + record.offset;
 function clearRecords() {
   records.clear();
   rowButtons.clear();
+  checkedRecords.clear();
   $("records").replaceChildren();
   selectedRecord = "";
   pinnedRecord = null;
+  scheduleDraw();
+}
+
+function checkVisibleRecords(checked) {
+  if (!checked) {
+    checkedRecords.clear();
+  } else {
+    flushRecordDraw();
+    for (const [id, button] of Array.from(rowButtons).reverse()) {
+      if (!button.hidden) checkedRecords.add(id);
+    }
+  }
   scheduleDraw();
 }
 
@@ -32,58 +46,82 @@ function recordMatches(record, filter) {
 }
 
 function scheduleDraw() {
-  if (drawPending) return;
-  drawPending = true;
-  requestAnimationFrame(() => {
-    drawPending = false;
-    const list = $("records");
-    const focused = list.contains(document.activeElement) ? document.activeElement : null;
-    const filter = $("record-filter").value.toLowerCase().trim();
-    for (const [id, button] of rowButtons) {
-      if (!records.has(id)) {
-        button.remove();
-        rowButtons.delete(id);
-      }
+  if (!drawPending) drawPending = requestAnimationFrame(drawRecords);
+}
+
+// Keyboard actions can arrive before the latest filter or selection is drawn.
+function flushRecordDraw() {
+  if (!drawPending) return;
+  cancelAnimationFrame(drawPending);
+  drawRecords();
+}
+
+function drawRecords() {
+  drawPending = 0;
+  const list = $("records");
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  const filter = $("record-filter").value.toLowerCase().trim();
+  for (const [id, button] of rowButtons) {
+    if (!records.has(id)) {
+      button.parentElement.remove();
+      checkedRecords.delete(id);
+      rowButtons.delete(id);
     }
-    let shown = 0;
-    for (const [id, record] of records) {
-      let button = rowButtons.get(id);
-      if (!button) {
-        button = document.createElement("button");
-        button.type = "button";
-        button.dataset.row = "";
-        const key = record.key_missing ? "∅" : record.key.text || '""';
-        button.append(span(record.partition), span(record.offset, "ellipsis"),
-          span(key, "ellipsis"), span(record.value_bytes + " B"));
-        button.onclick = () => {
-          $("follow-records").checked = false;
-          selectedRecord = id;
-          scheduleDraw();
-        };
-        rowButtons.set(id, button);
-        list.prepend(button);
-      }
-      button.hidden = !recordMatches(record, filter);
-      if (!button.hidden) {
-        shown++;
-        if ($("follow-records").checked) selectedRecord = id;
-      }
+  }
+  let shown = 0;
+  for (const [id, record] of records) {
+    let button = rowButtons.get(id);
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.dataset.row = "";
+      const key = record.key_missing ? "∅" : record.key.text || '""';
+      button.append(span(record.partition), span(record.offset, "ellipsis"),
+        span(key, "ellipsis"), span(record.value_bytes + " B"));
+      button.onclick = () => {
+        $("follow-records").checked = false;
+        selectedRecord = id;
+        scheduleDraw();
+      };
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.tabIndex = -1;
+      check.setAttribute("aria-label", "Check " + describeRecord(record));
+      check.onchange = () => {
+        if (check.checked) checkedRecords.add(id);
+        else checkedRecords.delete(id);
+        button.focus({preventScroll: true});
+        scheduleDraw();
+      };
+      const row = document.createElement("div");
+      row.append(check, button);
+      rowButtons.set(id, button);
+      list.prepend(row);
     }
-    if ($("follow-records").checked && shown) list.scrollTop = 0;
-    for (const [id, button] of rowButtons) {
-      if (id === selectedRecord) button.setAttribute("aria-current", "true");
-      else button.removeAttribute("aria-current");
+    button.previousElementSibling.checked = checkedRecords.has(id);
+    button.parentElement.hidden = button.hidden = !recordMatches(record, filter);
+    if (!button.hidden) {
+      shown++;
+      if ($("follow-records").checked) selectedRecord = id;
     }
-    updateRowStops(list);
-    if (focused && (!focused.isConnected || focused.hidden)) {
-      (list.querySelector("[data-row][tabindex='0']") || $("record-filter")).focus({preventScroll: true});
-    }
-    $("record-count").textContent = filter ? shown + " / " + records.size : records.size + " / " + maxRecords;
-    $("record-empty").hidden = shown > 0;
-    $("record-empty").textContent = filter ? "No matching records." :
-      records.size ? "No records to show." : readerState === "COMPLETE" ? "The reader found no matching records." : "Records will appear when a reader finds them.";
-    drawInspector(records.get(selectedRecord));
-  });
+  }
+  if ($("follow-records").checked && shown) list.scrollTop = 0;
+  for (const [id, button] of rowButtons) {
+    if (id === selectedRecord) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  }
+  updateRowStops(list);
+  if (focused && (!focused.isConnected || focused.hidden)) {
+    (list.querySelector("[data-row][tabindex='0']") || $("record-filter")).focus({preventScroll: true});
+  }
+  const total = filter ? shown + " / " + records.size : records.size + " / " + maxRecords;
+  $("record-count").textContent = checkedRecords.size ? total + " · " + checkedRecords.size + " checked" : total;
+  $("check-visible").disabled = !shown;
+  $("uncheck-records").disabled = !checkedRecords.size;
+  $("record-empty").hidden = shown > 0;
+  $("record-empty").textContent = filter ? "No matching records." :
+    records.size ? "No records to show." : readerState === "COMPLETE" ? "The reader found no matching records." : "Records will appear when a reader finds them.";
+  drawInspector(records.get(selectedRecord));
 }
 
 function drawInspector(record) {
@@ -193,23 +231,55 @@ function receiveRecords(update) {
   scheduleDraw();
 }
 
+function selectedPartitions() {
+  return [...$("consume-partitions").querySelectorAll("input:checked")].map(input => Number(input.value));
+}
+
+function updatePartitionCount() {
+  const count = selectedPartitions().length;
+  const total = $("consume-partitions").childElementCount;
+  const message = count > 512 ? " · Maximum 512" : "";
+  $("consume-count").textContent = count + " / " + total + " selected" + message;
+  $("consume-count").classList.toggle("critical", count > 512);
+  $("consume-submit").disabled = readerBusy || !count || count > 512;
+}
+
+function checkPartitions(checked) {
+  for (const input of $("consume-partitions").querySelectorAll("input")) input.checked = checked;
+  updatePartitionCount();
+}
+
 function openConsume() {
   if ($("consume-options").disabled) return;
   const current = $("partition").value;
-  const chosen = new Set([...$("consume-partitions").selectedOptions].map(option => option.value));
-  const options = document.createDocumentFragment();
+  const chosen = new Set(selectedPartitions());
+  const list = $("consume-partitions");
+  const rows = document.createDocumentFragment();
   for (const source of $("partition").options) {
-    const option = new Option(source.text, source.value);
-    option.selected = chosen.has(source.value);
-    options.append(option);
+    const row = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = source.value;
+    input.checked = chosen.has(Number(source.value));
+    input.tabIndex = source.value === current ? 0 : -1;
+    row.append(input, span("Partition " + source.text));
+    rows.append(row);
   }
-  $("consume-partitions").replaceChildren(options);
-  if (!$("consume-partitions").selectedOptions.length) $("consume-partitions").value = current;
+  list.replaceChildren(rows);
+  const active = list.querySelector('[tabindex="0"]') || list.querySelector("input");
+  if (!active) return;
+  active.tabIndex = 0;
+  if (!list.querySelector(":checked")) active.checked = true;
+  showName("consume-topic", topic);
+  updatePartitionCount();
   $("consume-error").hidden = true;
   $("consume").showModal();
+  active.focus();
 }
 
 function initRecords() {
+  $("check-visible").onclick = () => checkVisibleRecords(true);
+  $("uncheck-records").onclick = () => checkVisibleRecords(false);
   $("tail").onclick = () => {
     if (activeReaderStates.has(readerState)) return readerCommand("stop");
     return readerCommand("start", {topic, partitions: [Number($("partition").value)],
@@ -217,6 +287,11 @@ function initRecords() {
   };
   $("pause").onclick = () => readerCommand(readerState === "PAUSED" ? "resume" : "pause");
   $("consume-options").onclick = openConsume;
+  const partitions = $("consume-partitions");
+  partitions.onchange = updatePartitionCount;
+  bindPartitionList(partitions);
+  $("consume-all").onclick = () => checkPartitions(true);
+  $("consume-none").onclick = () => checkPartitions(false);
   $("consume-cancel").onclick = () => { if (!readerBusy) $("consume").close(); };
   $("consume").oncancel = event => { if (readerBusy) event.preventDefault(); };
   const follow = $("consume-follow");
@@ -228,14 +303,11 @@ function initRecords() {
     positionMode = $("consume-start").value;
     follow.disabled = positionMode === "end";
     follow.checked = follow.disabled || followAfterBacklog;
-    const help = {recent: "Offsets back", offset: "Offset", timestamp: "ISO 8601 timestamp"};
-    const label = $("consume-position-label");
-    label.hidden = !Object.hasOwn(help, positionMode);
-    label.firstChild.textContent = (help[positionMode] || "") + " ";
+    updateConsumeHints();
     field.inputMode = positionMode === "timestamp" ? "text" : "numeric";
     field.placeholder = positionMode === "timestamp" ? "2026-12-12T12:00:00Z" : "";
     field.value = startPositions[positionMode] || "";
-    field.required = !label.hidden;
+    field.required = !$("consume-position-label").hidden;
   };
   $("consume-form").onsubmit = async event => {
     event.preventDefault();
@@ -249,15 +321,16 @@ function initRecords() {
       error.hidden = false;
       return;
     }
+    if ($("consume-submit").disabled) return;
     $("consume-submit").disabled = true;
     const ok = await readerCommand("start", {topic, start, limit,
-      partitions: [...$("consume-partitions").selectedOptions].map(option => Number(option.value)),
+      partitions: selectedPartitions(),
       recent: start === "recent" ? position : "0", offset: start === "offset" ? position : "0",
       timestamp: start === "timestamp" ? position : "", follow: follow.checked,
       key: $("consume-key").value, key_op: Number($("consume-key-op").value),
       value: $("consume-value").value, value_op: Number($("consume-value-op").value),
     });
-    $("consume-submit").disabled = false;
+    updatePartitionCount();
     if (ok) {
       $("consume").close();
       $("tail").focus();
@@ -272,8 +345,12 @@ function initRecords() {
   };
   $("record-filter").oninput = scheduleDraw;
   $("follow-records").onchange = scheduleDraw;
-  $("payload-view").onchange = () => drawInspector(records.get(selectedRecord));
+  $("payload-view").onchange = () => {
+    drawInspector(records.get(selectedRecord));
+    drawShortcutGuide();
+  };
   $("copy").onclick = async () => {
+    if ($("payload").hidden && $("structured-payload").hidden) return;
     try {
       const text = $("payload").hidden ? $("structured-payload").innerText : $("payload").textContent;
       await navigator.clipboard.writeText(text);

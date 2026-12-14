@@ -50,6 +50,7 @@ function editProduce() {
   produceToken = "";
   $("produce-review-pane").hidden = true;
   $("produce-form").hidden = false;
+  updateDialogHints($("produce-dialog"));
 }
 
 async function produceRequest(path, data) {
@@ -61,9 +62,18 @@ async function produceRequest(path, data) {
 
 function initProduce() {
   $("produce-button").onclick = () => openProduce(selectedTopic);
-  $("produce-edit").onclick = () => { if (!producing) editProduce(); };
+  $("produce-edit").onclick = () => {
+    if (producing) return;
+    editProduce();
+    $("produce-review").focus();
+  };
   $("produce-cancel").onclick = () => { if (!producing) $("produce-dialog").close(); };
-  $("produce-dialog").oncancel = event => { if (producing) event.preventDefault(); };
+  $("produce-dialog").oncancel = event => {
+    if (producing || !$("produce-review-pane").hidden) {
+      event.preventDefault();
+      if (!producing) $("produce-edit").click();
+    }
+  };
   $("produce-type").onchange = updateProduceEncoding;
   $("add-header").onclick = () => {
     const container = $("produce-headers");
@@ -94,6 +104,7 @@ function initProduce() {
       $("produce-review-pane").hidden = false;
       $("produce-send-error").hidden = true;
       $("produce-send").disabled = false;
+      updateDialogHints($("produce-dialog"));
       $("produce-edit").focus();
     } catch (error) {
       $("produce-error").textContent = error.message;

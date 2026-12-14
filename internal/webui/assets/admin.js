@@ -42,6 +42,8 @@ function openAdmin(actions, target = "", row = null, initial = actions[0]) {
   adminContext = {target, row};
   const action = $("admin-action");
   action.replaceChildren(...actions.map(key => new Option(adminNames[key], key)));
+  if (actions.length > 1) action.dataset.alt = "o";
+  else delete action.dataset.alt;
   action.value = initial;
   $("admin-outcome").hidden = true;
   showAdminDraft();
@@ -56,9 +58,10 @@ function showAdminDraft() {
   $("admin-form").hidden = false;
 }
 
-function formField(label, initial = "", choices, options = {}) {
+function appendField(container, alt, label, initial = "", choices, options = {}) {
   const wrap = document.createElement("label");
   const input = document.createElement(choices ? "select" : "input");
+  if (alt) input.dataset.alt = alt;
   if (choices) {
     for (const choice of choices) {
       const [value, text] = Array.isArray(choice) ? choice : [choice, choice];
@@ -72,13 +75,8 @@ function formField(label, initial = "", choices, options = {}) {
   }
   input.value = initial;
   wrap.append(document.createTextNode(label + " "), input);
-  return {wrap, input};
-}
-
-function appendField(container, ...args) {
-  const field = formField(...args);
-  container.append(field.wrap);
-  return field.input;
+  container.append(wrap);
+  return input;
 }
 
 function chooseSettings(container, choices) {
@@ -86,19 +84,39 @@ function chooseSettings(container, choices) {
   controls.className = "setting-controls";
   const catalog = choices ? new Map(choices.map(row => [row.name, row])) : null;
   const rows = [];
-  const key = catalog ? appendField(controls, "Setting", "", [["", "Choose a setting"],
+  const key = catalog ? appendField(controls, "b", "Setting", "", [["", "Choose a setting"],
     ...choices.filter(row => row.editable).map(row => row.name)]) :
-    appendField(controls, "Setting name");
+    appendField(controls, "o", "Setting name");
   const add = document.createElement("button");
   add.type = "button";
+  add.dataset.alt = "s";
   add.textContent = "Add setting";
   const list = document.createElement("div");
   list.className = "admin-setting-list";
   controls.append(add);
   container.append(controls, list);
+  // Only the last focused setting owns the value and default shortcuts.
+  let active;
+  function activate(row) {
+    if (active) {
+      delete active.value.dataset.alt;
+      delete active.defaultBox.dataset.alt;
+    }
+    active = row;
+    if (row) {
+      row.value.dataset.alt = "v";
+      if (row.current) row.defaultBox.dataset.alt = "d";
+    }
+    updateDialogHints($("admin-dialog"));
+  }
   add.onclick = () => {
     const name = key.value.trim();
-    if (!name || rows.some(row => row.name === name)) return;
+    if (!name) return;
+    const existing = rows.find(row => row.name === name);
+    if (existing) {
+      (existing.value.disabled ? existing.defaultBox : existing.value).focus();
+      return;
+    }
     const line = document.createElement("fieldset");
     const title = document.createElement("legend");
     title.textContent = name;
@@ -109,11 +127,14 @@ function chooseSettings(container, choices) {
       caption.textContent = "Current " + current.display + " · " + current.source;
       line.append(caption);
     }
-    const value = appendField(line, "New value", current?.value ?? "");
+    const value = appendField(line, "", "New value", current?.value ?? "");
     const defaultBox = document.createElement("input");
     if (current) {
       defaultBox.type = "checkbox";
-      defaultBox.onchange = () => { value.disabled = defaultBox.checked; };
+      defaultBox.onchange = () => {
+        value.disabled = defaultBox.checked;
+        updateDialogHints($("admin-dialog"));
+      };
       const label = document.createElement("label");
       label.className = "inline-control";
       label.append(defaultBox, "Use broker default");
@@ -123,7 +144,13 @@ function chooseSettings(container, choices) {
     remove.type = "button";
     remove.textContent = "Remove setting";
     const row = {name, value, current, defaultBox};
-    remove.onclick = () => { rows.splice(rows.indexOf(row), 1); line.remove(); key.focus(); };
+    line.addEventListener("focusin", () => { if (row !== active) activate(row); });
+    remove.onclick = () => {
+      rows.splice(rows.indexOf(row), 1);
+      line.remove();
+      activate(row === active ? rows.at(-1) : active);
+      key.focus();
+    };
     line.append(remove);
     list.append(line);
     rows.push(row);
@@ -144,16 +171,58 @@ function aclFields(container, row) {
   const before = row && Object.fromEntries(names.map((name, index) => [name, row[index]]));
   const existing = before || {principal: "User:", kind: "TOPIC", resource: "", pattern: "LITERAL", host: "*", operation: "READ", permission: "ALLOW"};
   const fields = {
-    principal: appendField(container, "Principal", existing.principal, null, {required: true}),
-    kind: appendField(container, "Resource type", existing.kind, ["TOPIC", "GROUP", "CLUSTER", "TRANSACTIONAL_ID", "DELEGATION_TOKEN", "USER"]),
-    resource: appendField(container, "Resource", existing.resource, null, {required: true}),
-    pattern: appendField(container, "Pattern", existing.pattern, ["LITERAL", "PREFIXED"]),
-    host: appendField(container, "Host", existing.host, null, {required: true}),
-    operation: appendField(container, "Operation", existing.operation, ["READ", "WRITE", "CREATE", "DELETE", "ALTER", "DESCRIBE",
+    principal: appendField(container, "u", "Principal", existing.principal, null, {required: true}),
+    kind: appendField(container, "t", "Resource type", existing.kind, ["TOPIC", "GROUP", "CLUSTER", "TRANSACTIONAL_ID", "DELEGATION_TOKEN", "USER"]),
+    resource: appendField(container, "n", "Resource", existing.resource, null, {required: true}),
+    pattern: appendField(container, "p", "Pattern", existing.pattern, ["LITERAL", "PREFIXED"]),
+    host: appendField(container, "h", "Host", existing.host, null, {required: true}),
+    operation: appendField(container, "o", "Operation", existing.operation, ["READ", "WRITE", "CREATE", "DELETE", "ALTER", "DESCRIBE",
       "CLUSTER_ACTION", "DESCRIBE_CONFIGS", "ALTER_CONFIGS", "IDEMPOTENT_WRITE", "CREATE_TOKENS", "DESCRIBE_TOKENS", "ALL", "TWO_PHASE_COMMIT"]),
-    permission: appendField(container, "Permission", existing.permission, ["ALLOW", "DENY"]),
+    permission: appendField(container, "e", "Permission", existing.permission, ["ALLOW", "DENY"]),
   };
   return () => ({before, after: Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, field.value]))});
+}
+
+function chooseResetPartitions(container, offsets) {
+  const controls = document.createElement("div");
+  controls.className = "setting-controls";
+  const count = document.createElement("span");
+  count.setAttribute("role", "status");
+  controls.append(count);
+  const list = document.createElement("div");
+  list.className = "admin-offsets";
+  const checks = offsets.map((part, index) => {
+    const label = document.createElement("label");
+    label.className = "inline-control";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.tabIndex = index ? -1 : 0;
+    if (!index) check.dataset.alt = "p";
+    label.append(check, part.topic + " [" + part.id + "] · " + part.offset);
+    list.append(label);
+    return check;
+  });
+  const selected = () => offsets.filter((_, index) => checks[index].checked);
+  function updateCount() {
+    count.textContent = selected().length + " / " + checks.length + " committed partitions selected";
+  }
+  for (const [alt, text] of [["a", "All"], ["n", "None"]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.alt = alt;
+    button.textContent = text;
+    button.disabled = !checks.length;
+    button.onclick = () => {
+      for (const check of checks) check.checked = alt === "a";
+      updateCount();
+    };
+    controls.append(button);
+  }
+  list.onchange = updateCount;
+  bindPartitionList(list);
+  updateCount();
+  container.append(controls, list);
+  return () => selected().map(({topic, id}) => ({topic, id}));
 }
 
 async function renderAdminFields() {
@@ -171,13 +240,14 @@ async function renderAdminFields() {
   readDraft = () => ({action, target});
   $("admin-review").disabled = false;
   if (action === "topic-create") {
-    const name = appendField(box, "Topic name", "", null, {required: true});
-    const partitions = appendField(box, "Partitions", "1", null, {type: "number", required: true, min: 1, max: 2147483647});
-    const replicas = appendField(box, "Replication factor", "1", null, {type: "number", required: true, min: 1, max: 32767});
+    const name = appendField(box, "n", "Topic name", "", null, {required: true});
+    const partitions = appendField(box, "p", "Partitions", "1", null, {type: "number", required: true, min: 1, max: 2147483647});
+    const replicas = appendField(box, "f", "Replication factor", "1", null, {type: "number", required: true, min: 1, max: 32767});
     const settings = chooseSettings(box);
     readDraft = () => ({action, target: name.value, partitions: Number(partitions.value), replicas: Number(replicas.value), settings: settings()});
   } else if (action === "topic-configure" || action === "group-reset") {
     $("admin-review").disabled = true;
+    updateDialogHints($("admin-dialog"));
     const loading = document.createElement("p");
     loading.textContent = "Loading current Kafka state…";
     box.append(loading);
@@ -189,37 +259,16 @@ async function renderAdminFields() {
         const settings = chooseSettings(box, data.settings || []);
         readDraft = () => ({action, target, settings: settings()});
       } else {
-        const mode = appendField(box, "Reset mode", "relative", [["relative", "Relative offset"], ["absolute", "Exact offset"],
+        const mode = appendField(box, "m", "Reset mode", "relative", [["relative", "Relative offset"], ["absolute", "Exact offset"],
           ["timestamp", "Timestamp"], ["earliest", "Retained beginning"], ["latest", "Log end"]]);
-        const value = appendField(box, "Offset change or timestamp", "", null, {required: true});
-        mode.onchange = () => { value.parentElement.hidden = ["earliest", "latest"].includes(mode.value); value.disabled = value.parentElement.hidden; };
-        const heading = document.createElement("p");
-        heading.textContent = "Select committed partitions";
-        const all = document.createElement("input");
-        all.type = "checkbox";
-        const allLabel = document.createElement("label");
-        allLabel.className = "inline-control";
-        allLabel.append(all, "Select all");
-        const fieldset = document.createElement("div");
-        fieldset.className = "admin-offsets";
-        const parts = (data.offsets || []).map(part => {
-          const label = document.createElement("label");
-          label.className = "inline-control";
-          const check = document.createElement("input");
-          check.type = "checkbox";
-          check.onchange = () => {
-            const selected = parts.filter(item => item.check.checked).length;
-            all.checked = selected === parts.length;
-            all.indeterminate = selected > 0 && !all.checked;
-          };
-          label.append(check, part.topic + " [" + part.id + "] · " + part.offset);
-          fieldset.append(label);
-          return {part, check};
-        });
-        all.onchange = () => parts.forEach(({check}) => { check.checked = all.checked; });
-        box.append(heading, allLabel, fieldset);
-        readDraft = () => ({action, target, mode: mode.value, value: value.value,
-          selected: parts.filter(item => item.check.checked).map(({part}) => ({topic: part.topic, id: part.id}))});
+        const value = appendField(box, "v", "Offset change or timestamp", "", null, {required: true});
+        mode.onchange = () => {
+          value.parentElement.hidden = ["earliest", "latest"].includes(mode.value);
+          value.disabled = value.parentElement.hidden;
+          updateDialogHints($("admin-dialog"));
+        };
+        const selected = chooseResetPartitions(box, data.offsets || []);
+        readDraft = () => ({action, target, mode: mode.value, value: value.value, selected: selected()});
       }
       $("admin-review").disabled = false;
     } catch (error) {
@@ -232,12 +281,13 @@ async function renderAdminFields() {
     const [principal, kind, resource, pattern, host, operation, permission] = row;
     readDraft = () => ({action, before: {principal, kind, resource, pattern, host, operation, permission}});
   } else if (action === "scram-add") {
-    const user = appendField(box, "Username", "", null, {required: true});
-    const mechanism = appendField(box, "Mechanism", "SCRAM-SHA-512", ["SCRAM-SHA-256", "SCRAM-SHA-512"]);
+    const user = appendField(box, "u", "Username", "", null, {required: true});
+    const mechanism = appendField(box, "m", "Mechanism", "SCRAM-SHA-512", ["SCRAM-SHA-256", "SCRAM-SHA-512"]);
     readDraft = () => ({action, target: user.value, mechanism: mechanism.value});
   } else if ((action === "scram-rotate" || action === "scram-revoke") && row) {
     readDraft = () => ({action, target: row[0], mechanism: row[1], iterations: Number(row[2])});
   }
+  updateDialogHints($("admin-dialog"));
 }
 
 function setAdminError(id, message) {
@@ -258,9 +308,21 @@ function initAdmin() {
   $("group-manage").onclick = () => openAdmin(groupActions, selectedGroup);
   $("admin-action").onchange = renderAdminFields;
   $("admin-cancel").onclick = () => { if (!adminBusy) $("admin-dialog").close(); };
-  $("admin-edit").onclick = () => { if (!adminBusy) showAdminDraft(); };
-  $("admin-dialog").oncancel = event => { if (adminBusy) event.preventDefault(); };
+  $("admin-edit").onclick = () => {
+    if (adminBusy) return;
+    showAdminDraft();
+    updateDialogHints($("admin-dialog"));
+    $("admin-review").focus();
+  };
+  $("admin-dialog").oncancel = event => {
+    if (adminBusy || !$("admin-confirm-form").hidden) {
+      event.preventDefault();
+      if (!adminBusy) $("admin-edit").click();
+    }
+  };
   $("admin-dialog").onclose = () => {
+    // A queued close event can arrive after a shortcut reopened the dialog.
+    if ($("admin-dialog").open) return;
     fieldsRequest?.abort();
     showAdminDraft();
     $("admin-fields").replaceChildren();
@@ -285,6 +347,7 @@ function initAdmin() {
       setAdminError("admin-apply-error", "");
       $("admin-apply").disabled = adminReceipt.password && !window.isSecureContext;
       if ($("admin-apply").disabled) setAdminError("admin-apply-error", "Use HTTPS to enter a Kafka password.");
+      updateDialogHints($("admin-dialog"));
       $("admin-confirm").focus();
     } catch (error) {
       setAdminError("admin-error", error.message);
@@ -294,9 +357,20 @@ function initAdmin() {
       adminBusy = false;
     }
   };
-  $("admin-confirm-form").onsubmit = async event => {
+  // Confirmation input can advance focus, but only explicit Apply can write.
+  $("admin-confirm-form").onsubmit = event => event.preventDefault();
+  $("admin-confirm-form").onkeydown = event => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.repeat) return event.preventDefault();
+    if (!event.target.matches("input")) return;
     event.preventDefault();
     if (adminBusy || !adminReceipt) return;
+    if (event.target === $("admin-confirm") && !$("admin-passwords").hidden) $("admin-password").focus();
+    else if (event.target === $("admin-password")) $("admin-repeat").focus();
+    else $("admin-apply").focus();
+  };
+  $("admin-apply").onclick = async () => {
+    if (adminBusy || !adminReceipt || $("admin-confirm-form").hidden) return;
     const confirm = $("admin-confirm").value;
     const password = adminReceipt.password ? $("admin-password").value : "";
     if (confirm !== adminReceipt.confirm || (adminReceipt.password && (!password || password !== $("admin-repeat").value))) {

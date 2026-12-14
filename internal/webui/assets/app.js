@@ -7,12 +7,25 @@ function makeSessionID() {
 }
 const session = makeSessionID();
 let workspace = "topics";
+const backTo = {clusters: "topics", messages: "topics"};
 let catalog = [];
 let selectedTopic = "";
 let topic = "";
 let stream;
-function showWorkspace(name) {
+function showWorkspace(name, consumerTopic = "") {
+  if (name === "groups" && groupTopic !== consumerTopic) {
+    groupTopic = consumerTopic;
+    selectedGroup = "";
+    $("group-filter").value = "";
+    if (workspace === name) {
+      watchDetails();
+      drawGroups();
+      drawGroupDetails();
+    }
+  }
   if (workspace !== name) {
+    if (Object.hasOwn(backTo, name)) backTo[name] = workspace;
+    if (workspace === "topics" || workspace === "groups") delete $(workspace + "-panel").dataset.zoom;
     workspace = name;
     watchDetails();
     for (const workspaceName of workspaces) {
@@ -51,15 +64,15 @@ function drawTopicDetails() {
   const item = catalog.find(item => item.name === selectedTopic);
   $("topic-details").hidden = !item;
   $("topic-details-empty").hidden = !!item;
+  if (!item) delete $("topics-panel").dataset.zoom;
   if (!item) return;
   showName("selected-topic", item.name);
   $("selected-partition-count").textContent = item.partitions.length;
   drawPartitionSample("topic", topicDetail?.name === selectedTopic ? topicDetail : null);
 }
 
-async function openMessages() {
-  if ($("topic-details").hidden || readerBusy) return false;
-  const chosenTopic = selectedTopic;
+async function openMessages(chosenTopic = selectedTopic) {
+  if (!catalog.some(item => item.name === chosenTopic) || readerBusy) return false;
   if (topic !== chosenTopic) {
     if (activeReaderStates.has(readerState) && !await readerCommand("stop")) return false;
     readerID = 0;
@@ -127,7 +140,7 @@ function connect() {
 
 $("filter").oninput = drawTopics;
 $("group-filter").oninput = drawGroups;
-$("internal-topics").onchange = drawTopics;
+$("internal-topics").onchange = () => { drawTopics(); drawShortcutGuide(); };
 $("topic-sort").onchange = drawTopics;
 $("group-sort").onchange = drawGroups;
 setInterval(refreshSampleAges, 1000);
@@ -137,7 +150,10 @@ $("reconnect").onclick = () => {
   connect();
 };
 $("browse-topics").onclick = () => showWorkspace("topics");
-$("open-messages").onclick = openMessages;
+$("open-messages").onclick = () => openMessages();
+$("topic-consumers").onclick = () => showWorkspace("groups", selectedTopic);
+$("all-groups").onclick = () => showWorkspace("groups");
+$("back-to-topic").onclick = () => { showWorkspace("topics"); focusWorkspaceRows(); };
 initRecords();
 initInventory();
 initProduce();

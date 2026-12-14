@@ -156,7 +156,7 @@ Open a consumer group, then a partition, to see its lag, owner, consumption rate
 
 ### Inspect, copy, and export payloads
 
-From a topic or partition, press `c` to open Consume and toggle partitions with Space. For a new reader, katui starts 100 offsets back per selected partition and stops after 1,000 matching records or the captured log end. Press Alt+C to start.
+From a topic or partition, press `c` to open Consume. Use `a` for all partitions, `n` for none, or Space to toggle one. For a new reader, katui starts 100 offsets back per selected partition and stops after 1,000 matching records or the captured log end. Press Alt+C to start.
 
 Use Alt+S to focus **Start**, then Enter to open the list. Use Up/Down or `k`/`j` to highlight **Live/end**, **Recent offsets**, **Retained beginning**, **Timestamp**, or **Exact offset**. Press Enter to select or Esc to keep your previous choice.
 
@@ -243,13 +243,40 @@ consumption rate and the minimum and maximum lag for active (assigned) and idle
 (unassigned) partitions. Sort by **Highest partition lag** to find a single
 partition falling behind. Hover over compact counts for exact values.
 
+Click a partition row to update its chart. **Zoom** expands the chart and
+partition table. In Consumer Groups it also shows ownership and the initial
+lag. **Caught up** measures the percentage of that lag cleared since observation
+began. A negative value means the backlog grew. The ETA needs 60 seconds of
+samples and uses the net decline in lag, including new arrivals.
+
 Tabs on the same cluster share a sampler. While Topics is open, Katui batches
 offsets for all topics every 5 seconds and checks replica sizes every 30 seconds.
-Rates need two samples. The full group list refreshes every 5 seconds in Consumer
+Rates need two samples. Topic charts use up to 90 rate samples from the overview,
+including those collected before you opened the topic. The **Avg60/s** column
+shows the average incoming rate over up to 60 seconds.
+The full group list refreshes every 5 seconds in Consumer
 Groups and every 15 seconds in Topics. Opened groups keep updating every 5 seconds
 when you switch views. Metadata refreshes every 30 seconds. After the last tab
 disconnects, Katui clears rate history and stops polling automatically discovered
 profiles. Explicitly configured connections keep checking metadata for readiness.
+
+### Web shortcuts
+
+**TUI shortcuts** work in every theme. Choose **katui** for a compact
+monospace layout with key hints beside the controls. Press `?` for commands
+in the current workspace and `?` again for the keyboard reference.
+
+- Use `1`–`6` to switch workspaces, `/` to search, and `j`/`k` or the arrow
+  keys to move. In Topics, press `g` to see the topic's consumer groups.
+- Open a topic or group with Enter, then Tab to its partitions. Press `z` to
+  zoom or restore the details and `c` to consume from the highlighted partition.
+- In Consume, use `a` for all partitions, `n` for none, and Space to toggle
+  one. In a field, use `Alt+A` or `Alt+N`. Press `Alt+C` to start reading.
+- In Messages, Enter opens the inspector, `/` searches the payload, and
+  `n` / `N` move between matches. Use `z` to zoom and `b` to return to records.
+- In the record list, Space checks one record, `a` checks all visible records,
+  and `n` clears the checks. Press `w` to compare previews, `1` / `2` to switch
+  between payloads and metadata, and Left / Right to move through pairs.
 
 ### Differences from the terminal client
 
@@ -257,14 +284,12 @@ profiles. Explicitly configured connections keep checking metadata for readiness
   `--enable-produce` for reviewed sends or `--enable-admin` for admin writes.
 - **Connections.** Use `--profiles-file /path/to/connections.json --cluster NAME`
   to offer a separate set of profiles and choose which one opens first.
-- **Themes.** Choose Midnight, Daylight, Amber or Compact. Compact uses a
-  denser monospace layout. **TUI shortcuts** work in every theme.
 - **Colors.** Use **Toggle color** in the inspector or press comma (`,`) with
   TUI shortcuts enabled. JSON and Protobuf use the same colors for each data
   type in formatted text and trees. The browser remembers your preference.
-- **Inspection.** The web app compares two previews and stores uploaded
+- **Inspection.** The web app compares previews two at a time and stores uploaded
   Protobuf schemas for the active stream. Reconnect and start a new reader or
-  reload the schema as needed. Use the terminal interface for multi-record
+  reload the schema as needed. Use the terminal interface for full-payload
   comparison, saved per-topic inspector profiles, or inline Protobuf editing.
   The web app retains up to 64 KiB per value in memory. Set
   `--payload-storage-mib` to share a temporary disk quota across sessions

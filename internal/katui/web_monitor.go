@@ -21,9 +21,41 @@ type webBroker struct {
 	measurements map[observationKey]*measurement
 	last         webui.Observation
 	catalog      kadm.TopicDetails
-	topicEnds    map[string][]int64 // One previous sample per topic, in partition order.
+	topicEnds    map[string]topicEndHistory
 	diskSizes    map[partKey]int64
 	sizeError    error
+}
+
+// The overview already reads every partition. Keep just those log ends and
+// one timestamp per topic per poll until a browser opens a partition chart.
+type topicEndSample struct {
+	at   time.Time
+	ends []int64 // In metadata order. A nil slice records a missing sample.
+}
+
+type topicEndHistory []topicEndSample
+
+func (h topicEndHistory) add(at time.Time, ends []int64) topicEndHistory {
+	// The first visible rate needs one additional offset as its baseline.
+	if len(h) == chartSamples+1 {
+		h[0] = topicEndSample{}
+		h = h[1:]
+	}
+	return append(h, topicEndSample{at: at, ends: ends})
+}
+
+func (h topicEndHistory) warm(m *measurement, index int) {
+	// The caller observes the current poll separately, including partial data.
+	if len(h) < 2 {
+		return
+	}
+	for _, sample := range h[:len(h)-1] {
+		var end *int64
+		if index < len(sample.ends) {
+			end = &sample.ends[index]
+		}
+		m.observeTopic(sample.at, end)
+	}
 }
 
 func (b *webBroker) refreshTopics(ctx context.Context, out *webui.Observation) {
@@ -114,16 +146,23 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 		topics, _ = b.topicOffsets(ctx, md)
 		disk.Wait()
 		metrics := make(map[string]webui.TopicSummary, len(topics))
-		ends := make(map[string][]int64, len(topics))
+		histories := make(map[string]topicEndHistory, len(topics))
 		for name, topic := range topics {
 			for i, p := range topic.Partitions {
 				if size, ok := b.diskSizes[p.partKey]; ok {
 					topic.Partitions[i].Bytes = ptr(size)
 				}
 			}
-			metrics[name], ends[name] = summarizeWebTopic(topic, out.TopicMetrics[name], b.topicEnds[name])
+			history := b.topicEnds[name]
+			var previous []int64
+			if len(history) > 0 {
+				previous = history[len(history)-1].ends
+			}
+			metric, ends := summarizeWebTopic(topic, out.TopicMetrics[name], previous)
+			metrics[name] = metric
+			histories[name] = history.add(topic.At, ends)
 		}
-		out.TopicMetrics, b.topicEnds = metrics, ends
+		out.TopicMetrics, b.topicEnds = metrics, histories
 	})
 	pending.Go(func() {
 		if req.RefreshGroups {
@@ -155,7 +194,7 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 			continue
 		}
 		detail := webui.Detail{Name: name, At: sample.At, Error: sample.Error, Partitions: []webui.Partition{}}
-		for _, p := range sample.Partitions {
+		for index, p := range sample.Partitions {
 			if p.Bytes == nil && b.sizeError != nil && detail.Error == "" {
 				detail.Error = "Some replica sizes are unavailable."
 			}
@@ -163,6 +202,7 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 			m := b.measurements[key]
 			if m == nil || m.identity != sample.ID {
 				m = &measurement{identity: sample.ID}
+				b.topicEnds[name].warm(m, index)
 			}
 			m.observeTopic(sample.At, p.End)
 			next[key] = m
@@ -190,8 +230,7 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 	return out
 }
 
-// Only selected topics need chart histories. The overview compares consecutive
-// log ends, independent of changes in the retention window.
+// Compare consecutive log ends, independent of changes in the retention window.
 func summarizeWebTopic(sample topicSample, old webui.TopicSummary, previous []int64) (webui.TopicSummary, []int64) {
 	n := len(sample.Partitions)
 	summary := webui.TopicSummary{At: sample.At, LastAdvance: old.LastAdvance, Incomplete: sample.Error != "" || n == 0}
@@ -308,21 +347,35 @@ func webOffset(value *int64) string {
 }
 
 func monitoredPartition(p partition, m *measurement, group bool) webui.Partition {
+	lag := p.lag()
 	row := webui.Partition{
 		Topic: p.Topic, ID: p.Partition, Low: webOffset(p.Low), End: webOffset(p.End),
-		Commit: webOffset(p.Commit), Lag: webOffset(p.lag()), Bytes: webOffset(p.Bytes),
+		Commit: webOffset(p.Commit), Lag: webOffset(lag), Bytes: webOffset(p.Bytes),
 		Leader: p.Leader, Replicas: p.Replicas, InSync: p.ISR, Owner: p.Owner, Client: p.Client, Error: p.Error,
 		Resets: m.discontinuities,
 	}
 	offsets := &m.end
 	if group {
 		offsets = &m.commit
-		row.ETA = m.eta(p.lag(), false)
+		row.Host = p.Host
+		row.OwnerChanges = m.ownerChangeCount
+		row.InitialLag = webOffset(m.initialLag)
+		if rate, ok := m.end.instant(); ok {
+			row.IncomingRate = ptr(rate)
+		}
+		if progress, ok := m.progress(lag); ok {
+			row.Progress = ptr(progress)
+		}
+		row.ETA = m.eta(lag, false)
+		row.ETACompact = m.eta(lag, true)
 	} else if len(p.Replicas) > 0 {
 		row.Critical = criticalISR(len(p.ISR), len(p.Replicas), p.Leader != nil)
 	}
 	if rate, ok := offsets.instant(); ok {
 		row.Rate = ptr(rate)
+	}
+	if rate, _, ok := offsets.average(); ok {
+		row.AverageRate = ptr(rate)
 	}
 	row.History = webRateHistory(m)
 	return row

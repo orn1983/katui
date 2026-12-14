@@ -68,7 +68,7 @@ func TestOverviewBeforeSelection(t *testing.T) {
 		t.Fatalf("switching back should respect the disk interval: %+v", req)
 	}
 	leave()
-	if len(s.catalog.TopicMetrics) != 0 || len(s.catalog.Consumers) != 0 || !s.catalog.GroupsAt.IsZero() {
+	if len(s.catalog.TopicMetrics) != 0 || len(s.catalog.Consumers) != 0 || len(s.groupsByTopic) != 0 || !s.catalog.GroupsAt.IsZero() {
 		t.Fatal("sampler kept overview data after last disconnect")
 	}
 }
@@ -87,6 +87,92 @@ func TestSamplerToleratesTickerJitter(t *testing.T) {
 	if req, _ := s.watched(now.Add(30*time.Second-2*time.Microsecond), &last); !req.RefreshGroups || !req.RefreshSizes || !req.RefreshMetadata {
 		t.Fatalf("missed 30-second refresh: %+v", req)
 	}
+}
+
+func TestSelectedTopicConsumersUseCachedGroups(t *testing.T) {
+	s := &server{watches: make(map[string]*watch), changed: make(chan struct{})}
+	viewer, leave := s.register(t.Context(), "tab")
+	defer leave()
+	viewer.topic = "orders"
+	next := Observation{
+		Groups: []string{"live", "idle", "other"},
+		GroupDetails: map[string]Detail{
+			"live":  {Partitions: []Partition{{Topic: "orders", Owner: "client"}}},
+			"idle":  {Partitions: []Partition{{Topic: "orders", Commit: "0"}}},
+			"other": {Partitions: []Partition{{Topic: "other", Commit: "1"}}},
+		},
+	}
+	s.publish(next, MonitorRequest{RefreshGroups: true})
+	check := func(want *topicConsumers) {
+		t.Helper()
+		update, _, _ := s.monitoring(viewer)
+		if !reflect.DeepEqual(update.TopicConsumers, want) {
+			t.Fatalf("topic consumers: %+v, want %+v", update.TopicConsumers, want)
+		}
+	}
+	want := &topicConsumers{Topic: "orders", Groups: []string{"live", "idle"}}
+	check(want)
+	viewer.workspace = "groups"
+	s.publish(next, MonitorRequest{TopicsVisible: true})
+	check(want)
+	viewer.topic = "empty"
+	check(&topicConsumers{Topic: "empty", Groups: []string{}})
+	viewer.topic = ""
+	check(nil)
+	viewer.topic, viewer.workspace = "orders", "messages"
+	check(nil)
+	viewer.workspace = "groups"
+	next.Groups = []string{"live", "other"}
+	s.publish(next, MonitorRequest{RefreshGroups: true})
+	check(&topicConsumers{Topic: "orders", Groups: []string{"live"}})
+}
+
+func TestManualRefreshIsSharedAndKeepsTheReader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		f := &samplingFixture{}
+		s := newServer(ctx, f, sampling.Interval, Features{})
+		const first, second = "11111111111111111111111111111111", "22222222222222222222222222222222"
+		viewer, leave := s.register(ctx, first)
+		defer leave()
+		reader := viewer.reader
+		_, leaveOther := s.register(ctx, second)
+		defer leaveOther()
+		synctest.Wait()
+		f.calls = nil
+		refresh := func(id, workspace string) {
+			t.Helper()
+			body, err := json.Marshal(watchRequest{Session: id, Workspace: workspace, Refresh: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			s.watch(w, httptest.NewRequest(http.MethodPut, "/watch", bytes.NewReader(body)))
+			if w.Code != http.StatusNoContent {
+				t.Fatalf("refresh: %d %s", w.Code, w.Body)
+			}
+			synctest.Wait()
+		}
+		refresh(first, "messages")
+		if len(f.calls) != 0 {
+			t.Fatal("refreshed an invisible monitor")
+		}
+		refresh(first, "topics")
+		refresh(first, "topics")
+		refresh(second, "groups")
+		if len(f.calls) != 1 || !f.calls[0].RefreshGroups || !f.calls[0].RefreshMetadata || f.calls[0].RefreshSizes {
+			t.Fatalf("unexpected requests during refresh burst: %+v", f.calls)
+		}
+		time.Sleep(time.Second)
+		refresh(second, "groups")
+		if len(f.calls) != 2 || !f.calls[1].RefreshGroups {
+			t.Fatalf("group refresh did not wake the observer: %+v", f.calls)
+		}
+		if s.watches[first] != viewer || viewer.reader != reader {
+			t.Fatal("refresh replaced the reader session")
+		}
+	})
 }
 
 func TestLocalProfileStopsPollingBetweenVisits(t *testing.T) {

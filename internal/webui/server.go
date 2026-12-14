@@ -79,10 +79,12 @@ type server struct {
 	mu                         sync.Mutex
 	catalog                    catalog
 	topicDetails, groupDetails map[string]Detail
+	groupsByTopic              map[string][]string // Index shared by all tabs, never serialized in full.
 	watches                    map[string]*watch
 	wake                       chan struct{}
 	resetHistory               bool
 	refresh                    bool
+	lastManualRefresh          time.Time
 	changed                    chan struct{}
 	streams                    chan struct{}
 }

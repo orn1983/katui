@@ -30,7 +30,10 @@ func (b *webBroker) RunTerminal(ctx context.Context, features webui.Features, co
 		connection.disableAdmin = !features.Admin
 		connection.requireProduceReview = true
 		ui := newUI(ctx, connection)
+		ui.store = b.store.session()
 		ui.webShortcutsOff.Store(shortcutsOff)
+		ui.webPasteEvent = tcell.NewEventKey(tcell.KeyF63, 0, tcell.ModNone)
+		ui.webPastes = make(chan string, 1)
 		ui.graphicalCharts = true
 		screen := &terminalScreen{
 			SimulationScreen: tcell.NewSimulationScreen("UTF-8"),
@@ -235,14 +238,17 @@ func (s *terminalScreen) accept(ctx context.Context, input <-chan webui.Terminal
 					s.PostEventWait(key)
 				}
 			case "text":
-				s.PostEventWait(tcell.NewEventPaste(true))
-				for _, char := range event.Text {
-					if ctx.Err() != nil {
-						return
-					}
-					s.PostEventWait(tcell.NewEventKey(tcell.KeyRune, char, tcell.ModNone))
+				// Queue a whole paste alongside regular key events. A disconnect
+				// cannot strand tview in paste mode or swallow the shutdown event.
+				if event.Text == "" {
+					continue
 				}
-				s.PostEventWait(tcell.NewEventPaste(false))
+				select {
+				case ui.webPastes <- event.Text:
+					s.PostEventWait(ui.webPasteEvent)
+				case <-ctx.Done():
+					return
+				}
 			case "mouse":
 				var button tcell.ButtonMask
 				switch event.Mouse {

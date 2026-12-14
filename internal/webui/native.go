@@ -64,12 +64,8 @@ func loopbackHost(host string) bool {
 }
 
 func localTerminal(w http.ResponseWriter, r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.Host)
-	if err != nil {
-		host = r.Host
-	}
 	site := r.Header.Get("Sec-Fetch-Site")
-	if !LoopbackAddress(r.RemoteAddr) || !loopbackHost(host) || (site != "" && site != "same-origin") ||
+	if !LoopbackAddress(r.RemoteAddr) || !loopbackHost(requestHost(r.Host)) || (site != "" && site != "same-origin") ||
 		r.Header.Get("Forwarded") != "" || r.Header.Get("X-Forwarded-For") != "" ||
 		r.Header.Get("X-Forwarded-Host") != "" {
 		http.Error(w, "the terminal client is available only via direct localhost connections", http.StatusForbidden)
@@ -169,6 +165,8 @@ func (s *server) terminalEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+const maxTerminalTextBytes = 16 << 10
+
 func (s *server) terminalInput(w http.ResponseWriter, r *http.Request) {
 	if !localTerminal(w, r) {
 		return
@@ -177,10 +175,15 @@ func (s *server) terminalInput(w http.ResponseWriter, r *http.Request) {
 		Session string        `json:"session"`
 		Event   TerminalInput `json:"event"`
 	}
-	if !decodeCommand(w, r, &req, 32<<10) {
+	// An escaped control character can take six bytes in the JSON envelope.
+	if !decodeCommand(w, r, &req, 6*maxTerminalTextBytes+1024) {
 		return
 	}
-	if !validSession(req.Session) || len(req.Event.Key) > 32 || len(req.Event.Text) > 16<<10 {
+	if len(req.Event.Text) > maxTerminalTextBytes {
+		http.Error(w, "Paste rejected. The limit is 16 KiB of UTF-8 text.", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if !validSession(req.Session) || len(req.Event.Key) > 32 {
 		http.Error(w, "invalid terminal input", http.StatusBadRequest)
 		return
 	}

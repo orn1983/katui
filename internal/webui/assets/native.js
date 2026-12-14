@@ -77,15 +77,25 @@ function drawTerminal(frame) {
   }
 }
 
+function nativeStatus(message, error = false) {
+  const status = $("native-status");
+  status.classList.toggle("screen-reader", !error);
+  status.textContent = message;
+}
+
 function nativeSend(event) {
   const source = nativeStream;
   nativeQueue = nativeQueue.then(async () => {
     if (!nativeActive || source !== nativeStream || source?.readyState !== EventSource.OPEN) return;
+    if (event.kind === "text" && new TextEncoder().encode(event.text).length > 16 * 1024) {
+      throw new Error("Paste rejected. The limit is 16 KiB of UTF-8 text.");
+    }
     const response = await fetch("./native/input", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({session: nativeSession, event})});
     if (!response.ok) throw new Error((await response.text()).trim());
+    if (event.kind === "text" && source === nativeStream) nativeStatus("Terminal client");
   }).catch(error => {
-    if (source === nativeStream) $("native-status").textContent = error.message;
+    if (source === nativeStream) nativeStatus(error.message, true);
   });
 }
 
@@ -118,11 +128,11 @@ function showNativeTerminal() {
   const source = new EventSource("./native/events?" + new URLSearchParams({session: nativeSession, columns, lines}));
   nativeStream = source;
   $("native-reopen").hidden = true;
-  $("native-status").textContent = "Opening terminal…";
+  nativeStatus("Opening terminal…");
   $("connection").textContent = "Connecting…";
   source.onopen = () => {
     if (nativeStream !== source) return;
-    $("native-status").textContent = "Terminal client";
+    nativeStatus("Terminal client");
     $("connection").textContent = "Connected";
     sendShortcutPreference();
     $("native-canvas").focus();
@@ -134,7 +144,7 @@ function showNativeTerminal() {
     if (nativeStream !== source) return;
     nativeStream.close();
     $("connection").textContent = "Disconnected";
-    $("native-status").textContent = message;
+    nativeStatus(message, true);
     $("native-reopen").hidden = false;
   };
   source.addEventListener("terminal-closed", event => closed(JSON.parse(event.data)));
@@ -218,9 +228,10 @@ function initNativeTerminal() {
     event.preventDefault();
     nativeSend(eventKey(event));
   };
-  canvas.onpaste = event => {
+  // Read directly from the clipboard before a single-line mobile input strips newlines.
+  canvas.onpaste = text.onpaste = event => {
     event.preventDefault();
-    nativeSend({kind: "text", text: event.clipboardData.getData("text/plain").slice(0, 4096)});
+    nativeSend({kind: "text", text: event.clipboardData.getData("text/plain")});
   };
   let cellPosition;
   canvas.onpointerdown = event => {

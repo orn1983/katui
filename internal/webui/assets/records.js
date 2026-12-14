@@ -215,10 +215,15 @@ function initRecords() {
   $("consume-options").onclick = openConsume;
   $("consume-cancel").onclick = () => { if (!readerBusy) $("consume").close(); };
   $("consume").oncancel = event => { if (readerBusy) event.preventDefault(); };
+  const follow = $("consume-follow");
+  let followAfterBacklog = follow.checked;
   $("consume-start").onchange = () => {
     const field = $("consume-position");
     startPositions[positionMode] = field.value;
+    if (positionMode !== "end") followAfterBacklog = follow.checked;
     positionMode = $("consume-start").value;
+    follow.disabled = positionMode === "end";
+    follow.checked = follow.disabled || followAfterBacklog;
     const help = {recent: "Offsets back", offset: "Offset", timestamp: "ISO 8601 timestamp"};
     const label = $("consume-position-label");
     label.hidden = !Object.hasOwn(help, positionMode);
@@ -244,7 +249,7 @@ function initRecords() {
     const ok = await readerCommand("start", {topic, start, limit,
       partitions: [...$("consume-partitions").selectedOptions].map(option => Number(option.value)),
       recent: start === "recent" ? position : "0", offset: start === "offset" ? position : "0",
-      timestamp: start === "timestamp" ? position : "", follow: $("consume-follow").checked,
+      timestamp: start === "timestamp" ? position : "", follow: follow.checked,
       key: $("consume-key").value, key_op: Number($("consume-key-op").value),
       value: $("consume-value").value, value_op: Number($("consume-value-op").value),
     });

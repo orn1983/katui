@@ -40,7 +40,10 @@ func (o *ReadOptions) validate() error {
 		return errors.New("partition IDs must be nonnegative")
 	}
 	switch o.Start {
-	case "end", "beginning":
+	case "end":
+		// At the captured end there is nothing to read until new records arrive.
+		o.Follow = true
+	case "beginning":
 	case "recent":
 		if o.Recent <= 0 {
 			return errors.New("recent offsets must be positive")

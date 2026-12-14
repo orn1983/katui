@@ -77,8 +77,7 @@ func TestBrowserTerminalUsesNativeSearchAndHelp(t *testing.T) {
 	})
 	input <- webui.TerminalInput{Kind: "key", Key: "/"}
 	see(func(_ string, frame webui.TerminalFrame) bool { return frame.Cursor != nil })
-	input <- webui.TerminalInput{Kind: "key", Key: "o"}
-	input <- webui.TerminalInput{Kind: "key", Key: "r"}
+	input <- webui.TerminalInput{Kind: "text", Text: "or"}
 	input <- webui.TerminalInput{Kind: "key", Key: "d"}
 	input <- webui.TerminalInput{Kind: "key", Key: "Escape"}
 	see(func(text string, frame webui.TerminalFrame) bool {
@@ -111,6 +110,10 @@ func TestBrowserTerminalUsesNativeSearchAndHelp(t *testing.T) {
 		return frame.Chart != nil && frame.Chart.Topic == "orders" && frame.Chart.Partition == 0 &&
 			len(frame.Chart.History) > 0 && !frame.Chart.History[0].At.IsZero()
 	})
+	// Closing a browser tab must still stop the terminal with pastes queued.
+	for range 3 {
+		input <- webui.TerminalInput{Kind: "text", Text: strings.Repeat("ð", 6000)}
+	}
 	cancel()
 	select {
 	case err := <-done:

@@ -1,6 +1,7 @@
 package katui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -148,6 +149,57 @@ func TestWebMonitorReportsGroupLagAndTopicOffsets(t *testing.T) {
 	resumed := web.Monitor(ctx, webui.MonitorRequest{RefreshGroups: true}).GroupDetails["analytics"].Partitions
 	if len(resumed) != 1 || resumed[0].Rate != nil || len(resumed[0].History) != 1 {
 		t.Fatalf("rates should restart after the last browser leaves: %+v", resumed)
+	}
+}
+
+func TestWebBrokerCachePolicy(t *testing.T) {
+	profiles := map[string]connectionProfile{
+		"secured": {Brokers: []string{"broker:9092"}, Security: &securityConfig{TLS: true}},
+	}
+	for _, tc := range []struct {
+		opts         options
+		wantDisabled bool
+	}{
+		{options{}, false},
+		{options{config: "client.json"}, true},
+		{options{sizeConfig: "disk.json"}, true},
+		{options{profileName: "secured"}, true},
+	} {
+		o := tc.opts
+		if err := configureWebBroker(&o, "broker:9092", profiles); err != nil {
+			t.Fatal(err)
+		}
+		if o.noCache != tc.wantDisabled {
+			t.Errorf("profile=%q config=%q disk=%q noCache=%t", o.profileName, o.config, o.sizeConfig, o.noCache)
+		}
+	}
+}
+
+func TestWebPreviewAcrossStoredUTF8Boundary(t *testing.T) {
+	store := newPayloadStore("", 0)
+	defer store.close()
+	cross := func(limit int) []byte {
+		return append(bytes.Repeat([]byte("a"), limit-1), []byte("🌍end")...)
+	}
+	value := cross(64 << 10)
+	r, err := saveRecord(&kgo.Record{
+		Key: cross(4096), Value: value,
+		Headers: []kgo.RecordHeader{{Key: "locale", Value: cross(1024)}},
+	}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.truncated() || r.valueSize != len(value) || r.fullAvailable() {
+		t.Fatal("store did not retain the expected preview-only record")
+	}
+	for _, part := range [][]byte{r.key, r.value, r.headers[0].Value} {
+		if got := webPreview(part, 256, false); got.Encoding != "text" || !got.Truncated || len(got.Text) != 256 {
+			t.Errorf("split UTF-8 rune gave encoding=%s length=%d", got.Encoding, len(got.Text))
+		}
+	}
+	value[0] = 0xff
+	if prefix := clip(value, 64<<10); !bytes.Equal(prefix, value[:64<<10]) || webPreview(prefix, 256, false).Encoding != "base64" {
+		t.Fatal("binary prefix was altered or treated as text")
 	}
 }
 

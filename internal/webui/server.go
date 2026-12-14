@@ -279,11 +279,11 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func Serve(ctx context.Context, address string, features Features, clusters []Cluster) error {
+func Serve(ctx context.Context, address string, hosts AllowedHosts, features Features, clusters []Cluster) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	s := &http.Server{
-		Addr: address, Handler: clusterRoutes(ctx, features, clusters),
+		Addr: address, Handler: hosts.protect(clusterRoutes(ctx, features, clusters)),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}

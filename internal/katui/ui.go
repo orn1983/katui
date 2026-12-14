@@ -71,6 +71,8 @@ type ui struct {
 	width, height                  int
 	resizePending                  atomic.Bool
 	webShortcutsOff                atomic.Bool
+	webPasteEvent                  *tcell.EventKey
+	webPastes                      chan string
 	graphicalCharts                bool
 	accent                         tcell.Color
 	message                        string
@@ -594,6 +596,13 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 	// Identify our wakeup by pointer so a user's F64 remains an ordinary key.
 	if ev == u.updateEvent {
 		u.applyUpdates()
+		return nil
+	}
+	if ev == u.webPasteEvent {
+		text := <-u.webPastes
+		if u.pages.HasFocus() {
+			u.pages.PasteHandler()(text, u.focus)
+		}
 		return nil
 	}
 	// The Web checkbox disables accelerators while preserving text entry,

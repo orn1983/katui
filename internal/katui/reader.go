@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -136,6 +137,13 @@ func (r *storedRecord) discardPayload() {
 func clip(data []byte, n int) []byte {
 	if data == nil {
 		return nil
+	}
+	// Keep text previews valid across the storage and display limits. Leave
+	// binary prefixes byte-exact and only check the full input for split runes.
+	if n < len(data) && !utf8.RuneStart(data[n]) && utf8.Valid(data) {
+		for !utf8.RuneStart(data[n]) {
+			n--
+		}
 	}
 	return append([]byte{}, data[:min(n, len(data))]...)
 }
@@ -306,6 +314,7 @@ func (u *ui) consume(topic string, id int32) {
 	valueOp := dropdown(form, buttonLabel("Value operator", "Alt+W"), operators, opts.valueOp, nil)
 	limit := field(form, buttonLabel("Matching limit", "Alt+L"), strconv.FormatInt(opts.limit, 10))
 	follow := check(form, buttonLabel("Keep following", "Alt+F"), opts.follow)
+	liveFollow := tview.NewCheckbox().SetLabel("Keep following (Live)").SetChecked(true).SetDisabled(true)
 	// tview sizes the label column from the visible items. Reserve the width
 	// of the longest start setting and one detail row across all modes.
 	startLabelWidth := tview.TaggedStringWidth(start.GetLabel())
@@ -325,7 +334,12 @@ func (u *ui) consume(topic string, id int32) {
 		default:
 			form.AddFormItem(startSpacer)
 		}
-		form.AddFormItem(key).AddFormItem(keyOp).AddFormItem(value).AddFormItem(valueOp).AddFormItem(limit).AddFormItem(follow)
+		form.AddFormItem(key).AddFormItem(keyOp).AddFormItem(value).AddFormItem(valueOp).AddFormItem(limit)
+		if mode == startEnd {
+			form.AddFormItem(liveFollow)
+		} else {
+			form.AddFormItem(follow)
+		}
 	}
 	renderForm(opts.start)
 	start.SetSelectedFunc(func(_ string, mode int) {
@@ -510,6 +524,10 @@ func (u *ui) beginReader(topic string, opts consumeOptions) error {
 	u.stopReader()
 	u.resetMessages()
 	u.readTopic = topic
+	// Apply Live to this read only. Preserve the user's setting for other starts.
+	if opts.start == startEnd {
+		opts.follow = true
+	}
 	u.readOptions = opts
 	if u.workspace != 2 {
 		u.workspaceBeforeMessages = u.workspace

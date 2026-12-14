@@ -195,6 +195,46 @@ func TestConsumeDefaultsToRecentSnapshot(t *testing.T) {
 	})
 }
 
+func TestConsumeLiveEndWaitsForNewRecordsAndPreservesSnapshotPreference(t *testing.T) {
+	b, cluster, producer := migrationBroker(t)
+	publish := func(value string) {
+		t.Helper()
+		record := &kgo.Record{Topic: migrationTopic, Partition: 0, Value: []byte(value)}
+		if err := producer.ProduceSync(t.Context(), record).FirstErr(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish("before")
+	md, err := b.metadata(t.Context(), migrationTopic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, screen, _ := startClusterUI(t, nil, "-b", cluster.ListenAddrs()[0])
+	open := func(direction tcell.Key) {
+		t.Helper()
+		u.post(func() {
+			u.metadata = md
+			u.consume(migrationTopic, 0)
+		})
+		clusterKey(t, screen, tcell.KeyRune, 's', tcell.ModAlt)
+		clusterKey(t, screen, direction, 0, 0)
+		clusterKey(t, screen, tcell.KeyEnter, 0, 0)
+		clusterKey(t, screen, tcell.KeyRune, 'c', tcell.ModAlt)
+	}
+	open(tcell.KeyUp) // Recent -> Live/end
+	waitKeyboardState(t, u, "Live/end did not wait at the log end", func() bool {
+		return u.readerState.state == "READING" && u.readOptions.start == startEnd && u.readOptions.follow && len(u.records) == 0
+	})
+	publish("after")
+	waitKeyboardState(t, u, "Live/end did not deliver the new record", func() bool {
+		return len(u.records) == 1 && u.records[0].id.offset == 1 && string(u.records[0].value) == "after"
+	})
+	open(tcell.KeyDown) // Live/end -> Recent
+	waitKeyboardState(t, u, "returning to Recent did not restore the snapshot setting", func() bool {
+		return u.readerState.state == "COMPLETE" && u.readOptions.start == startRecent && !u.readOptions.follow && len(u.records) == 2
+	})
+}
+
 func TestConsumeStartsAtExactOffsetFromFilter(t *testing.T) {
 	b, cluster, producer := migrationBroker(t)
 	seedMigrationOffsets(t, t.Context(), b, producer)

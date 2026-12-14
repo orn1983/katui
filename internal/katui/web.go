@@ -137,6 +137,8 @@ func webPreview(data []byte, limit int, pretty bool) webui.Preview {
 func RunWeb(ctx context.Context, args []string) int {
 	flags := flag.NewFlagSet("katui-web", flag.ContinueOnError)
 	address := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
+	hosts := make(webui.AllowedHosts)
+	flags.Func("allowed-host", "additional trusted HTTP hostname without a port (repeatable)", hosts.Add)
 	seeds := flags.String("b", "", "comma-separated Kafka brokers")
 	profile := flags.String("cluster", "", "use a named saved cluster profile")
 	clusterFile := flags.String("profiles-file", "", "server-side connection profile catalog to make available in the browser")
@@ -220,7 +222,8 @@ func RunWeb(ctx context.Context, args []string) int {
 		defer instance.close()
 		connections = append(connections, webui.Cluster{Name: name, Backend: &webBroker{broker: instance, store: store}})
 	}
-	if err := webui.Serve(ctx, *address, webui.Features{Produce: *allowProduce, Admin: *allowAdmin, NativeTUI: *nativeTUI}, connections); err != nil {
+	features := webui.Features{Produce: *allowProduce, Admin: *allowAdmin, NativeTUI: *nativeTUI}
+	if err := webui.Serve(ctx, *address, hosts, features, connections); err != nil {
 		log.Print("katui-web: ", err)
 		return 1
 	}
@@ -285,6 +288,7 @@ func loadWebProfiles(file string) (map[string]connectionProfile, error) {
 
 func configureWebBroker(o *options, seeds string, profiles map[string]connectionProfile) error {
 	if o.profileName == "" {
+		o.setCachePolicy()
 		return o.setBrokers(seeds)
 	}
 	if profiles == nil {

@@ -160,7 +160,9 @@ From a topic or partition, press `c` to open Consume and toggle partitions with 
 
 Use Alt+S to focus **Start**, then Enter to open the list. Use Up/Down or `k`/`j` to highlight **Live/end**, **Recent offsets**, **Retained beginning**, **Timestamp**, or **Exact offset**. Press Enter to select or Esc to keep your previous choice.
 
-The exact offset must fall between the retained start and log end of every selected partition. Select a single partition to look up a specific record. Exact offsets are inclusive. If the offset falls in a gap, reading starts at the next available record. Turn on **Keep following** to read new arrivals. The reader fetches records without joining a consumer group or committing offsets.
+**Live/end** waits for new arrivals automatically. For other start positions, turn on **Keep following** to continue reading after reaching the captured log end. The reader fetches records without joining a consumer group or committing offsets.
+
+The exact offset must fall between the retained start and log end of every selected partition. Select a single partition to look up a specific record. Exact offsets are inclusive. If the offset falls in a gap, reading starts at the next available record.
 
 The demo uses a previously configured Protobuf schema. It sets the **Value filter** to `Harbor depot` before starting, buffers five of eight records, then searches for `PKG-1043` to inspect one parcel.
 
@@ -242,15 +244,20 @@ metadata for readiness.
 - **Themes.** The Web layout has its own themes and an optional **TUI shortcuts**
   checkbox. With `--enable-native-tui` on loopback, **Theme → TUI** opens the
   terminal interface in a separate session. It includes the browser’s rate
-  chart and a **Type** button for the phone keyboard.
+  chart and a **Type** button for the phone keyboard. This layout accepts
+  pastes up to 16 KiB of UTF-8 text and rejects larger pastes in full.
 - **Inspection.** The Web layout compares two previews and stores uploaded
   Protobuf schemas for the active stream. Reconnect and start a new reader or
   reload the schema as needed. Use the terminal interface for multi-record
   comparison, saved per-topic inspector profiles, or inline Protobuf editing.
-  Web downloads retain up to 64 KiB per value by default. Use
-  `--payload-storage-mib` for larger values.
+  Both browser layouts retain up to 64 KiB per value in memory. Set
+  `--payload-storage-mib` to share a temporary disk quota across sessions
+  for larger values. The default of zero disables disk storage.
 
-For Kubernetes, bind with `--listen 0.0.0.0:8080` behind authenticated ingress.
+Katui accepts HTTP requests for localhost, loopback addresses and the IP
+that received the connection. For Kubernetes, run behind authenticated ingress
+with `--listen 0.0.0.0:8080 --allowed-host katui.example.net`. Substitute your
+ingress hostname and repeat `--allowed-host` for additional names.
 Mount Kafka credentials as Secrets, disable ingress buffering for
 `/events` and `/clusters/*/events`, and use one replica or session affinity.
 Use `/healthz` for liveness and `/readyz` for Kafka metadata readiness.

@@ -27,71 +27,6 @@ function watchDetails() {
   });
 }
 
-function drawCatalogRows(id, filterId, items, selectedName, row, onSelect) {
-  const filter = $(filterId);
-  const list = $(id);
-  const scrollTop = list.scrollTop;
-  const focusedName = list.contains(document.activeElement) ? document.activeElement.title : "";
-  let focus;
-  const rows = document.createDocumentFragment();
-  for (const item of items) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.dataset.row = "";
-    button.title = item.name;
-    if (item.name === selectedName) button.setAttribute("aria-current", "true");
-    row(button, item);
-    button.onclick = () => {
-      list.querySelector('[aria-current="true"]')?.removeAttribute("aria-current");
-      button.setAttribute("aria-current", "true");
-      onSelect(item.name);
-    };
-    rows.append(button);
-    if (item.name === focusedName) focus = button;
-  }
-  list.replaceChildren(rows);
-  list.scrollTop = scrollTop;
-  if (focusedName) (focus || filter).focus({preventScroll: true});
-  updateRowStops(list);
-}
-
-function drawGroups() {
-  const filter = $("group-filter").value.toLowerCase();
-  const items = groupCatalog.filter(group => group.name.toLowerCase().includes(filter));
-  $("group-count").textContent = items.length + " / " + groupCatalog.length;
-  drawCatalogRows("groups", "group-filter", items, selectedGroup, (button, item) => {
-    button.append(span(item.name, "ellipsis"), span(""), span(""));
-    updateGroupMetrics(button, item);
-  }, name => {
-    selectedGroup = name;
-    drawGroupDetails();
-    watchDetails();
-  });
-}
-
-function updateGroupMetrics(row, group) {
-  const lag = group.lag == null ? null : BigInt(group.lag);
-  const formatLag = value => value >= 1000000n ? compactMetricFormat.format(value) : number(value);
-  const formatRate = value => value >= 10000 ? compactMetricFormat.format(value) : rate(value);
-  const metrics = [
-    [row.children[1], lag, group.lag_partial, "Total lag", "records", formatLag, number],
-    [row.children[2], group.rate, group.rate_partial, "Consumption rate", "records per second", formatRate, rate],
-  ];
-  const labels = [];
-  for (const [cell, value, partial, label, unit, format, full] of metrics) {
-    const text = value == null ? "—" : (partial ? "≥" : "") + format(value);
-    const description = value == null ? label + " unavailable" :
-      label + " " + (partial ? "at least " : "") + full(value) + " " + unit;
-    if (cell.textContent !== text) cell.textContent = text;
-    if (cell.title !== description) cell.title = description;
-    cell.classList.toggle("unknown-metric", value == null);
-    labels.push(description);
-  }
-  row.children[1].classList.toggle("positive-lag", lag != null && lag > 0n);
-  const accessible = [group.name, ...labels].join(", ");
-  if (row.getAttribute("aria-label") !== accessible) row.setAttribute("aria-label", accessible);
-}
-
 function drawGroupDetails() {
   const found = groupCatalog.some(group => group.name === selectedGroup);
   $("group-details").hidden = !found;
@@ -190,22 +125,11 @@ function receiveMonitoring(update) {
   describeAccessMode();
   if (JSON.stringify(catalog) !== JSON.stringify(update.topics)) {
     catalog = update.topics;
-    drawTopics();
     updatePartitions();
   }
-  const groups = update.groups.map(name => ({name, ...update.group_metrics?.[name]}));
-  if (JSON.stringify(groupCatalog) !== JSON.stringify(groups)) {
-    const sameGroups = groupCatalog.length === groups.length &&
-      groupCatalog.every((group, index) => group.name === groups[index].name);
-    groupCatalog = groups;
-    if (sameGroups) {
-      // Samples change independently of the list. Keep the focused row and scroll position.
-      const byName = new Map(groupCatalog.map(group => [group.name, group]));
-      for (const row of $("groups").children) updateGroupMetrics(row, byName.get(row.title));
-    } else {
-      drawGroups();
-    }
-  }
+  groupCatalog = update.groups.map(name => ({name, ...update.group_metrics?.[name]}));
+  overview = update;
+  drawOverview();
   $("topic-state").textContent = catalogStatus(update.topic_state, catalog.length, "topics");
   $("group-state").textContent = catalogStatus(update.group_state, groupCatalog.length, "consumer groups");
   topicDetail = update.topic_detail;

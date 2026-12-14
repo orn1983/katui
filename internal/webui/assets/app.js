@@ -22,6 +22,7 @@ function showWorkspace(name) {
       tab.setAttribute("aria-selected", String(active));
       tab.tabIndex = active ? 0 : -1;
     }
+    drawOverview();
     window.scrollTo(0, 0);
   }
   const tab = $(name + "-tab");
@@ -37,24 +38,6 @@ function span(text, css = "") {
   el.textContent = text;
   el.className = css;
   return el;
-}
-
-function drawTopics() {
-  const filter = $("filter").value.toLowerCase();
-  const visible = $("internal-topics").checked ? catalog : catalog.filter(item => !item.internal);
-  const items = visible.filter(item => item.name.toLowerCase().includes(filter));
-  $("topic-count").textContent = items.length + " / " + visible.length;
-  drawCatalogRows("topics", "filter", items, selectedTopic, (button, item) => {
-    const health = item.critical ? "critical" : item.affected ? "degraded" : "";
-    const isr = item.complete ? item.in_sync + "/" + item.replicas : "?";
-    button.append(span(item.name, "ellipsis"), span(item.partitions.length), span(isr, health),
-      span(item.complete ? item.affected : item.affected ? "≥" + item.affected : "?", health));
-  }, name => {
-    if (selectedTopic !== name) $("produce-outcome").hidden = true;
-    selectedTopic = name;
-    drawTopicDetails();
-    watchDetails();
-  });
 }
 
 function drawTopicDetails() {
@@ -136,6 +119,9 @@ function connect() {
 $("filter").oninput = drawTopics;
 $("group-filter").oninput = drawGroups;
 $("internal-topics").onchange = drawTopics;
+$("topic-sort").onchange = drawTopics;
+$("group-sort").onchange = drawGroups;
+setInterval(refreshSampleAges, 1000);
 $("reconnect").onclick = () => {
   $("connection").textContent = "Connecting…";
   $("reconnect").hidden = true;

@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/orn1983/katui/internal/webui"
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kfake"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
 func TestWebBrokerReusesLiveKafkaReader(t *testing.T) {
@@ -108,7 +111,7 @@ func TestWebMonitorReportsGroupLagAndTopicOffsets(t *testing.T) {
 	seedTestGroup(t, ctx, b.admin, "analytics", commits)
 	web := &webBroker{broker: b}
 
-	first := web.Monitor(ctx, webui.MonitorRequest{Topics: []string{"orders"}, RefreshMetadata: true, RefreshGroups: true, RefreshSizes: true})
+	first := web.Monitor(ctx, webui.MonitorRequest{TopicsVisible: true, Topics: []string{"orders"}, RefreshMetadata: true, RefreshGroups: true, RefreshSizes: true})
 	if first.GroupsError != nil || len(first.Groups) != 2 || len(first.GroupDetails) != 2 {
 		t.Fatalf("startup should sample both groups: groups = %v, error = %v, details = %+v", first.Groups, first.GroupsError, first.GroupDetails)
 	}
@@ -122,7 +125,7 @@ func TestWebMonitorReportsGroupLagAndTopicOffsets(t *testing.T) {
 		t.Fatalf("unexpected topic partitions: %+v", rows)
 	}
 
-	second := web.Monitor(ctx, webui.MonitorRequest{Topics: []string{"orders"}, Groups: map[string]bool{"fulfillment": true}})
+	second := web.Monitor(ctx, webui.MonitorRequest{TopicsVisible: true, Topics: []string{"orders"}, Groups: map[string]bool{"fulfillment": true}})
 	if rows := second.TopicDetails["orders"].Partitions; len(rows) != 1 || rows[0].Rate == nil || rows[0].Bytes != first.TopicDetails["orders"].Partitions[0].Bytes {
 		t.Fatalf("lost topic sample or cached sizes between refreshes: %+v", rows)
 	}
@@ -149,6 +152,127 @@ func TestWebMonitorReportsGroupLagAndTopicOffsets(t *testing.T) {
 	resumed := web.Monitor(ctx, webui.MonitorRequest{RefreshGroups: true}).GroupDetails["analytics"].Partitions
 	if len(resumed) != 1 || resumed[0].Rate != nil || len(resumed[0].History) != 1 {
 		t.Fatalf("rates should restart after the last browser leaves: %+v", resumed)
+	}
+}
+
+func TestWebTopicOverviewBatchesWithoutOpeningCharts(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(2, "orders", "shipments"))
+	defer cluster.Close()
+	b := &broker{options: options{brokers: cluster.ListenAddrs(), timeout: 5 * time.Second}}
+	if err := b.open(); err != nil {
+		t.Fatal(err)
+	}
+	defer b.close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	web := &webBroker{broker: b}
+	var offsets, sizes atomic.Int32
+	cluster.ControlKey(int16(kmsg.ListOffsets), func(kmsg.Request) (kmsg.Response, error, bool) {
+		cluster.KeepControl()
+		offsets.Add(1)
+		return nil, nil, false
+	})
+	cluster.ControlKey(int16(kmsg.DescribeLogDirs), func(req kmsg.Request) (kmsg.Response, error, bool) {
+		cluster.KeepControl()
+		sizes.Add(1)
+		resp := req.ResponseKind().(*kmsg.DescribeLogDirsResponse)
+		resp.ErrorCode = kerr.ClusterAuthorizationFailed.Code
+		return resp, nil, true
+	})
+	first := web.Monitor(ctx, webui.MonitorRequest{RefreshMetadata: true, TopicsVisible: true, RefreshSizes: true})
+	if len(first.TopicMetrics) != 2 || len(first.TopicDetails) != 0 || len(web.measurements) != 0 {
+		t.Fatalf("overview without selection: %+v", first)
+	}
+	for name, m := range first.TopicMetrics {
+		if m.Incomplete || m.At.IsZero() || m.Messages != "0" || m.Bytes != "" || m.Rate != nil || m.LastAdvance != nil {
+			t.Fatalf("initial sample of %s: %+v", name, m)
+		}
+	}
+	if err := b.client.ProduceSync(ctx, &kgo.Record{Topic: "shipments", Value: []byte("order")}).FirstErr(); err != nil {
+		t.Fatal(err)
+	}
+	selected := webui.MonitorRequest{TopicsVisible: true, Topics: []string{"orders"}}
+	second := web.Monitor(ctx, selected)
+	m := second.TopicMetrics["shipments"]
+	if m.Messages != "1" || m.Rate == nil || *m.Rate <= 0 || m.LastAdvance == nil || !m.LastAdvance.Equal(m.At) {
+		t.Fatalf("unselected topic failed to advance: %+v", m)
+	}
+	if rows := second.TopicDetails["orders"].Partitions; len(web.measurements) != 2 || len(second.TopicDetails) != 1 || len(rows) != 2 || rows[0].Rate != nil {
+		t.Fatalf("only the newly selected topic should start a chart: %+v", second.TopicDetails)
+	}
+	if offsets.Load() != 4 || sizes.Load() != 1 {
+		t.Fatalf("want one low/high offset pair per poll, one disk batch in total; got offsets=%d disk=%d", offsets.Load(), sizes.Load())
+	}
+	hidden := web.Monitor(ctx, webui.MonitorRequest{RefreshMetadata: true})
+	if !hidden.TopicMetrics["shipments"].At.Equal(m.At) || len(web.topicEnds) != 0 || offsets.Load() != 4 || sizes.Load() != 1 {
+		t.Fatalf("hidden topics should retain the snapshot without sampling: %+v", hidden)
+	}
+	resumed := web.Monitor(ctx, selected)
+	if sizes.Load() != 1 {
+		t.Fatalf("switching views triggered another replica size request: %d", sizes.Load())
+	}
+	if resumed.TopicMetrics["shipments"].Rate != nil || resumed.TopicDetails["orders"].Partitions[0].Rate != nil {
+		t.Fatal("rates bridged the hidden interval")
+	}
+	if first.TopicMetrics["shipments"].Messages != "0" {
+		t.Fatal("published overview was mutated")
+	}
+	// Simulate the next metadata response discovering a different topic ID
+	// under the same name, and an expanded partition layout on the other one.
+	replaced := web.catalog["shipments"]
+	replaced.ID[0] ^= 1
+	web.catalog["shipments"] = replaced
+	delete(web.catalog["orders"].Partitions, 1)
+	fresh := web.Monitor(ctx, webui.MonitorRequest{TopicsVisible: true, RefreshMetadata: true})
+	if len(fresh.TopicMetrics) != 2 || fresh.TopicMetrics["shipments"].LastAdvance != nil ||
+		fresh.TopicMetrics["shipments"].Rate != nil || fresh.TopicMetrics["orders"].Rate != nil {
+		t.Fatalf("metadata change should reset the baseline: %+v", fresh.TopicMetrics)
+	}
+	idle := web.Monitor(ctx, webui.MonitorRequest{Idle: true})
+	if len(idle.TopicMetrics) != 0 || len(web.topicEnds) != 0 {
+		t.Fatal("overview survived the end of the session")
+	}
+}
+
+func TestWebTopicSummaryTracksEndsIndependentlyOfRetentionAndDisk(t *testing.T) {
+	sample := topicSample{At: time.Unix(100, 0), Partitions: []partition{
+		{Low: ptr(int64(10)), End: ptr(int64(20)), Bytes: ptr(int64(9007199254740993))},
+		{Low: ptr(int64(0)), End: ptr(int64(7)), Bytes: ptr(int64(2))},
+	}}
+	first, ends := summarizeWebTopic(sample, webui.TopicSummary{}, nil)
+	if first.Messages != "17" || first.Bytes != "9007199254740995" || first.Rate != nil {
+		t.Fatalf("exact totals: %+v", first)
+	}
+	sample.At = sample.At.Add(5 * time.Second)
+	sample.Partitions[0].Low = ptr(int64(19))
+	sample.Partitions[0].Bytes = nil
+	sample.Partitions[1].End = ptr(int64(17))
+	second, ends := summarizeWebTopic(sample, first, ends)
+	if second.Incomplete || second.Messages != "18" || second.Bytes != "" || second.Rate == nil || *second.Rate != 2 {
+		t.Fatalf("retention changed or disk inaccessible: %+v", second)
+	}
+	sample.At = sample.At.Add(5 * time.Second)
+	quiet, ends := summarizeWebTopic(sample, second, ends)
+	if quiet.Rate == nil || *quiet.Rate != 0 || quiet.LastAdvance == nil || !quiet.LastAdvance.Equal(second.At) {
+		t.Fatalf("idle topic lost last observed activity: %+v", quiet)
+	}
+	sample.At = sample.At.Add(5 * time.Second)
+	sample.Partitions[1].End = nil
+	missing, gap := summarizeWebTopic(sample, quiet, ends)
+	if !missing.Incomplete || missing.Messages != "18" || !missing.At.Equal(quiet.At) || missing.Rate != nil {
+		t.Fatalf("failed offsets should mark the previous count stale: %+v", missing)
+	}
+	sample.At = sample.At.Add(5 * time.Second)
+	sample.Partitions[1].End = ptr(int64(18))
+	resumed, ends := summarizeWebTopic(sample, missing, gap)
+	if resumed.Incomplete || resumed.Messages != "19" || resumed.Rate != nil {
+		t.Fatalf("recovered from a gap: %+v", resumed)
+	}
+	sample.At = sample.At.Add(5 * time.Second)
+	sample.Partitions[0].End, sample.Partitions[1].End = ptr(int64(50)), ptr(int64(5))
+	reset, _ := summarizeWebTopic(sample, resumed, ends)
+	if reset.Rate != nil || reset.LastAdvance != nil {
+		t.Fatal("an advancing partition masked another partition's rollback")
 	}
 }
 

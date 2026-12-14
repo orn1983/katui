@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"math/big"
 	"net/http"
 	"reflect"
 	"slices"
@@ -63,23 +62,30 @@ type Observation struct {
 	Groups       []string
 	TopicsError  error
 	GroupsError  error
+	TopicMetrics map[string]TopicSummary
 	TopicDetails map[string]Detail
 	GroupDetails map[string]Detail
 }
 
-type groupSummary struct {
-	Lag         string   `json:"lag,omitempty"`
-	LagPartial  bool     `json:"lag_partial,omitempty"`
-	Rate        *float64 `json:"rate,omitempty"`
-	RatePartial bool     `json:"rate_partial,omitempty"`
+type TopicSummary struct {
+	Messages    string     `json:"messages,omitempty"`
+	Bytes       string     `json:"bytes,omitempty"`
+	Rate        *float64   `json:"rate,omitempty"`
+	At          time.Time  `json:"sampled_at,omitzero"`
+	LastAdvance *time.Time `json:"last_advance,omitempty"`
+	Incomplete  bool       `json:"incomplete,omitempty"`
 }
 
 type catalog struct {
-	Topics       []Topic                 `json:"topics"`
-	Groups       []string                `json:"groups"`
-	GroupMetrics map[string]groupSummary `json:"group_metrics,omitempty"`
-	TopicState   string                  `json:"topic_state"`
-	GroupState   string                  `json:"group_state"`
+	Topics           []Topic                   `json:"topics"`
+	Groups           []string                  `json:"groups"`
+	TopicMetrics     map[string]TopicSummary   `json:"topic_metrics,omitempty"`
+	Consumers        map[string]topicConsumers `json:"consumers,omitempty"`
+	ConsumersPartial bool                      `json:"consumers_partial,omitempty"`
+	GroupsAt         time.Time                 `json:"groups_at,omitzero"`
+	GroupMetrics     map[string]groupSummary   `json:"group_metrics,omitempty"`
+	TopicState       string                    `json:"topic_state"`
+	GroupState       string                    `json:"group_state"`
 }
 
 type monitoring struct {
@@ -94,6 +100,7 @@ type monitoring struct {
 
 // MonitorRequest combines all tabs on one cluster into a single batch.
 type MonitorRequest struct {
+	TopicsVisible   bool
 	Topics          []string
 	Groups          map[string]bool
 	RefreshMetadata bool
@@ -191,7 +198,8 @@ func (s *server) register(ctx context.Context, id string) (*watch, func()) {
 			if len(s.watches) == 0 {
 				s.resetHistory = true
 				s.topicDetails, s.groupDetails = nil, nil
-				s.catalog.Groups, s.catalog.GroupMetrics, s.catalog.GroupState = []string{}, nil, "connecting"
+				s.catalog = catalog{Topics: s.catalog.Topics, TopicState: s.catalog.TopicState,
+					Groups: []string{}, GroupState: "connecting"}
 				s.wakeObserver()
 			}
 		}
@@ -207,7 +215,7 @@ func (s *server) wakeObserver() {
 
 type schedule struct {
 	metadata, groups, sizes time.Time
-	topics                  []string
+	topicsVisible           bool
 	idle                    bool
 }
 
@@ -229,7 +237,7 @@ func (s *server) watched(now time.Time, last *schedule) (MonitorRequest, bool) {
 		watches = nil
 	}
 	req := MonitorRequest{Idle: len(watches) == 0, Groups: make(map[string]bool)}
-	var topicsVisible, groupsVisible bool
+	var groupsVisible bool
 	for _, w := range watches {
 		if w.produce != nil && now.After(w.produce.expires) {
 			w.produce = nil
@@ -239,7 +247,7 @@ func (s *server) watched(now time.Time, last *schedule) (MonitorRequest, bool) {
 		}
 		switch w.workspace {
 		case "topics":
-			topicsVisible = true
+			req.TopicsVisible = true
 			if w.topic != "" {
 				req.Topics = append(req.Topics, w.topic)
 			}
@@ -253,8 +261,8 @@ func (s *server) watched(now time.Time, last *schedule) (MonitorRequest, bool) {
 	slices.Sort(req.Topics)
 	req.Topics = slices.Compact(req.Topics)
 	req.RefreshMetadata = s.refresh || now.Sub(last.metadata) >= sampling.Metadata
-	req.RefreshGroups = groupsVisible || (topicsVisible && (s.refresh || now.Sub(last.groups) >= sampling.BackgroundGroups))
-	req.RefreshSizes = len(req.Topics) != 0 && (!slices.Equal(req.Topics, last.topics) || now.Sub(last.sizes) >= sampling.Disk)
+	req.RefreshGroups = groupsVisible || (req.TopicsVisible && (s.refresh || now.Sub(last.groups) >= sampling.BackgroundGroups))
+	req.RefreshSizes = req.TopicsVisible && now.Sub(last.sizes) >= sampling.Disk
 	s.refresh = false
 	if req.RefreshMetadata {
 		last.metadata = now
@@ -266,10 +274,12 @@ func (s *server) watched(now time.Time, last *schedule) (MonitorRequest, bool) {
 	}
 	if req.RefreshSizes {
 		last.sizes = now
+	} else if req.Idle {
+		last.sizes = time.Time{}
 	}
-	run := req.RefreshMetadata || req.RefreshGroups || len(req.Topics) > 0 || len(req.Groups) > 0 ||
-		len(last.topics) > 0 || last.idle != req.Idle
-	last.topics, last.idle = req.Topics, req.Idle
+	run := req.RefreshMetadata || req.RefreshGroups || req.TopicsVisible || len(req.Groups) > 0 ||
+		last.topicsVisible || last.idle != req.Idle
+	last.topicsVisible, last.idle = req.TopicsVisible, req.Idle
 	return req, run
 }
 
@@ -282,7 +292,7 @@ func (s *server) observe(ctx context.Context, interval time.Duration) {
 	for ctx.Err() == nil {
 		req, run := s.watched(now, &last)
 		if run {
-			s.publish(s.backend.Monitor(ctx, req))
+			s.publish(s.backend.Monitor(ctx, req), req)
 		}
 		select {
 		case <-ctx.Done():
@@ -295,7 +305,7 @@ func (s *server) observe(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func (s *server) publish(next Observation) {
+func (s *server) publish(next Observation, req MonitorRequest) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.resetHistory {
@@ -332,13 +342,21 @@ func (s *server) publish(next Observation) {
 	if current.Groups == nil {
 		current.Groups = []string{}
 	}
-	for _, name := range current.Groups {
-		summary := summarizeGroup(next.GroupDetails[name])
-		if summary.Lag != "" || summary.Rate != nil {
-			if current.GroupMetrics == nil {
-				current.GroupMetrics = make(map[string]groupSummary)
+	current.TopicMetrics = next.TopicMetrics
+	if current.GroupState != "connecting" {
+		current.GroupsAt = s.catalog.GroupsAt
+		if req.RefreshGroups && next.GroupsError == nil {
+			current.GroupsAt = time.Now().UTC()
+		}
+		if req.RefreshGroups || len(req.Groups) > 0 || !slices.Equal(current.Groups, s.catalog.Groups) {
+			current.GroupMetrics = make(map[string]groupSummary, len(current.Groups))
+			for _, name := range current.Groups {
+				current.GroupMetrics[name] = summarizeGroup(next.GroupDetails[name])
 			}
-			current.GroupMetrics[name] = summary
+			current.Consumers, current.ConsumersPartial = summarizeConsumers(current.Groups, next.GroupDetails)
+		} else {
+			current.GroupMetrics = s.catalog.GroupMetrics
+			current.Consumers, current.ConsumersPartial = s.catalog.Consumers, s.catalog.ConsumersPartial
 		}
 	}
 	if !reflect.DeepEqual(s.catalog, current) ||
@@ -349,32 +367,6 @@ func (s *server) publish(next Observation) {
 		close(s.changed)
 		s.changed = make(chan struct{})
 	}
-}
-
-func summarizeGroup(detail Detail) groupSummary {
-	var result groupSummary
-	var lag, value big.Int
-	var rate float64
-	knownLag, knownRate := 0, 0
-	for _, partition := range detail.Partitions {
-		if _, ok := value.SetString(partition.Lag, 10); ok {
-			lag.Add(&lag, &value)
-			knownLag++
-		}
-		if partition.Rate != nil {
-			rate += *partition.Rate
-			knownRate++
-		}
-	}
-	if knownLag != 0 {
-		result.Lag = lag.String()
-		result.LagPartial = detail.Error != "" || knownLag != len(detail.Partitions)
-	}
-	if knownRate != 0 {
-		result.Rate = &rate
-		result.RatePartial = detail.Error != "" || knownRate != len(detail.Partitions)
-	}
-	return result
 }
 
 func (s *server) monitoring(active *watch) (monitoring, <-chan struct{}, <-chan struct{}) {

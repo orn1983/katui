@@ -94,6 +94,7 @@ func (f *fixture) Monitor(context.Context, MonitorRequest) Observation {
 	}
 	return Observation{
 		Topics: topics, Groups: []string{"fulfillment"},
+		TopicMetrics: map[string]TopicSummary{"orders": {Messages: "9007199254740993", Bytes: "1048576"}},
 		GroupDetails: map[string]Detail{"fulfillment": {Name: "fulfillment", State: "Empty",
 			Partitions: []Partition{{Topic: "orders", ID: 1, Commit: "9007199254740993", Lag: "12", Rate: &rate}}}},
 	}
@@ -181,11 +182,16 @@ func TestEventStreamPushesMetadataAndRecords(t *testing.T) {
 		if json.Unmarshal([]byte(s), &update) != nil || len(update.Topics) == 0 || len(update.Groups) == 0 {
 			return false
 		}
-		if update.Group != nil {
-			t.Fatalf("stream included details for an unselected group: %+v", update.Group)
+		if update.Group != nil || update.Topic != nil {
+			t.Fatal("stream included details before selection")
+		}
+		if orders := update.TopicMetrics["orders"]; orders.Messages != "9007199254740993" ||
+			orders.Bytes != "1048576" || !update.Consumers["orders"].Stored {
+			t.Fatalf("stream is missing topic metrics or consumer relationships: %+v", update)
 		}
 		group := update.GroupMetrics["fulfillment"]
-		if update.Groups[0] != "fulfillment" || group.Lag != "12" || group.Rate == nil || *group.Rate != 1.5 {
+		if update.Groups[0] != "fulfillment" || group.Lag != "12" || group.IdleMin != "12" ||
+			group.IdleMax != "12" || group.ActiveMin != "" || group.Rate == nil || *group.Rate != 1.5 {
 			t.Fatalf("stream is missing cached group totals: %+v", group)
 		}
 		return true
@@ -250,6 +256,7 @@ func TestHTTPRejectsInvalidStreamAndServesApp(t *testing.T) {
 		{"/app.js", "GET", 200},
 		{"/charts.js", "GET", 200},
 		{"/monitor.js", "GET", 200},
+		{"/overview.js", "GET", 200},
 		{"/healthz", "GET", 200},
 		{"/events?topic=orders&partition=-1", "GET", 400},
 		{"/events?topic=orders", "GET", 400},

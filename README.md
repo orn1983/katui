@@ -228,12 +228,19 @@ Kafka from wherever `katui-web` is running. For a local demo, start
 `go run ./internal/webdemo` in another terminal and use `-b 127.0.0.1:19092`.
 The demo includes a [Protobuf schema](internal/webdemo/shipment.proto).
 
-Tabs on the same cluster share a sampler. It checks selected topics and opened
-consumer groups every 5 seconds. Opened groups keep updating when you switch
-views. The full group list refreshes every 5 seconds in Consumer Groups and
-every 15 seconds in Topics. Metadata and disk sizes refresh every 30 seconds.
-When the last tab disconnects, Katui clears rate history and only checks
-metadata for readiness.
+**Topics** shows replica health, estimated retained messages, disk usage across
+replicas, incoming records per second and consumer assignments. **Last observed**
+is when Katui last saw an offset advance. **Consumer Groups** shows total lag,
+consumption rate and the minimum and maximum lag for active (assigned) and idle
+(unassigned) partitions. Sort by **Highest partition lag** to find a single
+partition falling behind. Hover over compact counts for exact values.
+
+Tabs on the same cluster share a sampler. While Topics is open, Katui batches
+offsets for all topics every 5 seconds and checks replica sizes every 30 seconds.
+Rates need two samples. The full group list refreshes every 5 seconds in Consumer
+Groups and every 15 seconds in Topics. Opened groups keep updating every 5 seconds
+when you switch views. Metadata refreshes every 30 seconds. When the last tab
+disconnects, Katui clears rate history and only checks metadata for readiness.
 
 ### Differences from the terminal client
 

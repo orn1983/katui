@@ -3,6 +3,7 @@ package katui
 import (
 	"cmp"
 	"context"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ type webBroker struct {
 	measurements map[observationKey]*measurement
 	last         webui.Observation
 	catalog      kadm.TopicDetails
+	topicEnds    map[string][]int64 // One previous sample per topic, in partition order.
 	diskSizes    map[partKey]int64
 	sizeError    error
 }
@@ -30,16 +32,31 @@ func (b *webBroker) refreshTopics(ctx context.Context, out *webui.Observation) {
 	if err != nil {
 		return
 	}
+	previous := b.catalog
 	b.catalog = md
+	cached := out.TopicMetrics
+	if cached != nil {
+		out.TopicMetrics = make(map[string]webui.TopicSummary, len(md))
+	}
 	out.Topics = nil
 	for _, name := range md.Names() {
 		detail := md[name]
 		if detail.Err != nil {
 			continue
 		}
+		// A recreated topic can reuse the name and partition numbers. Never
+		// carry its predecessor's rate, size, or activity timestamp across.
+		old := previous[name]
+		parts := detail.Partitions.Numbers()
+		if old.ID != detail.ID || old.Err != nil || !slices.Equal(old.Partitions.Numbers(), parts) {
+			b.diskSizes = nil
+			delete(b.topicEnds, name)
+		} else if metric, ok := cached[name]; ok {
+			out.TopicMetrics[name] = metric
+		}
 		summary := summarizeTopicISR(detail)
 		out.Topics = append(out.Topics, webui.Topic{
-			Name: name, Partitions: detail.Partitions.Numbers(),
+			Name: name, Partitions: parts,
 			Internal: detail.IsInternal || strings.HasPrefix(name, "__"),
 			InSync:   summary.inSync, Replicas: summary.assigned, Affected: summary.degraded,
 			Complete: summary.complete, Critical: summary.critical,
@@ -57,7 +74,7 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 		if req.RefreshMetadata {
 			b.refreshTopics(ctx, &out)
 		}
-		b.measurements, b.diskSizes, b.sizeError = nil, nil, nil
+		b.measurements, b.diskSizes, b.sizeError, b.topicEnds = nil, nil, nil, nil
 		b.last = out
 		return out
 	}
@@ -69,49 +86,44 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 	groupPoll := make(map[string]bool)
 	var pending sync.WaitGroup
 	pending.Go(func() {
-		previous := b.catalog
 		if req.RefreshMetadata {
 			b.refreshTopics(ctx, &out)
 		}
-		if out.TopicsError != nil {
-			b.diskSizes, b.sizeError = nil, nil
+		if !req.TopicsVisible || out.TopicsError != nil {
+			// Stop the rate series, but keep the last disk sample until it is due.
+			b.topicEnds = nil
 			return
 		}
-		md := make(kadm.TopicDetails, len(req.Topics))
-		refreshSizes := req.RefreshSizes || b.diskSizes == nil
-		for _, name := range req.Topics {
-			t, ok := b.catalog[name]
-			if !ok {
-				continue
-			}
+		md := make(kadm.TopicDetails, len(b.catalog))
+		for name, t := range b.catalog {
 			if t.Err != nil {
 				topicErrors[name] = t.Err.Error()
 				continue
 			}
 			md[name] = t
-			// A recreated topic may reuse the same name and partition IDs.
-			old := previous[name]
-			if old.ID != t.ID || old.Err != nil || len(old.Partitions) != len(t.Partitions) {
-				refreshSizes = true
-			}
 		}
 		if len(md) == 0 {
-			b.diskSizes, b.sizeError = nil, nil
+			b.diskSizes, b.sizeError, b.topicEnds = nil, nil, nil
+			out.TopicMetrics = nil
 			return
 		}
 		var disk sync.WaitGroup
-		if refreshSizes {
+		if req.RefreshSizes || b.diskSizes == nil {
 			disk.Go(func() { b.diskSizes, b.sizeError = b.sizes(ctx, md) })
 		}
 		topics, _ = b.topicOffsets(ctx, md)
 		disk.Wait()
-		for _, topic := range topics {
+		metrics := make(map[string]webui.TopicSummary, len(topics))
+		ends := make(map[string][]int64, len(topics))
+		for name, topic := range topics {
 			for i, p := range topic.Partitions {
 				if size, ok := b.diskSizes[p.partKey]; ok {
 					topic.Partitions[i].Bytes = ptr(size)
 				}
 			}
+			metrics[name], ends[name] = summarizeWebTopic(topic, out.TopicMetrics[name], b.topicEnds[name])
 		}
+		out.TopicMetrics, b.topicEnds = metrics, ends
 	})
 	pending.Go(func() {
 		if req.RefreshGroups {
@@ -139,13 +151,17 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 	pending.Wait()
 
 	next := make(map[observationKey]*measurement)
-	out.TopicDetails = make(map[string]webui.Detail, len(topics))
-	for name, sample := range topics {
-		detail := webui.Detail{Name: name, At: sample.At, Error: sample.Error, Partitions: []webui.Partition{}}
-		if b.sizeError != nil && detail.Error == "" {
-			detail.Error = "Some replica sizes are unavailable."
+	out.TopicDetails = make(map[string]webui.Detail, len(req.Topics))
+	for _, name := range req.Topics {
+		sample, ok := topics[name]
+		if !ok {
+			continue
 		}
+		detail := webui.Detail{Name: name, At: sample.At, Error: sample.Error, Partitions: []webui.Partition{}}
 		for _, p := range sample.Partitions {
+			if p.Bytes == nil && b.sizeError != nil && detail.Error == "" {
+				detail.Error = "Some replica sizes are unavailable."
+			}
 			key := observationKey{partKey: p.partKey}
 			m := b.measurements[key]
 			if m == nil || m.identity != sample.ID {
@@ -175,6 +191,55 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 	b.measurements = next
 	b.last = out
 	return out
+}
+
+// Only selected topics need chart histories. The overview compares consecutive
+// log ends, independent of changes in the retention window.
+func summarizeWebTopic(sample topicSample, old webui.TopicSummary, previous []int64) (webui.TopicSummary, []int64) {
+	n := len(sample.Partitions)
+	summary := webui.TopicSummary{At: sample.At, LastAdvance: old.LastAdvance, Incomplete: sample.Error != "" || n == 0}
+	diskKnown := n > 0
+	elapsed := sample.At.Sub(old.At).Seconds()
+	rateKnown := len(previous) == n && elapsed > 0
+	ends := make([]int64, n)
+	var count, disk big.Int
+	var delta float64
+	for i, p := range sample.Partitions {
+		if p.Bytes == nil {
+			diskKnown = false
+		} else {
+			disk.Add(&disk, big.NewInt(*p.Bytes))
+		}
+		if p.Error != "" || p.End == nil || p.Low == nil || *p.Low > *p.End {
+			summary.Incomplete = true
+			continue
+		}
+		count.Add(&count, big.NewInt(*p.End-*p.Low))
+		ends[i] = *p.End
+		if rateKnown {
+			if ends[i] < previous[i] {
+				rateKnown = false
+				summary.LastAdvance = nil
+			} else {
+				delta += float64(ends[i] - previous[i])
+			}
+		}
+	}
+	if diskKnown {
+		summary.Bytes = disk.String()
+	}
+	if summary.Incomplete {
+		summary.At, summary.Messages = old.At, old.Messages
+		return summary, nil
+	}
+	summary.Messages = count.String()
+	if rateKnown {
+		summary.Rate = ptr(delta / elapsed)
+		if delta > 0 {
+			summary.LastAdvance = ptr(sample.At)
+		}
+	}
+	return summary, ends
 }
 
 func (b *webBroker) preserveWebGaps(out *webui.Observation, next map[observationKey]*measurement, topics []string, groupPoll map[string]bool, topicErrors map[string]string, at time.Time) {

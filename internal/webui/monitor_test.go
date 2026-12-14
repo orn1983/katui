@@ -22,6 +22,56 @@ type samplingFixture struct {
 	calls  []MonitorRequest
 }
 
+func TestOverviewBeforeSelection(t *testing.T) {
+	s := &server{watches: make(map[string]*watch), changed: make(chan struct{})}
+	viewer, leave := s.register(t.Context(), "tab")
+	now := time.Now()
+	var last schedule
+	req, run := s.watched(now, &last)
+	if !run || !req.TopicsVisible || len(req.Topics) != 0 || !req.RefreshGroups || !req.RefreshSizes {
+		t.Fatalf("first overview request: %+v", req)
+	}
+	sample := Observation{
+		Topics:       []Topic{{Name: "orders", Partitions: []int32{0, 1}}},
+		TopicMetrics: map[string]TopicSummary{"orders": {At: now, Messages: "9007199254740993", Bytes: "512"}},
+		Groups:       []string{"workers"},
+		GroupDetails: map[string]Detail{"workers": {At: now, Partitions: []Partition{
+			{Topic: "orders", Owner: "a", Lag: "8"}, {Topic: "orders", ID: 1, Commit: "0", Lag: "15"},
+		}}},
+	}
+	s.publish(sample, req)
+	first, _, _ := s.monitoring(viewer)
+	lag := first.GroupMetrics["workers"]
+	if first.Topic != nil || first.Group != nil || lag.ActiveMin != "8" || lag.IdleMax != "15" ||
+		first.TopicMetrics["orders"].Messages != "9007199254740993" || first.Consumers["orders"].Assigned != 1 ||
+		first.GroupsAt.IsZero() || first.ConsumersPartial {
+		t.Fatalf("unexpected unselected overview: %+v", first)
+	}
+	req, run = s.watched(now.Add(sampling.Interval), &last)
+	if !run || !req.TopicsVisible || req.RefreshGroups || req.RefreshSizes {
+		t.Fatalf("second overview request: %+v", req)
+	}
+	s.publish(sample, req)
+	if got, _, _ := s.monitoring(viewer); got.GroupsAt != first.GroupsAt || got.GroupMetrics["workers"].Lag != "23" {
+		t.Fatalf("topic poll lost or re-dated group metrics: %+v", got)
+	}
+	viewer.workspace = "messages"
+	if req, run := s.watched(now.Add(2*sampling.Interval), &last); !run || req.TopicsVisible {
+		t.Fatalf("did not stop sampling topics: %+v", req)
+	}
+	if _, run := s.watched(now.Add(3*sampling.Interval), &last); run {
+		t.Fatal("sampling hidden topics")
+	}
+	viewer.workspace = "topics"
+	if req, run := s.watched(now.Add(4*sampling.Interval), &last); !run || !req.TopicsVisible || req.RefreshSizes {
+		t.Fatalf("switching back should respect the disk interval: %+v", req)
+	}
+	leave()
+	if len(s.catalog.TopicMetrics) != 0 || len(s.catalog.Consumers) != 0 || !s.catalog.GroupsAt.IsZero() {
+		t.Fatal("sampler kept overview data after last disconnect")
+	}
+}
+
 func TestLastTabReconnectDuringSample(t *testing.T) {
 	// Drive the observer one batch at a time so both lifecycle events happen
 	// between taking the snapshot and publishing the Kafka response.
@@ -30,12 +80,12 @@ func TestLastTabReconnectDuringSample(t *testing.T) {
 	now := time.Now()
 	_, closeFirst := s.register(t.Context(), "first")
 	s.watched(now, &last)
-	s.publish(Observation{Groups: []string{"orders"}})
+	s.publish(Observation{Groups: []string{"orders"}}, MonitorRequest{RefreshGroups: true})
 	s.watched(now.Add(sampling.Interval), &last)
 	closeFirst()
 	active, closeSecond := s.register(t.Context(), "second")
 	defer closeSecond()
-	s.publish(Observation{Groups: []string{"stale"}})
+	s.publish(Observation{Groups: []string{"stale"}}, MonitorRequest{RefreshGroups: true})
 	if got, _, _ := s.monitoring(active); len(got.Groups) != 0 || got.GroupState != "connecting" {
 		t.Fatalf("new viewer received stale snapshot: %+v", got)
 	}
@@ -95,21 +145,21 @@ func TestSharedMonitorSchedule(t *testing.T) {
 		check(29)
 		check(1, ready)
 		_, leave := s.register(ctx, "")
-		check(0, MonitorRequest{RefreshGroups: true})
+		check(0, MonitorRequest{TopicsVisible: true, RefreshSizes: true, RefreshGroups: true})
 		leave()
 		check(0, MonitorRequest{Idle: true})
 
 		const first, second = "11111111111111111111111111111111", "22222222222222222222222222222222"
 		_, closeFirst := s.register(ctx, first)
 		_, closeSecond := s.register(ctx, second)
-		check(0, MonitorRequest{RefreshGroups: true})
+		check(0, MonitorRequest{TopicsVisible: true, RefreshSizes: true, RefreshGroups: true})
 		watch(first, "topics", "")
 		watch(second, "topics", "")
 		// Two tabs on one topic share offsets every 5s, the catalog every 15s,
 		// and metadata and sizes every 30s from their respective first samples.
 		for elapsed := 5; elapsed <= 35; elapsed += 5 {
-			check(5, MonitorRequest{Topics: []string{"orders"}, RefreshGroups: elapsed%15 == 0,
-				RefreshMetadata: elapsed == 30, RefreshSizes: elapsed == 5 || elapsed == 35})
+			check(5, MonitorRequest{TopicsVisible: true, Topics: []string{"orders"}, RefreshGroups: elapsed%15 == 0,
+				RefreshMetadata: elapsed == 30, RefreshSizes: elapsed == 30})
 		}
 
 		watch(first, "groups", "a")

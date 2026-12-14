@@ -9,6 +9,7 @@
   <script defer src="./keys.js"></script>
   <script defer src="./charts.js"></script>
   <script defer src="./monitor.js"></script>
+  <script defer src="./overview.js"></script>
   <script defer src="./records.js"></script>
   <script defer src="./inventory.js"></script>
   <script defer src="./produce.js"></script>
@@ -77,25 +78,42 @@
           <button id="topic-create" type="button" aria-keyshortcuts="n" hidden>Create topic</button></div></div>
         <div class="filters">
           <label class="search">Filter topics <input type="search" id="filter" placeholder="Topic name" aria-keyshortcuts="/"></label>
-          <label><input type="checkbox" id="internal-topics" aria-keyshortcuts="h"> Internal topics</label>
+          <label class="overview-sort">Sort by
+            <select id="topic-sort">
+              <option value="name">Name</option>
+              <option value="rate">Highest incoming rate</option>
+              <option value="messages">Most messages</option>
+              <option value="bytes">Largest replica disk</option>
+              <option value="affected">Most affected partitions</option>
+            </select>
+          </label>
+          <label><input type="checkbox" id="internal-topics" aria-keyshortcuts="h"> Show internal</label>
         </div>
-        <div class="topic-labels"><span>Name</span><span>Parts</span><span>ISR</span><span>Affected</span></div>
+        <div class="topic-labels" aria-hidden="true">
+          <span>Topic</span><span>Parts</span><span title="In-sync replicas / all replicas">ISR</span><span title="Partitions with missing replicas">Affected</span>
+          <span title="Approximate retained count from partition offsets">Messages ≈</span><span title="Disk usage across all replicas">Replica disk</span>
+          <span title="Log end advance per second since the previous poll">In/s</span><span title="Last observed increase in log end offsets">Last observed</span>
+          <span title="Active groups and distinct assigned partitions">Consumers</span><span>Sample age</span>
+        </div>
         <nav id="topics" aria-label="Kafka topics"></nav>
         <p id="topic-state" class="muted" role="status">Loading Kafka metadata…</p>
+        <p id="coverage-note" class="overview-key" hidden>* Consumer assignments may be incomplete or out of date.</p>
       </section>
       <section class="pane">
         <div class="pane-head"><h2>Topic details</h2></div>
         <div class="topic-details">
           <p id="topic-details-empty" class="muted">Select a topic to see its details.</p>
           <div id="topic-details" hidden>
-            <h3 id="selected-topic"></h3>
-            <dl><dt>Partitions</dt><dd id="selected-partition-count"></dd></dl>
-            <button id="open-messages" type="button" aria-keyshortcuts="c">Open Messages</button>
-            <button id="produce-button" type="button" aria-keyshortcuts="p" hidden>Produce…</button>
-            <button id="topic-manage" type="button" aria-keyshortcuts="a" hidden>Manage topic</button>
-            <p id="produce-outcome" class="muted" role="status" hidden></p>
-            <p id="topic-sample-state" class="muted" role="status"></p>
-            <label class="chart-picker" id="topic-chart-picker" hidden>Partition history <select id="topic-chart-partition"></select></label>
+            <div class="detail-summary">
+              <h3 id="selected-topic"></h3>
+              <dl><dt>Partitions</dt><dd id="selected-partition-count"></dd></dl>
+              <button id="open-messages" type="button" aria-keyshortcuts="c">Open Messages</button>
+              <button id="produce-button" type="button" aria-keyshortcuts="p" hidden>Produce…</button>
+              <button id="topic-manage" type="button" aria-keyshortcuts="a" hidden>Manage topic</button>
+              <p id="produce-outcome" class="muted" role="status" hidden></p>
+              <p id="topic-sample-state" class="muted" role="status"></p>
+              <label class="chart-picker" id="topic-chart-picker" hidden>Partition history <select id="topic-chart-partition"></select></label>
+            </div>
             <figure id="topic-history" class="history" hidden>
               <canvas id="topic-chart" data-rate-chart="topic" tabindex="0" role="img" aria-describedby="topic-chart-caption"></canvas>
               <figcaption id="topic-chart-caption"></figcaption>
@@ -113,20 +131,38 @@
     <section id="groups-panel" class="split topic-split" role="tabpanel" aria-labelledby="groups-tab" hidden>
       <section class="pane">
         <div class="pane-head"><h2>Consumer Groups</h2><span id="group-count"></span></div>
-        <label class="search">Filter groups <input type="search" id="group-filter" placeholder="Group name" aria-keyshortcuts="/"></label>
-        <div class="group-labels" aria-hidden="true"><span>Group</span><span>Total lag</span><span>Records/s</span></div>
+        <div class="filters">
+          <label class="search">Filter groups <input type="search" id="group-filter" placeholder="Group name" aria-keyshortcuts="/"></label>
+          <label class="overview-sort">Sort by
+            <select id="group-sort">
+              <option value="name">Group name</option>
+              <option value="max">Highest partition lag</option>
+              <option value="active_max">Highest active lag</option>
+              <option value="idle_max">Highest idle lag</option>
+              <option value="lag">Highest total lag</option>
+              <option value="rate">Highest consumption rate</option>
+            </select>
+          </label>
+        </div>
+        <div class="group-labels" aria-hidden="true">
+          <span>Group</span><span>Total lag</span><span>Records/s</span>
+          <span>Active min</span><span>Active max</span><span>Idle min</span><span>Idle max</span><span>Sample age</span>
+        </div>
         <nav id="groups" aria-label="Kafka consumer groups"></nav>
         <p id="group-state" class="muted" role="status">Loading consumer groups…</p>
+        <p class="overview-key">Active partitions have an assigned consumer. Idle partitions have none. <span id="partial-note" hidden>* Partial range · ≥ Known subtotal</span></p>
       </section>
       <section class="pane">
         <div class="pane-head"><h2>Group details</h2></div>
         <div class="topic-details">
           <p id="group-details-empty" class="muted">Select a group to see its lag.</p>
           <div id="group-details" hidden>
-            <h3 id="selected-group"></h3>
-            <button id="group-manage" type="button" aria-keyshortcuts="a" hidden>Manage group</button>
-            <p id="group-sample-state" class="muted" role="status"></p>
-            <label class="chart-picker" id="group-chart-picker" hidden>Partition history <select id="group-chart-partition"></select></label>
+            <div class="detail-summary">
+              <h3 id="selected-group"></h3>
+              <button id="group-manage" type="button" aria-keyshortcuts="a" hidden>Manage group</button>
+              <p id="group-sample-state" class="muted" role="status"></p>
+              <label class="chart-picker" id="group-chart-picker" hidden>Partition history <select id="group-chart-partition"></select></label>
+            </div>
             <figure id="group-history" class="history" hidden>
               <canvas id="group-chart" data-rate-chart="group" tabindex="0" role="img" aria-describedby="group-chart-caption"></canvas>
               <figcaption id="group-chart-caption"></figcaption>

@@ -34,10 +34,15 @@ func connectionProfilesPath() string {
 }
 
 func loadConnectionProfiles() (map[string]connectionProfile, error) {
-	data, err := readLimited(connectionProfilesPath(), connectionFileLimit)
+	profiles, err := readConnectionProfiles(connectionProfilesPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]connectionProfile{}, nil
 	}
+	return profiles, err
+}
+
+func readConnectionProfiles(path string) (map[string]connectionProfile, error) {
+	data, err := readLimited(path, connectionFileLimit)
 	if err != nil {
 		return nil, err
 	}

@@ -139,8 +139,11 @@ func RunWeb(ctx context.Context, args []string) int {
 	address := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	hosts := make(webui.AllowedHosts)
 	flags.Func("allowed-host", "additional trusted HTTP hostname without a port (repeatable)", hosts.Add)
-	seeds := flags.String("b", "", "comma-separated Kafka brokers")
-	profile := flags.String("cluster", "", "use a named saved cluster profile")
+	var seeds string
+	for _, name := range []string{"b", "bootstrap-server"} {
+		flags.StringVar(&seeds, name, "", "comma-separated Kafka brokers")
+	}
+	profile := flags.String("cluster", "", "use one saved profile (default on loopback: choose from Katui's saved profiles)")
 	clusterFile := flags.String("profiles-file", "", "server-side connection profile catalog to make available in the browser")
 	config := flags.String("client-config", "", "server-side JSON broker connection settings")
 	sizeConfig := flags.String("size-client-config", "", "optional server-side JSON disk-query connection settings")
@@ -153,20 +156,20 @@ func RunWeb(ctx context.Context, args []string) int {
 		}
 		return 2
 	}
-	var profiles map[string]connectionProfile
-	if *clusterFile != "" {
-		var err error
-		profiles, err = loadWebProfiles(*clusterFile)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "katui-web:", err)
-			return 2
+	emptyTarget := false
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "b", "bootstrap-server", "profiles-file", "cluster":
+			emptyTarget = emptyTarget || strings.TrimSpace(f.Value.String()) == ""
 		}
-		if *seeds == "" && *profile == "" && len(profiles) == 1 {
-			*profile = sortedKeys(profiles)[0]
-		}
+	})
+	if flags.NArg() != 0 || emptyTarget || (seeds != "" && *profile != "") {
+		fmt.Fprintln(os.Stderr, "katui-web: use -b host:port or --cluster name (no positional arguments)")
+		return 2
 	}
-	if flags.NArg() != 0 || (*seeds == "") == (*profile == "") {
-		fmt.Fprintln(os.Stderr, "katui-web: supply -b host:port or --cluster name (no positional arguments)")
+	automatic := seeds == "" && *profile == "" && *clusterFile == ""
+	if automatic && (!webui.LocalAddress(*address) || len(hosts) != 0) {
+		fmt.Fprintln(os.Stderr, "katui-web: automatic profile selection requires a loopback listener without --allowed-host. Specify -b or --cluster instead.")
 		return 2
 	}
 	if *payloadMiB < 0 || *payloadMiB > 1<<20 {
@@ -174,16 +177,11 @@ func RunWeb(ctx context.Context, args []string) int {
 		return 2
 	}
 	o := options{config: *config, sizeConfig: *sizeConfig, timeout: 10 * time.Second, profileName: *profile}
-	if err := configureWebBroker(&o, *seeds, profiles); err != nil {
+	targets, err := webTargets(o, seeds, *clusterFile)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "katui-web:", err)
 		return 2
 	}
-	b := &broker{options: o}
-	if err := b.open(); err != nil {
-		log.Print("katui-web: ", err)
-		return 1
-	}
-	defer b.close()
 	var dir string
 	if *payloadMiB > 0 {
 		var err error
@@ -195,29 +193,24 @@ func RunWeb(ctx context.Context, args []string) int {
 	}
 	store := newPayloadStore(dir, *payloadMiB<<20)
 	defer store.close()
-	name := b.profileName
-	if name == "" {
-		name = b.cluster
-	}
-	connections := []webui.Cluster{{Name: name, Backend: &webBroker{broker: b, store: store}}}
-	for _, name := range sortedKeys(profiles) {
-		if name == b.profileName {
-			continue
+	connections := make([]webui.Cluster, 0, len(targets))
+	for _, target := range targets {
+		b := &broker{options: target}
+		defer b.close()
+		name := b.profileName
+		if name == "" {
+			name = b.cluster
 		}
-		o := options{timeout: b.timeout, profileName: name}
-		if err := o.selectConnection(profiles[name]); err != nil {
-			fmt.Fprintf(os.Stderr, "katui-web: profile %q: %v\n", name, err)
-			return 2
-		}
-		instance := &broker{options: o}
-		if err := instance.open(); err != nil {
+		connection := webui.Cluster{Name: name, Backend: &webBroker{broker: b, store: store}}
+		if automatic {
+			connection.Connect = b.open
+		} else if err := b.open(); err != nil {
 			log.Printf("katui-web: profile %q: %v", name, err)
 			return 1
 		}
-		defer instance.close()
-		connections = append(connections, webui.Cluster{Name: name, Backend: &webBroker{broker: instance, store: store}})
+		connections = append(connections, connection)
 	}
-	features := webui.Features{Produce: *allowProduce, Admin: *allowAdmin}
+	features := webui.Features{Produce: *allowProduce, Admin: *allowAdmin, LocalProfiles: automatic}
 	if err := webui.Serve(ctx, *address, hosts, features, connections); err != nil {
 		log.Print("katui-web: ", err)
 		return 1
@@ -261,24 +254,63 @@ func (b *webBroker) PrepareProduce(ctx context.Context, input webui.Draft, schem
 	}}, nil
 }
 
-func loadWebProfiles(file string) (map[string]connectionProfile, error) {
-	data, err := readLimited(file, connectionFileLimit)
+// An explicit target never exposes other personal profiles. A supplied
+// catalog is separate from the user's default connection file.
+func webTargets(o options, seeds, file string) ([]options, error) {
+	var profiles map[string]connectionProfile
+	var err error
+	automatic := file == "" && seeds == "" && o.profileName == ""
+	if automatic {
+		profiles, err = loadConnectionProfiles()
+	} else if file != "" {
+		profiles, err = readConnectionProfiles(file)
+	}
 	if err != nil {
 		return nil, err
 	}
-	var profiles map[string]connectionProfile
-	if err := json.Unmarshal(data, &profiles); err != nil {
-		return nil, fmt.Errorf("read profiles: %w", err)
+	if automatic && len(profiles) == 0 {
+		return nil, errors.New("no saved clusters. Save a profile in katui or supply -b host:port")
 	}
-	if len(profiles) == 0 || len(profiles) > 16 {
+	if file != "" && (len(profiles) == 0 || len(profiles) > 16) {
 		return nil, errors.New("configure between 1 and 16 named Kafka profiles")
 	}
-	for name := range profiles {
+	names := sortedKeys(profiles)
+	if seeds == "" && o.profileName == "" {
+		switch {
+		case len(names) == 1:
+			o.profileName = names[0]
+		case !automatic || o.config != "" || o.sizeConfig != "":
+			return nil, errors.New("choose a cluster with --cluster name before applying connection settings")
+		}
+	}
+	var targets []options
+	if seeds != "" || o.profileName != "" {
+		if err := configureWebBroker(&o, seeds, profiles); err != nil {
+			return nil, err
+		}
+		targets = append(targets, o)
+	}
+	for _, name := range names {
 		if strings.TrimSpace(name) == "" || len(name) > 128 {
 			return nil, errors.New("profile names must contain between 1 and 128 bytes")
 		}
+		if name == o.profileName {
+			continue
+		}
+		other := options{timeout: o.timeout, profileName: name}
+		if err := other.selectConnection(profiles[name]); err != nil {
+			if automatic {
+				log.Printf("katui-web: skipping profile %q: %v", name, err)
+				continue
+			}
+			return nil, fmt.Errorf("profile %q: %w", name, err)
+		}
+		targets = append(targets, other)
 	}
-	return profiles, nil
+	if len(targets) == 0 {
+		return nil, errors.New("no usable saved profiles. Select --cluster name and supply --client-config")
+	}
+	return targets, nil
 }
 
 func configureWebBroker(o *options, seeds string, profiles map[string]connectionProfile) error {

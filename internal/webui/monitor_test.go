@@ -73,6 +73,42 @@ func TestOverviewBeforeSelection(t *testing.T) {
 	}
 }
 
+func TestSamplerToleratesTickerJitter(t *testing.T) {
+	s := &server{watches: map[string]*watch{"tab": {workspace: "topics"}}}
+	var last schedule
+	now := time.Now()
+	s.watched(now, &last)
+	if req, _ := s.watched(now.Add(10*time.Second), &last); req.RefreshGroups || req.RefreshMetadata || req.RefreshSizes {
+		t.Fatalf("premature refresh: %+v", req)
+	}
+	if req, _ := s.watched(now.Add(15*time.Second-time.Microsecond), &last); !req.RefreshGroups {
+		t.Fatal("missed 15-second group refresh")
+	}
+	if req, _ := s.watched(now.Add(30*time.Second-2*time.Microsecond), &last); !req.RefreshGroups || !req.RefreshSizes || !req.RefreshMetadata {
+		t.Fatalf("missed 30-second refresh: %+v", req)
+	}
+}
+
+func TestLocalProfileStopsPollingBetweenVisits(t *testing.T) {
+	s := &server{features: Features{LocalProfiles: true}, watches: make(map[string]*watch), changed: make(chan struct{})}
+	var last schedule
+	now := time.Now()
+	for range 2 {
+		_, leave := s.register(t.Context(), "tab")
+		if req, run := s.watched(now, &last); !run || !req.RefreshGroups || !req.RefreshMetadata || !req.RefreshSizes {
+			t.Fatalf("expected a fresh sample on arrival: %+v", req)
+		}
+		leave()
+		if req, run := s.watched(now, &last); !run || !req.Idle || req.RefreshMetadata {
+			t.Fatalf("expected only a local history reset: %+v", req)
+		}
+		now = now.Add(time.Minute)
+		if req, run := s.watched(now, &last); run {
+			t.Fatalf("background poll after disconnect: %+v", req)
+		}
+	}
+}
+
 func TestPartialGroupCatalogRetainsWatchesUntilRecovery(t *testing.T) {
 	s := &server{watches: make(map[string]*watch), changed: make(chan struct{})}
 	viewer, leave := s.register(t.Context(), "tab")

@@ -237,6 +237,12 @@ func (s *server) watched(now time.Time, last *schedule) (MonitorRequest, bool) {
 		watches = nil
 	}
 	req := MonitorRequest{Idle: len(watches) == 0, Groups: make(map[string]bool)}
+	if req.Idle && s.features.LocalProfiles {
+		// Clear history once and take fresh samples as soon as a tab returns.
+		changed := !last.idle
+		*last = schedule{idle: true}
+		return req, changed
+	}
 	var groupsVisible bool
 	for _, w := range watches {
 		if w.produce != nil && now.After(w.produce.expires) {
@@ -260,9 +266,14 @@ func (s *server) watched(now time.Time, last *schedule) (MonitorRequest, bool) {
 	}
 	slices.Sort(req.Topics)
 	req.Topics = slices.Compact(req.Topics)
-	req.RefreshMetadata = s.refresh || now.Sub(last.metadata) >= sampling.Metadata
-	req.RefreshGroups = groupsVisible || (req.TopicsVisible && (s.refresh || now.Sub(last.groups) >= sampling.BackgroundGroups))
-	req.RefreshSizes = req.TopicsVisible && now.Sub(last.sizes) >= sampling.Disk
+	// A ticker timestamp can fall microseconds short of a multiple of its
+	// interval. Don't delay those samples for another full five-second tick.
+	due := func(previous time.Time, interval time.Duration) bool {
+		return now.Sub(previous).Round(time.Millisecond) >= interval
+	}
+	req.RefreshMetadata = s.refresh || due(last.metadata, sampling.Metadata)
+	req.RefreshGroups = groupsVisible || (req.TopicsVisible && (s.refresh || due(last.groups, sampling.BackgroundGroups)))
+	req.RefreshSizes = req.TopicsVisible && due(last.sizes, sampling.Disk)
 	s.refresh = false
 	if req.RefreshMetadata {
 		last.metadata = now

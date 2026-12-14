@@ -319,6 +319,66 @@ func TestWebTopicSummaryTracksEndsIndependentlyOfRetentionAndDisk(t *testing.T) 
 	}
 }
 
+func TestWebUsesSavedKatuiConnections(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if _, err := webTargets(options{}, "", ""); err == nil {
+		t.Fatal("expected a missing profile hint")
+	}
+	profiles := map[string]connectionProfile{
+		"Beta": {Brokers: []string{"beta:9092"}, Security: &securityConfig{TLS: true}},
+	}
+	save := func() {
+		t.Helper()
+		if err := saveConnectionProfiles(profiles); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	one, err := webTargets(options{}, "", "")
+	if err != nil || len(one) != 1 || one[0].profileName != "Beta" || one[0].security == nil || !one[0].security.TLS || !one[0].noCache {
+		t.Fatalf("single saved profile: %+v, %v", one, err)
+	}
+	profiles["Alpha"] = connectionProfile{Brokers: []string{"alpha:9092"}, ClientConfig: "client.json"}
+	profiles["Prompt"] = connectionProfile{Brokers: []string{"private:9092"}, PromptPassword: true}
+	save()
+	targets, err := webTargets(options{}, "", "")
+	if err != nil || len(targets) != 2 || targets[0].profileName != "Alpha" || targets[0].config != "client.json" ||
+		targets[1].profileName != "Beta" || targets[1].config != "" || targets[1].security == nil {
+		t.Fatalf("local profiles: %+v, %v", targets, err)
+	}
+	if _, err := webTargets(options{config: "client.json"}, "", ""); err == nil {
+		t.Fatal("ambiguous client settings accepted")
+	}
+	if _, err := webTargets(options{profileName: "Prompt"}, "", ""); !errors.Is(err, errProfilePassword) {
+		t.Fatalf("prompt-only profile: %v", err)
+	}
+	targets, err = webTargets(options{profileName: "Prompt", config: "other.json"}, "", "")
+	if err != nil || len(targets) != 1 || targets[0].config != "other.json" || targets[0].cluster != "private:9092" {
+		t.Fatalf("explicit selection: %+v, %v", targets, err)
+	}
+	targets, err = webTargets(options{}, "temporary:9092", "")
+	if err != nil || len(targets) != 1 || targets[0].cluster != "temporary:9092" {
+		t.Fatalf("explicit brokers: %+v, %v", targets, err)
+	}
+}
+
+func TestWebRequiresExplicitTargetForNonLocalListeners(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := saveConnectionProfiles(map[string]connectionProfile{"one": {Brokers: []string{"127.0.0.1:1"}}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, args := range [][]string{
+		{"--listen", ":0"}, {"--listen", "[::]:0"}, {"--allowed-host", "example.org"},
+		{"--cluster", ""}, {"-b", ""}, {"-b", "one", "--cluster", "one"},
+	} {
+		if code := RunWeb(ctx, args); code != 2 {
+			t.Fatalf("expected usage error for %v, got %d", args, code)
+		}
+	}
+}
+
 func TestWebBrokerCachePolicy(t *testing.T) {
 	profiles := map[string]connectionProfile{
 		"secured": {Brokers: []string{"broker:9092"}, Security: &securityConfig{TLS: true}},

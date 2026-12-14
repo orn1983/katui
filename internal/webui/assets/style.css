@@ -79,7 +79,14 @@ th:first-child, .text-cell, .error-cell { text-align: left; }
 .cluster-picker { display: grid; gap: .25rem; padding: .55rem .8rem; }
 .cluster-picker button { text-align: left; overflow-wrap: anywhere; }
 .cluster-picker button[aria-current="true"] { background: var(--selected); }
-.cluster-picker button .muted { color: inherit; }
+.picker-page { display: grid; place-items: center; min-height: 100dvh; padding: 1rem; }
+.picker-page main.pane { display: block; width: min(28rem, 100%); padding: 0; }
+.picker-page .pane-head { padding: .9rem 1rem; }
+.picker-page .cluster-picker { gap: .45rem; padding: .9rem 1rem; max-height: 60dvh; overflow: auto; }
+.picker-page .cluster-picker button { padding: .65rem .8rem; }
+.picker-page .cluster-picker button:hover { background: var(--hover); }
+.picker-page .cluster-picker button:focus { background: var(--selected); color: var(--accent); }
+#picker-help { display: flex; justify-content: space-between; padding: .75rem 1rem; border-top: 1px solid var(--line); color: var(--muted); }
 .masthead > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .header-actions { flex: 0 0 auto; max-width: min(100%, 25rem); }
 .inventory tbody button[data-row] { background: transparent; border-color: transparent; text-align: left; }

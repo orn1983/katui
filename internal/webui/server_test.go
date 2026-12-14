@@ -348,6 +348,41 @@ func (f *clusterFixture) Monitor(context.Context, MonitorRequest) Observation {
 	return Observation{Topics: []Topic{{Name: f.topic, Partitions: []int32{0}}}}
 }
 
+func TestLocalPickerOnlyConnectsSelectedProfileOnce(t *testing.T) {
+	var first, second atomic.Int32
+	h := clusterRoutes(t.Context(), Features{LocalProfiles: true}, []Cluster{
+		{Name: "First", Backend: &fixture{}, Connect: func() error { first.Add(1); return nil }},
+		{Name: "Second", Backend: &fixture{}, Connect: func() error { second.Add(1); return nil }},
+	})
+	get := func(path string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("unexpected response for %q: %d, %v", path, w.Code, w.Header())
+		}
+		return w.Body.String()
+	}
+	if !strings.Contains(get("/"), "Choose a cluster") || !strings.Contains(get("/picker.js"), "startPicker") {
+		t.Fatal("missing picker")
+	}
+	var links []profileLink
+	if err := json.Unmarshal([]byte(get("/connections")), &links); err != nil || len(links) != 2 || links[0].Active || links[1].Active {
+		t.Fatalf("picker links: %+v, %v", links, err)
+	}
+	if first.Load() != 0 || second.Load() != 0 {
+		t.Fatal("picker opened a connection")
+	}
+	get(links[1].URL)
+	get(links[1].URL)
+	if err := json.Unmarshal([]byte(get(links[1].URL+"connections")), &links); err != nil || !links[1].Active || links[0].Active {
+		t.Fatalf("selected links: %+v, %v", links, err)
+	}
+	if first.Load() != 0 || second.Load() != 1 {
+		t.Fatalf("unexpected connection counts %d, %d", first.Load(), second.Load())
+	}
+}
+
 func TestConfiguredProfilesKeepTheirOwnCatalogs(t *testing.T) {
 	h := httptest.NewServer(clusterRoutes(t.Context(), Features{}, []Cluster{
 		{Name: "Local", Backend: &clusterFixture{topic: "local-only"}},

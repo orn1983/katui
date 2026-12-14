@@ -3,17 +3,20 @@ package webui
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
+	"sync"
 
 	"github.com/orn1983/katui/internal/sampling"
 )
 
-// Cluster is a connection opened by the operator. Browser requests select a
-// mounted connection and cannot supply a broker address or config path.
+// Browser requests select a configured cluster and cannot supply an address
+// or config path. Connect optionally defers initialization until selection.
 type Cluster struct {
 	Name    string
 	Backend Backend
+	Connect func() error
 }
 
 type profileLink struct {
@@ -25,31 +28,68 @@ type profileLink struct {
 func clusterRoutes(ctx context.Context, features Features, clusters []Cluster) http.Handler {
 	mux := http.NewServeMux()
 	streams := make(chan struct{}, 16)
+	picker := features.LocalProfiles && len(clusters) > 1
 	links := make([]profileLink, len(clusters))
 	for i, cluster := range clusters {
 		address := "/"
-		if i > 0 {
+		if i > 0 || picker {
 			address = "/clusters/" + strconv.Itoa(i) + "/"
 		}
 		links[i] = profileLink{Name: cluster.Name, URL: address}
 	}
+	if picker {
+		mux.Handle("/", pickerRoutes(links))
+	}
 	for i, cluster := range clusters {
-		server := newServer(ctx, cluster.Backend, sampling.Interval, features)
-		server.streams = streams
-		server.profiles = append([]profileLink(nil), links...)
-		server.profiles[i].Active = true
-		server.profileName = cluster.Name
+		// Concurrent tabs share one Kafka client and one sampler per cluster.
+		mount := sync.OnceValue(func() http.Handler {
+			if cluster.Connect != nil {
+				if err := cluster.Connect(); err != nil {
+					log.Printf("katui-web: profile %q: %v", cluster.Name, err)
+					return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						http.Error(w, "Cannot open this profile. Check the terminal and restart katui-web after correcting the settings.", http.StatusServiceUnavailable)
+					})
+				}
+			}
+			s := newServer(ctx, cluster.Backend, sampling.Interval, features)
+			s.streams = streams
+			s.profiles = append([]profileLink(nil), links...)
+			s.profiles[i].Active = true
+			s.profileName = cluster.Name
+			return s.routes()
+		})
+		if cluster.Connect == nil {
+			mount() // Explicit connections provide readiness before the first visit.
+		}
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mount().ServeHTTP(w, r)
+		})
 		address := links[i].URL
-		if i == 0 {
-			mux.Handle("/", server.routes())
+		if address == "/" {
+			mux.Handle("/", handler)
 		} else {
-			mux.Handle(address, http.StripPrefix(address[:len(address)-1], server.routes()))
+			mux.Handle(address, http.StripPrefix(address[:len(address)-1], handler))
 		}
 	}
 	return mux
 }
 
-func (s *server) listProfiles(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(s.profiles)
+func pickerRoutes(links []profileLink) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, assets, "assets/picker.html")
+	})
+	mux.HandleFunc("GET /connections", listProfiles(links))
+	files := staticFiles()
+	for _, file := range []string{"style.css", "themes.css", "keys.js", "inventory.js", "picker.js"} {
+		mux.Handle("GET /"+file, files)
+	}
+	return withHeaders(mux)
+}
+
+func listProfiles(links []profileLink) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(links)
+	}
 }

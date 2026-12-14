@@ -66,8 +66,9 @@ type Backend interface {
 }
 
 type Features struct {
-	Produce bool
-	Admin   bool
+	Produce       bool
+	Admin         bool
+	LocalProfiles bool
 }
 
 type server struct {
@@ -96,9 +97,13 @@ func newServer(ctx context.Context, backend Backend, interval time.Duration, fea
 	return s
 }
 
-func (s *server) routes() http.Handler {
+func staticFiles() http.Handler {
 	static, _ := fs.Sub(assets, "assets")
-	files := http.FileServerFS(static)
+	return http.FileServerFS(static)
+}
+
+func (s *server) routes() http.Handler {
+	files := staticFiles()
 	mux := http.NewServeMux()
 	mux.Handle("GET /{$}", files)
 	mux.Handle("GET /app.js", files)
@@ -118,7 +123,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("PUT /watch", s.watch)
 	mux.HandleFunc("PUT /reader", s.readCommand)
 	mux.HandleFunc("GET /inventory/{view}", s.inventory)
-	mux.HandleFunc("GET /connections", s.listProfiles)
+	mux.HandleFunc("GET /connections", listProfiles(s.profiles))
 	mux.HandleFunc("GET /payload", s.downloadPayload)
 	mux.HandleFunc("POST /payload/inspect", s.inspectPayload)
 	mux.HandleFunc("POST /schema", s.uploadSchema)
@@ -142,6 +147,10 @@ func (s *server) routes() http.Handler {
 		}
 		fmt.Fprintln(w, "ok")
 	})
+	return withHeaders(mux)
+}
+
+func withHeaders(mux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

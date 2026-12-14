@@ -220,11 +220,19 @@ To include broker integration tests, set `KATUI_TEST_BROKER` to a disposable Kaf
 
 ```sh
 make web
-./bin/katui-web -b broker.example.net:9092 --client-config /path/to/client.json
+./bin/katui-web
 ```
 
-Open [Katui in your browser](http://127.0.0.1:8080). The Go process connects to
-Kafka from wherever `katui-web` is running. For a local demo, start
+Open [Katui in your browser](http://127.0.0.1:8080). By default it reads the
+terminal client's saved clusters from `~/.config/katui/connections.json`
+(or `$XDG_CONFIG_HOME/katui/connections.json`). One usable profile opens
+directly. With several, choose a cluster before Katui connects. Automatic
+discovery is limited to loopback without additional allowed hosts.
+
+Use `--cluster NAME` to open just one profile, or `-b broker.example.net:9092`
+if you have no saved profiles. For a profile that prompts for a password, use
+`--cluster NAME --client-config /path/to/client.json`. Credentials stay in
+the Go process. For a local demo, start
 `go run ./internal/webdemo` in another terminal and use `-b 127.0.0.1:19092`.
 The demo includes a [Protobuf schema](internal/webdemo/shipment.proto).
 
@@ -239,16 +247,16 @@ Tabs on the same cluster share a sampler. While Topics is open, Katui batches
 offsets for all topics every 5 seconds and checks replica sizes every 30 seconds.
 Rates need two samples. The full group list refreshes every 5 seconds in Consumer
 Groups and every 15 seconds in Topics. Opened groups keep updating every 5 seconds
-when you switch views. Metadata refreshes every 30 seconds. When the last tab
-disconnects, Katui clears rate history and only checks metadata for readiness.
+when you switch views. Metadata refreshes every 30 seconds. After the last tab
+disconnects, Katui clears rate history and stops polling automatically discovered
+profiles. Explicitly configured connections keep checking metadata for readiness.
 
 ### Differences from the terminal client
 
 - **Write access.** The web app starts read-only. Pass
   `--enable-produce` for reviewed sends or `--enable-admin` for admin writes.
-- **Connections.** Katui uses profiles and credentials on the machine running
-  `katui-web`. Pick a saved profile with `--cluster`, or offer several
-  with `--profiles-file`.
+- **Connections.** Use `--profiles-file /path/to/connections.json --cluster NAME`
+  to offer a separate set of profiles and choose which one opens first.
 - **Themes.** Choose Midnight, Daylight, Amber or Compact. Compact uses a
   denser monospace layout. **TUI shortcuts** work in every theme.
 - **Colors.** Use **Toggle color** in the inspector or press comma (`,`) with

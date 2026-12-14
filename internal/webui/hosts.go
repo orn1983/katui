@@ -45,6 +45,12 @@ func loopbackHost(host string) bool {
 	return host == "localhost" || net.ParseIP(host).IsLoopback()
 }
 
+// LocalAddress limits implicit access to a user's saved profiles to loopback.
+func LocalAddress(address string) bool {
+	host, _, err := net.SplitHostPort(address)
+	return err == nil && loopbackHost(host)
+}
+
 func (h AllowedHosts) protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Check the actual Host before dispatching any route, including SSE and

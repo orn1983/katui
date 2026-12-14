@@ -48,7 +48,7 @@ function initInventory() {
 async function loadProfileLinks() {
   if (profilesLoaded) return;
   profilesLoaded = true;
-  const picker = $("cluster-picker");
+  const picker = document.getElementById("cluster-picker");
   try {
     const response = await fetch("./connections");
     if (!response.ok) throw new Error("Could not load Kafka connections.");
@@ -62,11 +62,12 @@ async function loadProfileLinks() {
       button.textContent = link.name;
       if (link.active) {
         button.setAttribute("aria-current", "true");
-        button.append(span(" · Connected", "muted"));
+        button.append(" · Connected");
       }
       button.onclick = () => { if (!link.active) window.location.assign(link.url); };
       rows.append(button);
     }
+    if (!rows.childElementCount) throw new Error("No Kafka connections available.");
     picker.replaceChildren(rows);
     updateRowStops(picker);
   } catch (error) {

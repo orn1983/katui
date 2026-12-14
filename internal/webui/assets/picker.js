@@ -1,0 +1,29 @@
+"use strict";
+
+async function startPicker() {
+  const {theme, shortcuts} = displayPreferences();
+  document.documentElement.dataset.theme = theme;
+  const picker = document.getElementById("cluster-picker");
+  const help = document.getElementById("picker-help");
+  await loadProfileLinks();
+  const rows = [...picker.querySelectorAll("button[data-row]")];
+  help.hidden = false;
+  if (!rows.length) {
+    const retry = document.createElement("button");
+    retry.textContent = "Try again";
+    retry.onclick = () => location.reload();
+    help.append(retry);
+    retry.focus();
+    return;
+  }
+  help.append(keyHint(shortcuts ? "↑ ↓ / j k" : "↑ ↓", "Move"), keyHint("Enter", "Connect"));
+  picker.onkeydown = event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+    if (!Object.hasOwn(rowMovement, event.key) || (!shortcuts && /^[jk]$/.test(event.key))) return;
+    event.preventDefault();
+    moveRow(rows, rowMovement[event.key]);
+  };
+  rows[0].focus();
+}
+
+startPicker();

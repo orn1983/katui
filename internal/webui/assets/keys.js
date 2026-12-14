@@ -143,6 +143,14 @@ function focusRow(row, rows) {
   row.focus();
 }
 
+function moveRow(rows, distance) {
+  const current = rows.indexOf(document.activeElement);
+  const origin = current >= 0 ? current : rows.findIndex(row => row.getAttribute("aria-current") === "true");
+  const index = origin < 0 && Number.isFinite(distance) ? 0 :
+    Math.max(0, Math.min(rows.length - 1, origin + distance));
+  focusRow(rows[index], rows);
+}
+
 function focusWorkspaceRows() {
   const rows = rowsForWorkspace();
   if (rows.length) focusRow(rows.find(row => row.getAttribute("aria-current") === "true") || rows[0], rows);
@@ -292,16 +300,11 @@ function handleWorkspaceKey(event) {
   const rows = rowsForWorkspace();
   if (!rows.length) return;
   event.preventDefault();
-  const current = rows.indexOf(document.activeElement);
-  const origin = current >= 0 ? current : rows.findIndex(row => row.getAttribute("aria-current") === "true");
-  const distance = rowMovement[event.key];
-  const index = origin < 0 && Number.isFinite(distance) ? 0 :
-    Math.max(0, Math.min(rows.length - 1, origin + distance));
   if (workspace === "messages" && $("follow-records").checked) {
     $("follow-records").checked = false;
     scheduleDraw();
   }
-  focusRow(rows[index], rows);
+  moveRow(rows, rowMovement[event.key]);
 }
 
 function toggleShortcuts() {
@@ -419,6 +422,16 @@ function keyHint(key, label) {
   return hint;
 }
 
+function displayPreferences() {
+  try {
+    const stored = localStorage.getItem("katui-theme");
+    const compact = stored === "terminal" || (!stored && localStorage.getItem("katui-layout") === "console");
+    return {theme: compact ? "tui" : stored || "midnight", shortcuts: localStorage.getItem("katui-tui-shortcuts") !== "off"};
+  } catch {
+    return {theme: "midnight", shortcuts: true};
+  }
+}
+
 function initKeyboard() {
   for (const [index, name] of workspaces.entries()) {
     const tab = $(name + "-tab");
@@ -437,8 +450,9 @@ function initKeyboard() {
       showWorkspace(workspaces[targets[event.key]]);
     };
   }
+  const preferences = displayPreferences();
   const shortcuts = $("tui-shortcuts");
-  try { shortcuts.checked = localStorage.getItem("katui-tui-shortcuts") !== "off"; } catch {}
+  shortcuts.checked = preferences.shortcuts;
   const updateShortcuts = () => {
     document.documentElement.dataset.tuiShortcuts = shortcuts.checked ? "on" : "off";
     if (shortcuts.checked) $("toggle-color").setAttribute("aria-keyshortcuts", ",");
@@ -466,11 +480,7 @@ function initKeyboard() {
   }
   $("help-button").onclick = toggleShortcuts;
   const theme = $("theme");
-  try {
-    const stored = localStorage.getItem("katui-theme");
-    if (stored === "terminal" || (!stored && localStorage.getItem("katui-layout") === "console")) theme.value = "tui";
-    else if ([...theme.options].some(option => option.value === stored)) theme.value = stored;
-  } catch {}
+  if ([...theme.options].some(option => option.value === preferences.theme)) theme.value = preferences.theme;
   const applyTheme = () => {
     document.documentElement.dataset.theme = theme.value;
     drawShortcutGuide();

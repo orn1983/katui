@@ -26,6 +26,10 @@ func (u *ui) topicISR(md kadm.TopicDetail) isrSummary {
 	return s
 }
 
+func criticalISR(inSync, assigned int, hasLeader bool) bool {
+	return !hasLeader || inSync == 0 || assigned-inSync > 1
+}
+
 func summarizeTopicISR(md kadm.TopicDetail) isrSummary {
 	var s isrSummary
 	if md.Err != nil || len(md.Partitions) == 0 {
@@ -46,7 +50,7 @@ func summarizeTopicISR(md kadm.TopicDetail) isrSummary {
 		s.assigned += assigned
 		if inSync < assigned || p.Leader < 0 {
 			s.degraded++
-			if inSync == 0 || assigned-inSync > 1 || p.Leader < 0 {
+			if criticalISR(inSync, assigned, p.Leader >= 0) {
 				s.critical = true
 			}
 		}
@@ -470,16 +474,23 @@ func (u *ui) acceptTopics(rows map[string]topicSample) {
 	}
 }
 
-// Only a complete broker listing can establish that a group has disappeared.
+// ListGroups can return names from healthy brokers alongside a shard error.
+// Only a complete listing can establish that a group has disappeared.
+func groupCatalogNames(previous, listed []string, listErr error) []string {
+	if listErr == nil {
+		return listed
+	}
+	all := slices.Concat(previous, listed)
+	slices.Sort(all)
+	return slices.Compact(all)
+}
+
 func (u *ui) updateGroupList(names []string, listErr error) {
 	u.relationships = nil
+	u.groupNames = groupCatalogNames(u.groupNames, names, listErr)
 	if listErr != nil {
-		all := append(slices.Clone(u.groupNames), names...)
-		slices.Sort(all)
-		u.groupNames = slices.Compact(all)
 		return
 	}
-	u.groupNames = names
 	live := make(map[string]bool, len(names))
 	for _, name := range names {
 		live[name] = true

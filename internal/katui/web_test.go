@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -155,6 +157,47 @@ func TestWebMonitorReportsGroupLagAndTopicOffsets(t *testing.T) {
 	}
 }
 
+func TestWebMonitorSamplesGroupsDuringPartialListing(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(2), kfake.SeedTopics(1, "orders"))
+	defer cluster.Close()
+	b := &broker{options: options{brokers: cluster.ListenAddrs(), timeout: 5 * time.Second}}
+	if err := b.open(); err != nil {
+		t.Fatal(err)
+	}
+	defer b.close()
+	var commits kadm.Offsets
+	commits.AddOffset("orders", 0, 0, -1)
+	seedTestGroup(t, t.Context(), b.admin, "healthy", commits)
+	seedTestGroup(t, t.Context(), b.admin, "watched", commits)
+	web := &webBroker{broker: b, last: webui.Observation{Groups: []string{"removed", "watched"}}}
+	// One broker lists a new group. The other fails just this listing.
+	cluster.ControlKey(int16(kmsg.ListGroups), func(req kmsg.Request) (kmsg.Response, error, bool) {
+		resp := req.ResponseKind().(*kmsg.ListGroupsResponse)
+		resp.Groups = []kmsg.ListGroupsResponseGroup{{Group: "healthy", ProtocolType: "consumer"}}
+		return resp, nil, true
+	})
+	cluster.ControlKey(int16(kmsg.ListGroups), func(req kmsg.Request) (kmsg.Response, error, bool) {
+		resp := req.ResponseKind().(*kmsg.ListGroupsResponse)
+		resp.ErrorCode = kerr.UnknownServerError.Code
+		return resp, nil, true
+	})
+	req := webui.MonitorRequest{RefreshGroups: true, Groups: map[string]bool{"watched": true}}
+	partial := web.Monitor(t.Context(), req)
+	if partial.GroupsError == nil || !slices.Equal(partial.Groups, []string{"healthy", "removed", "watched"}) {
+		t.Fatalf("partial listing: %v, %v", partial.Groups, partial.GroupsError)
+	}
+	for _, name := range []string{"healthy", "watched"} {
+		rows := partial.GroupDetails[name].Partitions
+		if len(rows) != 1 || rows[0].Commit != "0" {
+			t.Fatalf("missing sample for %s: %+v", name, partial.GroupDetails[name])
+		}
+	}
+	full := web.Monitor(t.Context(), req)
+	if full.GroupsError != nil || !slices.Equal(full.Groups, []string{"healthy", "watched"}) || len(full.GroupDetails) != 2 {
+		t.Fatalf("recovered listing: %v, %v", full.Groups, full.GroupsError)
+	}
+}
+
 func TestWebTopicOverviewBatchesWithoutOpeningCharts(t *testing.T) {
 	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(2, "orders", "shipments"))
 	defer cluster.Close()
@@ -296,6 +339,23 @@ func TestWebBrokerCachePolicy(t *testing.T) {
 		if o.noCache != tc.wantDisabled {
 			t.Errorf("profile=%q config=%q disk=%q noCache=%t", o.profileName, o.config, o.sizeConfig, o.noCache)
 		}
+	}
+}
+
+func TestCSVPreviewHintsAreSpecificToTheClient(t *testing.T) {
+	value := bytes.Repeat([]byte("a"), 121)
+	b := &webBroker{broker: &broker{}}
+	for _, mode := range []string{"csv", "pivot"} {
+		view, err := b.Inspect(t.Context(), value, webui.InspectOptions{Mode: mode})
+		if err != nil || view.Notice != "CSV preview cells limited to 120 characters." {
+			t.Fatalf("web %s notice %q, error %v", mode, view.Notice, err)
+		}
+	}
+	u := newUI(t.Context(), b.broker)
+	record := retainedRecord(t, nil, value)
+	preview := u.preparePayload(t.Context(), []*storedRecord{record}, nil, "csv-table", false, false, b.inspectionLimits(false, false))
+	if !strings.Contains(preview.warning, "Press z") {
+		t.Fatalf("missing TUI fullscreen hint in %q", preview.warning)
 	}
 }
 

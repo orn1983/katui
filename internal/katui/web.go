@@ -146,7 +146,6 @@ func RunWeb(ctx context.Context, args []string) int {
 	sizeConfig := flags.String("size-client-config", "", "optional server-side JSON disk-query connection settings")
 	allowProduce := flags.Bool("enable-produce", false, "allow reviewed text production using the configured Kafka identity")
 	allowAdmin := flags.Bool("enable-admin", false, "allow reviewed topic, group, ACL, and SCRAM changes using the configured Kafka identity")
-	nativeTUI := flags.Bool("enable-native-tui", false, "enable the original terminal client over direct localhost connections")
 	payloadMiB := flags.Int64("payload-storage-mib", 0, "shared temporary storage for retained payloads larger than 64 KiB")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -172,10 +171,6 @@ func RunWeb(ctx context.Context, args []string) int {
 	}
 	if *payloadMiB < 0 || *payloadMiB > 1<<20 {
 		fmt.Fprintln(os.Stderr, "katui-web: invalid payload storage quota")
-		return 2
-	}
-	if *nativeTUI && !webui.LoopbackAddress(*address) {
-		fmt.Fprintln(os.Stderr, "katui-web: the native terminal client requires a loopback listener")
 		return 2
 	}
 	o := options{config: *config, sizeConfig: *sizeConfig, timeout: 10 * time.Second, profileName: *profile}
@@ -222,7 +217,7 @@ func RunWeb(ctx context.Context, args []string) int {
 		defer instance.close()
 		connections = append(connections, webui.Cluster{Name: name, Backend: &webBroker{broker: instance, store: store}})
 	}
-	features := webui.Features{Produce: *allowProduce, Admin: *allowAdmin, NativeTUI: *nativeTUI}
+	features := webui.Features{Produce: *allowProduce, Admin: *allowAdmin}
 	if err := webui.Serve(ctx, *address, hosts, features, connections); err != nil {
 		log.Print("katui-web: ", err)
 		return 1

@@ -94,15 +94,11 @@ func (s webSchema) Decode(ctx context.Context, data []byte, hints []string, opts
 	}
 	var out webui.Inspection
 	if opts.Mode == "proto-tree" {
-		decoded, err := jsonValueContext(ctx, value)
+		out, err = inspectWebTree(ctx, selected, value)
 		if err != nil {
 			return out, err
 		}
-		tree, limited := buildTree(ctx, selected, decoded, false)
-		out.Tree = ptr(webTree(tree))
-		if limited {
-			notices = append(notices, "The tree was limited to 2,000 nodes and 30 levels.")
-		}
+		notices = append(notices, out.Notice)
 	} else {
 		out.Text = string(value)
 	}

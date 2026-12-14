@@ -32,7 +32,7 @@ function drawGroupDetails() {
   $("group-details").hidden = !found;
   $("group-details-empty").hidden = found;
   if (!found) return;
-  $("selected-group").textContent = selectedGroup;
+  showName("selected-group", selectedGroup);
   drawPartitionSample("group", groupDetail?.name === selectedGroup ? groupDetail : null);
 }
 
@@ -46,12 +46,15 @@ function rate(value) {
 
 const detailFields = {
   topic: [
-    [p => number(p.id)], [p => number(p.leader)], [p => (p.in_sync?.length || 0) + " / " + (p.replicas?.length || 0)],
+    [p => number(p.id)], [p => number(p.leader)],
+    [p => p.replicas?.length ? (p.in_sync?.length || 0) + " / " + p.replicas.length : "—", false,
+      p => !p.replicas?.length ? "" : replicaHealth(p.critical, p.in_sync?.length !== p.replicas.length)],
     [p => number(p.low)], [p => number(p.end)], [p => number(p.bytes)], [p => rate(p.rate)],
   ],
   group: [
     [p => p.topic, true], [p => number(p.id)], [p => number(p.commit)], [p => number(p.end)],
-    [p => number(p.lag)], [p => rate(p.rate)], [p => p.eta || "—"], [p => p.owner || "—", true],
+    [p => number(p.lag), false, p => p.lag && p.lag !== "0" ? "positive-lag" : ""],
+    [p => rate(p.rate)], [p => p.eta || "—"], [p => p.owner || "—", true],
   ],
 };
 
@@ -99,13 +102,14 @@ function drawPartitionSample(kind, detail) {
     row.dataset.partition = key;
     existing.delete(key);
     if (body.rows[index] !== row) body.insertBefore(row, body.rows[index] || null);
-    for (const [column, [value, text]] of detailFields[kind].entries()) {
+    for (const [column, [value, text, style]] of detailFields[kind].entries()) {
       const cell = row.cells[column] || row.insertCell();
       const error = column === 0 && p.error;
       const content = error ? value(p) + " · " + error : value(p);
       if (cell.textContent !== content) cell.textContent = content;
-      cell.classList.toggle("text-cell", !!text);
-      cell.classList.toggle("error-cell", !!error);
+      if (text && cell.title !== content) cell.title = content;
+      const css = error ? "error-cell" : text ? "text-cell" : style?.(p) || "";
+      if (cell.className !== css) cell.className = css;
     }
   }
   for (const stale of existing.values()) stale.remove();
@@ -114,11 +118,11 @@ function drawPartitionSample(kind, detail) {
 function catalogStatus(state, hasItems, subject) {
   if (state === "ready") return hasItems ? "" : "No visible " + subject + ".";
   if (state === "connecting") return "Loading " + subject + "…";
+  if (subject === "consumer groups") return "Group list incomplete. Showing known consumer groups.";
   return "Could not refresh " + subject + ". Showing the last catalog.";
 }
 
 function receiveMonitoring(update) {
-  updateNativeAvailability(update.native_tui);
   $("cluster-label").textContent = update.connection || "Kafka browser";
   showProduceCapability(update.can_produce);
   showAdminCapability(update.can_admin);

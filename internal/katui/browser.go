@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/orn1983/katui/internal/sampling"
 	"github.com/rivo/tview"
 )
 
@@ -78,14 +79,8 @@ func (u *ui) updateGroupOffsets() {
 	}
 }
 
-type topicConsumers struct {
-	groups     int
-	partitions map[int32]bool
-	stored     bool
-}
-
 type consumerRelationships struct {
-	topics          map[string]*topicConsumers
+	topics          map[string]sampling.TopicConsumers
 	pending, failed int
 }
 
@@ -95,7 +90,8 @@ func (u *ui) consumersByTopic() *consumerRelationships {
 	if u.relationships != nil {
 		return u.relationships
 	}
-	index := &consumerRelationships{topics: make(map[string]*topicConsumers)}
+	counter := sampling.NewConsumerCounter()
+	index := &consumerRelationships{topics: counter.Topics}
 	for _, name := range u.groupNames {
 		g, ok := u.groups[name]
 		switch {
@@ -104,24 +100,9 @@ func (u *ui) consumersByTopic() *consumerRelationships {
 		case !ok || u.cached[name]:
 			index.pending++
 		}
-		assigned := make(map[string]bool)
+		counter.StartGroup()
 		for _, p := range g.Partitions {
-			r := index.topics[p.Topic]
-			if r == nil {
-				r = &topicConsumers{}
-				index.topics[p.Topic] = r
-			}
-			r.stored = r.stored || p.Commit != nil
-			if p.Owner != "" {
-				if r.partitions == nil {
-					r.partitions = make(map[int32]bool)
-				}
-				r.partitions[p.Partition] = true
-				if !assigned[p.Topic] {
-					r.groups++
-					assigned[p.Topic] = true
-				}
-			}
+			counter.Add(p.Topic, p.Partition, p.Owner, p.Commit != nil)
 		}
 	}
 	u.relationships = index
@@ -131,12 +112,11 @@ func (u *ui) consumersByTopic() *consumerRelationships {
 func (u *ui) relationshipLabel(topic string) string {
 	index := u.consumersByTopic()
 	value := ""
-	if r := index.topics[topic]; r != nil {
-		if r.groups > 0 {
-			value = fmt.Sprintf("%d groups / %d assigned", r.groups, len(r.partitions))
-		} else if r.stored {
-			value = "OFFSETS ONLY"
-		}
+	r := index.topics[topic]
+	if r.Groups > 0 {
+		value = fmt.Sprintf("%d groups / %d assigned", r.Groups, r.Assigned)
+	} else if r.Stored {
+		value = "OFFSETS ONLY"
 	}
 	suffix := ""
 	switch {
@@ -421,9 +401,7 @@ func (u *ui) partitionDetail(loc *location, height int) string {
 		}
 		var body strings.Builder
 		body.WriteString(tview.Escape(stats.String()))
-		if !u.graphicalCharts {
-			body.WriteString(chart(rateTitle, m.history, u.width-4, height-strings.Count(stats.String(), "\n")))
-		}
+		body.WriteString(chart(rateTitle, m.history, u.width-4, height-strings.Count(stats.String(), "\n")))
 		if loc.group != "" {
 			fmt.Fprintf(&body, "\nOwner changes (%d)\n%s", m.ownerChangeCount, tview.Escape(strings.Join(m.ownerChanges, "\n")))
 		}

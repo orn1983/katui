@@ -68,10 +68,6 @@ func (f *fixture) LoadSchema(context.Context, string, map[string][]byte) (Schema
 	return nil, nil
 }
 
-func (f *fixture) RunTerminal(context.Context, Features, int, int, <-chan TerminalInput, func(TerminalFrame)) error {
-	return nil
-}
-
 func (f *fixture) Inspect(context.Context, []byte, InspectOptions) (Inspection, error) {
 	return Inspection{}, nil
 }
@@ -257,6 +253,8 @@ func TestHTTPRejectsInvalidStreamAndServesApp(t *testing.T) {
 		{"/charts.js", "GET", 200},
 		{"/monitor.js", "GET", 200},
 		{"/overview.js", "GET", 200},
+		{"/keys.js", "GET", 200},
+		{"/themes.css", "GET", 200},
 		{"/healthz", "GET", 200},
 		{"/events?topic=orders&partition=-1", "GET", 400},
 		{"/events?topic=orders", "GET", 400},

@@ -40,12 +40,19 @@ function span(text, css = "") {
   return el;
 }
 
+// Keep the full Kafka name on hover when a narrow toolbar shortens it.
+function showName(id, name) {
+  const heading = $(id);
+  if (heading.textContent !== name) heading.textContent = name;
+  if (heading.title !== name) heading.title = name;
+}
+
 function drawTopicDetails() {
   const item = catalog.find(item => item.name === selectedTopic);
   $("topic-details").hidden = !item;
   $("topic-details-empty").hidden = !!item;
   if (!item) return;
-  $("selected-topic").textContent = item.name;
+  showName("selected-topic", item.name);
   $("selected-partition-count").textContent = item.partitions.length;
   drawPartitionSample("topic", topicDetail?.name === selectedTopic ? topicDetail : null);
 }
@@ -58,7 +65,8 @@ async function openMessages() {
     readerID = 0;
     setReaderState("IDLE");
     topic = chosenTopic;
-    $("topic-name").textContent = topic;
+    $("consume-partitions").replaceChildren();
+    showName("topic-name", topic);
     $("browse-topics").hidden = true;
     updatePartitions(false);
     clearRecords();
@@ -101,7 +109,8 @@ function connect() {
     $("connection").textContent = source.readyState === EventSource.CLOSED ? "Disconnected" : "Reconnecting…";
     $("reconnect").hidden = source.readyState !== EventSource.CLOSED;
     resetStreamSchema();
-    if (activeReaderStates.has(readerState)) {
+    if (pendingRead || activeReaderStates.has(readerState)) {
+      pendingRead = null;
       setReaderState("INTERRUPTED", "The event stream disconnected. Start a new reader to continue.");
       updatePartitions();
     }
@@ -136,7 +145,6 @@ initPayload();
 initAdmin();
 initSchema();
 initRateCharts();
-initNativeTerminal();
 initKeyboard();
 drawTopics();
 drawGroups();

@@ -244,30 +244,23 @@ disconnects, Katui clears rate history and only checks metadata for readiness.
 
 ### Differences from the terminal client
 
-- **Write access.** Both browser layouts start read-only. Pass
+- **Write access.** The web app starts read-only. Pass
   `--enable-produce` for reviewed sends or `--enable-admin` for admin writes.
-- **Connections.** Web profiles and credentials live on the server. Pick a
-  saved profile with `--cluster`, or offer several with `--profiles-file`.
-- **Themes.** The Web layout has its own themes and an optional **TUI shortcuts**
-  checkbox. With `--enable-native-tui` on loopback, **Theme → TUI** opens the
-  terminal interface in a separate session. It includes the browser’s rate
-  chart and a **Type** button for the phone keyboard. This layout accepts
-  pastes up to 16 KiB of UTF-8 text and rejects larger pastes in full.
-- **Inspection.** The Web layout compares two previews and stores uploaded
+- **Connections.** Katui uses profiles and credentials on the machine running
+  `katui-web`. Pick a saved profile with `--cluster`, or offer several
+  with `--profiles-file`.
+- **Themes.** Choose Midnight, Daylight, Amber or Compact. Compact uses a
+  denser monospace layout. **TUI shortcuts** work in every theme.
+- **Colors.** Use **Toggle color** in the inspector or press comma (`,`) with
+  TUI shortcuts enabled. JSON and Protobuf use the same colors for each data
+  type in formatted text and trees. The browser remembers your preference.
+- **Inspection.** The web app compares two previews and stores uploaded
   Protobuf schemas for the active stream. Reconnect and start a new reader or
   reload the schema as needed. Use the terminal interface for multi-record
   comparison, saved per-topic inspector profiles, or inline Protobuf editing.
-  Both browser layouts retain up to 64 KiB per value in memory. Set
+  The web app retains up to 64 KiB per value in memory. Set
   `--payload-storage-mib` to share a temporary disk quota across sessions
   for larger values. The default of zero disables disk storage.
-
-Katui accepts HTTP requests for localhost, loopback addresses and the IP
-that received the connection. For Kubernetes, run behind authenticated ingress
-with `--listen 0.0.0.0:8080 --allowed-host katui.example.net`. Substitute your
-ingress hostname and repeat `--allowed-host` for additional names.
-Mount Kafka credentials as Secrets, disable ingress buffering for
-`/events` and `/clusters/*/events`, and use one replica or session affinity.
-Use `/healthz` for liveness and `/readyz` for Kafka metadata readiness.
 
 ### Screenshots
 
@@ -276,5 +269,3 @@ Use `/healthz` for liveness and `/readyz` for Kafka metadata readiness.
 ![A decoded Protobuf record in the Daylight theme.](docs/screenshots/web-messages.jpg)
 
 <img src="docs/screenshots/web-groups-phone.jpg" alt="Consumer-group lag at phone width." width="350">
-
-![The full-page TUI theme with partition details and a browser rate chart.](docs/screenshots/web-tui.jpg)

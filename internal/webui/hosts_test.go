@@ -50,18 +50,3 @@ func TestHTTPHostPolicy(t *testing.T) {
 		}
 	}
 }
-
-func TestTrustedProxyHostCannotOpenNativeSession(t *testing.T) {
-	h := AllowedHosts{"katui.example.net": true}.protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if localTerminal(w, r) {
-			w.WriteHeader(http.StatusNoContent)
-		}
-	}))
-	r := httptest.NewRequest("GET", "http://katui.example.net/native/events", nil)
-	r.RemoteAddr = "127.0.0.1:54321"
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("native terminal accepted proxy host, got %d", w.Code)
-	}
-}

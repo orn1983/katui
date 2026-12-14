@@ -4,6 +4,8 @@ import (
 	"maps"
 	"testing"
 	"time"
+
+	"github.com/orn1983/katui/internal/sampling"
 )
 
 func TestGroupLagRangesUseOwnershipAndExactOffsets(t *testing.T) {
@@ -59,7 +61,7 @@ func TestConsumerCountsDeduplicateAcrossGroups(t *testing.T) {
 		"failed":  {Error: "failed"},
 		"unknown": {Partitions: []Partition{{Error: "unavailable"}}},
 	}
-	want := map[string]topicConsumers{
+	want := map[string]sampling.TopicConsumers{
 		"orders":  {Groups: 2, Assigned: 2, Stored: true},
 		"other":   {Groups: 1, Assigned: 1},
 		"archive": {Stored: true},

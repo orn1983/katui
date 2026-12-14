@@ -112,6 +112,36 @@ func TestPayloadStoreKeepsReservationUntilReadersClose(t *testing.T) {
 	}
 }
 
+func TestPayloadStoreShutdownWaitsForActiveDownload(t *testing.T) {
+	dir := t.TempDir()
+	store := newPayloadStore(dir, 8)
+	path, err := store.save([]byte("demo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := store.open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	store.close()
+	if store.used.Load() != 4 {
+		t.Fatal("an active download lost its reservation during shutdown")
+	}
+	if _, err := store.open(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("open after shutdown: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if store.used.Load() != 0 {
+		t.Fatal("closing the last download did not release its reservation")
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("payload store directory was not removed: %v", err)
+	}
+}
+
 func TestPayloadStoreQuota(t *testing.T) {
 	dir := t.TempDir()
 	value := bytes.Repeat([]byte{'x'}, 65_537)

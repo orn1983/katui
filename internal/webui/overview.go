@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"strconv"
 	"time"
+
+	"github.com/orn1983/katui/internal/sampling"
 )
 
 type groupSummary struct {
@@ -88,44 +90,22 @@ func summarizeGroup(detail Detail) groupSummary {
 	return result
 }
 
-type topicConsumers struct {
-	Groups   int  `json:"groups"`
-	Assigned int  `json:"assigned"`
-	Stored   bool `json:"stored"`
-}
-
-// Count each active group once per topic and each assigned partition once
-// across groups. Stored offsets also identify topics with no current owners.
-func summarizeConsumers(groups []string, details map[string]Detail) (map[string]topicConsumers, bool) {
-	result := make(map[string]topicConsumers)
-	assigned := make(map[string]map[int32]bool)
+func summarizeConsumers(groups []string, details map[string]Detail) (map[string]sampling.TopicConsumers, bool) {
+	counter := sampling.NewConsumerCounter()
 	var incomplete bool
 	for _, name := range groups {
 		detail := details[name]
 		if groupUnavailable(detail) {
 			incomplete = true
 		}
-		seen := make(map[string]bool)
+		counter.StartGroup()
 		for _, p := range detail.Partitions {
 			if p.Owner == "" && p.Commit == "" {
 				incomplete = true
 				continue
 			}
-			counts := result[p.Topic]
-			counts.Stored = counts.Stored || p.Commit != ""
-			if p.Owner != "" {
-				if !seen[p.Topic] {
-					counts.Groups++
-					seen[p.Topic] = true
-				}
-				if assigned[p.Topic] == nil {
-					assigned[p.Topic] = make(map[int32]bool)
-				}
-				assigned[p.Topic][p.ID] = true
-				counts.Assigned = len(assigned[p.Topic])
-			}
-			result[p.Topic] = counts
+			counter.Add(p.Topic, p.ID, p.Owner, p.Commit != "")
 		}
 	}
-	return result, incomplete
+	return counter.Topics, incomplete
 }

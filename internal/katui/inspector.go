@@ -2,7 +2,6 @@ package katui
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -664,21 +663,19 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 }
 func (n *payloadNode) treeColor(off bool) tcell.Color {
 	if !off {
-		switch n.value.(type) {
-		case map[string]any, objectRange:
+		switch n.jsonKind() {
+		case "object":
 			return jsonObjectColor
-		case []any:
+		case "array":
 			return jsonArrayColor
-		case string:
+		case "string":
 			return jsonStringColor
-		case json.Number:
+		case "number":
 			return jsonNumberColor
-		case bool:
+		case "boolean":
 			return jsonBoolColor
-		case nil:
-			if len(n.children) == 0 {
-				return jsonNullColor
-			}
+		case "null":
+			return jsonNullColor
 		}
 	}
 	return tview.Styles.PrimaryTextColor

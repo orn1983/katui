@@ -70,6 +70,27 @@ type payloadNode struct {
 	widgetDepth   int
 }
 
+// Both inspectors use the decoded type, even for empty or truncated branches.
+func (n *payloadNode) jsonKind() string {
+	switch n.value.(type) {
+	case map[string]any, objectRange:
+		return "object"
+	case []any:
+		return "array"
+	case string:
+		return "string"
+	case json.Number:
+		return "number"
+	case bool:
+		return "boolean"
+	case nil:
+		if len(n.children) == 0 {
+			return "null"
+		}
+	}
+	return ""
+}
+
 func prettyValue(value any) string {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
@@ -450,18 +471,18 @@ func parseCSV(ctx context.Context, raw string, p profile, full bool, rowLimit, c
 		if full {
 			notices = append(notices, "CSV display limited to 50,000 rows.")
 		} else {
-			notices = append(notices, "CSV preview row limit reached. Press z in the payload pane for Fullscreen.")
+			notices = append(notices, "CSV preview row limit reached.")
 		}
 	}
 	if columnCap {
 		if full {
 			notices = append(notices, "CSV display limited to 256 columns.")
 		} else {
-			notices = append(notices, "CSV preview limited to 64 columns. Press z in the payload pane for Fullscreen.")
+			notices = append(notices, "CSV preview limited to 64 columns.")
 		}
 	}
 	if cellCap {
-		notices = append(notices, "CSV preview cells limited to 120 characters. Press z in the payload pane for Fullscreen.")
+		notices = append(notices, "CSV preview cells limited to 120 characters.")
 	}
 	if budgetCap {
 		notices = append(notices, "CSV cell text reached the display budget.")
@@ -784,6 +805,9 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 			result.incomplete = result.incomplete || data.truncated
 			result.canExpand = result.canExpand || data.limited
 			notices = append(notices, warnings...)
+			if !full && data.truncated {
+				notices = append(notices, "Press z in the payload pane for Fullscreen.")
+			}
 			if mode == "csv-table" {
 				tableSets = append(tableSets, data)
 			} else {

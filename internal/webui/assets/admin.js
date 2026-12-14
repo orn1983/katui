@@ -30,11 +30,11 @@ function describeAccessMode() {
 
 function inventoryAction(name, action, origin = document.activeElement) {
   const view = inventories.get(name);
-  const binding = view && (view.body.contains(origin)
-    ? view.data?.rows[Number(origin.dataset.rowIndex)] : view.selected);
   const actions = name === "acls" ? ["acl-create", "acl-edit", "acl-delete"] : ["scram-add", "scram-rotate", "scram-revoke"];
-  if (action !== 0 && !binding) return;
-  openAdmin([actions[action]], "", binding);
+  if (action === 0) return openAdmin([actions[0]]);
+  const binding = origin?.matches("button[data-row]")
+    ? view.body.contains(origin) && view.data.rows[Number(origin.dataset.rowIndex)] : view.selected;
+  if (binding) openAdmin([actions[action]], "", binding);
 }
 
 function openAdmin(actions, target = "", row = null, initial = actions[0]) {

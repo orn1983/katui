@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -69,6 +70,26 @@ func TestOverviewBeforeSelection(t *testing.T) {
 	leave()
 	if len(s.catalog.TopicMetrics) != 0 || len(s.catalog.Consumers) != 0 || !s.catalog.GroupsAt.IsZero() {
 		t.Fatal("sampler kept overview data after last disconnect")
+	}
+}
+
+func TestPartialGroupCatalogRetainsWatchesUntilRecovery(t *testing.T) {
+	s := &server{watches: make(map[string]*watch), changed: make(chan struct{})}
+	viewer, leave := s.register(t.Context(), "tab")
+	defer leave()
+	req := MonitorRequest{RefreshGroups: true}
+	s.publish(Observation{Groups: []string{"old"}}, req)
+	last := s.catalog.GroupsAt
+	viewer.opened["old"] = true
+	s.publish(Observation{Groups: []string{"new", "old"}, GroupsError: errors.New("one broker unavailable"),
+		GroupDetails: map[string]Detail{"new": {Partitions: []Partition{{Lag: "9"}}}}}, req)
+	if s.catalog.GroupState != "unavailable" || s.catalog.GroupsAt != last || !viewer.opened["old"] ||
+		s.catalog.GroupMetrics["new"].Lag != "9" {
+		t.Fatalf("partial listing lost a watch, hid the new group, or claimed success: %+v", s.catalog)
+	}
+	s.publish(Observation{Groups: []string{"new"}}, req)
+	if s.catalog.GroupState != "ready" || viewer.opened["old"] || len(s.catalog.GroupMetrics) != 1 {
+		t.Fatalf("complete listing failed to prune the old group: %+v", s.catalog)
 	}
 }
 

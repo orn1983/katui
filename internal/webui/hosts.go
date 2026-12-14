@@ -41,6 +41,10 @@ func requestHost(authority string) string {
 	return strings.ToLower(strings.TrimSuffix(host, "."))
 }
 
+func loopbackHost(host string) bool {
+	return host == "localhost" || net.ParseIP(host).IsLoopback()
+}
+
 func (h AllowedHosts) protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Check the actual Host before dispatching any route, including SSE and

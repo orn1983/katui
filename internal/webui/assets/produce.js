@@ -12,13 +12,26 @@ function showProduceCapability(enabled) {
   if (changed) drawShortcutGuide();
 }
 
+function updateProduceEncoding() {
+  const type = $("produce-type");
+  const missing = type.selectedOptions[0]?.disabled;
+  type.setCustomValidity(missing ? "Reload the schema or choose another encoding." : "");
+  if (!missing) type.querySelector("option:disabled")?.remove();
+  $("produce-value-label").textContent = type.value ? "Protobuf JSON" : "Value";
+}
+
+function resetProduceDraft() {
+  $("produce-form").reset();
+  $("produce-headers").replaceChildren();
+  updateProduceEncoding();
+}
+
 function openProduce(topicName) {
   const selected = catalog.find(item => item.name === topicName);
   if (!canProduce || !selected) return;
   if (produceTopic !== selected.name) {
     produceTopic = selected.name;
-    $("produce-form").reset();
-    $("produce-headers").replaceChildren();
+    resetProduceDraft();
   }
   $("produce-topic").textContent = produceTopic;
   const partition = $("produce-partition");
@@ -51,9 +64,7 @@ function initProduce() {
   $("produce-edit").onclick = () => { if (!producing) editProduce(); };
   $("produce-cancel").onclick = () => { if (!producing) $("produce-dialog").close(); };
   $("produce-dialog").oncancel = event => { if (producing) event.preventDefault(); };
-  $("produce-type").onchange = () => {
-    $("produce-value-label").textContent = $("produce-type").value ? "Protobuf JSON" : "Value";
-  };
+  $("produce-type").onchange = updateProduceEncoding;
   $("add-header").onclick = () => {
     const container = $("produce-headers");
     if (container.children.length >= 64) return;
@@ -106,9 +117,7 @@ function initProduce() {
         message.hidden = false;
         return;
       }
-      $("produce-form").reset();
-      $("produce-type").onchange();
-      $("produce-headers").replaceChildren();
+      resetProduceDraft();
       $("produce-dialog").close();
       $("produce-outcome").textContent = result.message;
       $("produce-outcome").hidden = false;

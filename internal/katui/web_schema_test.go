@@ -8,6 +8,18 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func TestWebTreePreservesJSONTypes(t *testing.T) {
+	result, err := (&webBroker{}).Inspect(t.Context(), []byte(`[{}, [], "true", 7, false, null]`), webui.InspectOptions{Mode: "tree"})
+	if err != nil || result.Tree == nil || result.Tree.Kind != "array" || len(result.Tree.Children) != 6 {
+		t.Fatalf("tree = %+v, %v", result.Tree, err)
+	}
+	for i, want := range []string{"object", "array", "string", "number", "boolean", "null"} {
+		if got := result.Tree.Children[i].Kind; got != want {
+			t.Errorf("child %d = %q, want %q", i, got, want)
+		}
+	}
+}
+
 func TestWebSchemaResolvesOnlyUploadedFilesAndDecodesUsingTypeHints(t *testing.T) {
 	files := map[string][]byte{
 		"app/event.proto": []byte(`syntax = "proto3"; package demo;
@@ -32,6 +44,12 @@ func TestWebSchemaResolvesOnlyUploadedFilesAndDecodesUsingTypeHints(t *testing.T
 		Mode: "proto", Fallback: "demo.Part", Framing: "confluent"})
 	if err != nil || !strings.Contains(result.Text, "test-value") || result.Notice != "demo.Event" {
 		t.Fatalf("decode = %+v, %v", result, err)
+	}
+	tree, err := loaded.Decode(t.Context(), unframed, []string{"demo.Event"}, webui.InspectOptions{Mode: "proto-tree"})
+	if err != nil || tree.Tree == nil || tree.Tree.Kind != "object" || len(tree.Tree.Children) != 1 ||
+		tree.Tree.Children[0].Kind != "object" || len(tree.Tree.Children[0].Children) != 1 ||
+		tree.Tree.Children[0].Children[0].Kind != "string" {
+		t.Fatalf("decoded tree = %+v, %v", tree.Tree, err)
 	}
 	delete(files, "app/common/parts.proto")
 	if _, err := broker.LoadSchema(t.Context(), "app/event.proto", files); err == nil {

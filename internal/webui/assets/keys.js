@@ -12,7 +12,7 @@ function action(key, label, run) {
 
 function shortcutCommands(origin = document.activeElement) {
   const catalogRow = (workspace === "topics" || workspace === "groups") &&
-    rowsForWorkspace().includes(origin) ? origin.title : "";
+    origin?.parentElement === $(workspace) && origin.matches("button[data-row]") ? origin : null;
   const commands = [
     action("/", workspace === "messages" ? "Search records / payload" : "Search", searchWorkspace),
   ];
@@ -44,6 +44,7 @@ function shortcutCommands(origin = document.activeElement) {
       }),
       action("z", "Zoom pane", zoomRecordPane),
       action("m", "Change payload view", nextPayloadView),
+      action(",", "Toggle color", () => $("toggle-color").click()),
       action("u", "Protobuf schema", openSchema),
       action("T", "Protobuf type", () => {
         const view = $("payload-view");
@@ -68,7 +69,10 @@ function shortcutCommands(origin = document.activeElement) {
     );
   }
   if (workspace === "clusters") commands.push(action("c", "Connect to focused profile", () => {
-    if (origin?.matches("#cluster-picker button")) origin.click();
+    const row = origin?.matches("#cluster-picker button") ? origin :
+      $("cluster-picker").querySelector('button[data-row][tabindex="0"]');
+    if (row?.hasAttribute("aria-current")) row.focus();
+    else row?.click();
   }));
   return commands;
 }
@@ -85,11 +89,17 @@ function searchWorkspace() {
   }
 }
 
-function catalogActionRow(name, useFirst = false) {
-  const rows = rowsForWorkspace();
-  return (name ? rows.find(row => row.title === name) : undefined)
-    || rows.find(row => row.getAttribute("aria-current") === "true")
-    || (useFirst ? rows[0] : undefined);
+function catalogActionRow(origin, useFirst = false) {
+  const list = $(workspace);
+  // A refresh can remove the focused row while Help & Commands is open.
+  // Never redirect that command to a different topic or group.
+  if (origin) {
+    if (list.contains(origin)) return origin;
+    $(workspace === "topics" ? "topic-state" : "group-state").textContent =
+      "The focused item is no longer available. Choose another row.";
+    return null;
+  }
+  return list.querySelector('[aria-current="true"]') || (useFirst ? list.firstElementChild : null);
 }
 
 function actOnCatalogRow(catalogRow, run) {
@@ -125,7 +135,11 @@ function updateRowStops(list) {
 
 function focusRow(row, rows) {
   if (!row) return;
-  for (const sibling of rows) sibling.tabIndex = sibling === row ? 0 : -1;
+  const previous = rows.find(sibling => sibling.tabIndex === 0);
+  if (previous !== row) {
+    if (previous) previous.tabIndex = -1;
+    row.tabIndex = 0;
+  }
   row.focus();
 }
 
@@ -187,7 +201,6 @@ const modalKeys = {
 };
 
 function handleWorkspaceKey(event) {
-  if (nativeActive) return;
   if (event.defaultPrevented || event.isComposing || event.metaKey) return;
   const target = event.target;
   const modal = [...document.querySelectorAll("dialog[open]")].at(-1);
@@ -246,7 +259,7 @@ function handleWorkspaceKey(event) {
     searchWorkspace();
     return;
   }
-  const editing = textEntry || target.closest("select");
+  const editing = textEntry || (event.key !== "," && target.closest("select"));
   if (editing) {
     if (editing !== search || event.shiftKey) return;
     if (event.key === "Escape") {
@@ -265,13 +278,14 @@ function handleWorkspaceKey(event) {
     showWorkspace(workspaces[Number(event.key) - 1]);
     return;
   }
-  const command = useTuiKeys && shortcutCommands().find(item => item.key === event.key);
-  if (command) {
+  if (!Object.hasOwn(rowMovement, event.key)) {
+    const command = useTuiKeys && shortcutCommands().find(item => item.key === event.key);
+    if (!command) return;
     event.preventDefault();
     command.run();
     return;
   }
-  if (!Object.hasOwn(rowMovement, event.key) || !useTuiKeys && /^[jk]$/.test(event.key)) return;
+  if (!useTuiKeys && /^[jk]$/.test(event.key)) return;
   const fromRows = target.closest("button[data-row], [role=tab]") || target === document.body;
   const fromToolbar = target.closest("button") && !target.closest(".inspector");
   if (!fromRows && !fromToolbar) return;
@@ -279,8 +293,7 @@ function handleWorkspaceKey(event) {
   if (!rows.length) return;
   event.preventDefault();
   const current = rows.indexOf(document.activeElement);
-  const selected = rows.findIndex(row => row.getAttribute("aria-current") === "true");
-  const origin = current >= 0 ? current : selected;
+  const origin = current >= 0 ? current : rows.findIndex(row => row.getAttribute("aria-current") === "true");
   const distance = rowMovement[event.key];
   const index = origin < 0 && Number.isFinite(distance) ? 0 :
     Math.max(0, Math.min(rows.length - 1, origin + distance));
@@ -371,8 +384,6 @@ function showKeyboardReference() {
 
 function drawShortcutGuide() {
   const guide = $("key-guide");
-  guide.hidden = nativeActive;
-  if (guide.hidden) return;
   const tuiKeys = $("tui-shortcuts").checked;
   const compact = document.documentElement.dataset.theme === "tui";
   const content = document.createDocumentFragment();
@@ -430,19 +441,19 @@ function initKeyboard() {
   try { shortcuts.checked = localStorage.getItem("katui-tui-shortcuts") !== "off"; } catch {}
   const updateShortcuts = () => {
     document.documentElement.dataset.tuiShortcuts = shortcuts.checked ? "on" : "off";
+    if (shortcuts.checked) $("toggle-color").setAttribute("aria-keyshortcuts", ",");
+    else $("toggle-color").removeAttribute("aria-keyshortcuts");
     for (const [index, name] of workspaces.entries()) {
       const tab = $(name + "-tab");
       if (shortcuts.checked) tab.setAttribute("aria-keyshortcuts", String(index + 1));
       else tab.removeAttribute("aria-keyshortcuts");
     }
-    if (nativeActive) sendShortcutPreference();
     drawShortcutGuide();
   };
   shortcuts.onchange = () => {
     try { localStorage.setItem("katui-tui-shortcuts", shortcuts.checked ? "on" : "off"); } catch {}
     updateShortcuts();
-    if (nativeActive) $("native-canvas").focus();
-    else $(workspace + "-tab").focus({preventScroll: true});
+    $(workspace + "-tab").focus({preventScroll: true});
   };
   updateShortcuts();
   document.addEventListener("keydown", handleWorkspaceKey);
@@ -453,24 +464,15 @@ function initKeyboard() {
     guide.textContent = [...items, "Esc Close", "Tab Focus"].join("  ·  ");
     $(id).querySelector(".pane-head").after(guide);
   }
-  $("help-button").onclick = () => {
-    if (nativeActive) nativeSend({kind: "key", key: "p", ctrl: true});
-    else toggleShortcuts();
-  };
+  $("help-button").onclick = toggleShortcuts;
   const theme = $("theme");
-  const readTheme = () => {
-    try { return localStorage.getItem("katui-theme") || (localStorage.getItem("katui-layout") === "console" ? "tui" : "midnight"); }
-    catch { return "midnight"; }
-  };
-  const stored = readTheme();
-  if ([...theme.options].some(option => !option.disabled && option.value === stored)) theme.value = stored;
+  try {
+    const stored = localStorage.getItem("katui-theme");
+    if (stored === "terminal" || (!stored && localStorage.getItem("katui-layout") === "console")) theme.value = "tui";
+    else if ([...theme.options].some(option => option.value === stored)) theme.value = stored;
+  } catch {}
   const applyTheme = () => {
     document.documentElement.dataset.theme = theme.value;
-    if (theme.value === "terminal") {
-      showNativeTerminal();
-      return;
-    }
-    if (nativeActive) returnToWeb();
     drawShortcutGuide();
     drawTopicDetails();
     drawGroupDetails();
@@ -478,7 +480,7 @@ function initKeyboard() {
   theme.onchange = () => {
     try { localStorage.setItem("katui-theme", theme.value); } catch {}
     applyTheme();
-    if (!nativeActive) $(workspace + "-tab").focus({preventScroll: true});
+    $(workspace + "-tab").focus({preventScroll: true});
   };
   applyTheme();
 }

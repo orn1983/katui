@@ -38,7 +38,17 @@ function schemaOptionsChanged() {
 function setSchemaTypes(types) {
   fillSchemaSelect($("proto-fallback"), types.map(name => [name, name]));
   fillSchemaSelect($("proto-override"), [["", "Auto"], ...types.map(name => [name, name])]);
-  fillSchemaSelect($("produce-type"), [["", "Text"], ...types.map(name => [name, "Protobuf · " + name])]);
+  // Losing a schema must never silently turn a Protobuf draft into a text record.
+  const encoding = $("produce-type");
+  const previous = encoding.value;
+  fillSchemaSelect(encoding, [["", "Text"], ...types.map(name => [name, "Protobuf · " + name])]);
+  if (previous && !types.includes(previous)) {
+    const missing = new Option("Unavailable · " + previous, previous);
+    missing.disabled = true;
+    encoding.add(missing);
+    encoding.value = previous;
+  }
+  updateProduceEncoding();
   schemaVersion++;
   $("schema-state").textContent = "Loaded " + types.length + (types.length === 1 ? " message type." : " message types.");
   drawPayloadOptions(records.get(selectedRecord));
@@ -50,7 +60,6 @@ function resetStreamSchema() {
   $("schema-load").disabled = false;
   if ($("proto-override").options.length <= 1) return;
   setSchemaTypes([]);
-  $("produce-type").onchange();
   $("schema-state").textContent = "The connection changed. Load the schema again.";
 }
 

@@ -16,7 +16,6 @@
   <script defer src="./payload.js"></script>
   <script defer src="./admin.js"></script>
   <script defer src="./schema.js"></script>
-  <script defer src="./native.js"></script>
   <script defer src="./app.js"></script>
 </head>
 <body>
@@ -27,38 +26,11 @@
       <button id="reconnect" type="button" hidden>Reconnect</button>
       <button id="help-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="Shift+/" aria-label="Keyboard shortcuts"><kbd aria-hidden="true">?</kbd> Help</button>
       <label class="theme-picker">Theme
-        <select id="theme"><option value="midnight">Midnight</option><option value="daylight">Daylight</option><option value="amber">Amber</option><option value="tui">Compact</option><option value="terminal" disabled hidden>TUI</option></select>
+        <select id="theme"><option value="midnight">Midnight</option><option value="daylight">Daylight</option><option value="amber">Amber</option><option value="tui">Compact</option></select>
       </label>
       <label class="theme-picker"><input id="tui-shortcuts" type="checkbox" checked> TUI shortcuts</label>
-      <div class="native-tools" id="native-toolbar" hidden>
-        <button id="native-reopen" type="button" hidden>Reconnect TUI</button>
-        <button id="native-copy" type="button" hidden>Copy selection</button>
-        <button id="native-type" type="button" aria-expanded="false">Type</button>
-        <span id="native-status" class="screen-reader" role="status"></span>
-      </div>
     </div>
   </header>
-  <section id="native-terminal" aria-label="Katui TUI workspace" hidden>
-    <div class="native-tools" id="native-touch" hidden>
-      <label>Terminal input <input id="native-text-input" type="text" spellcheck="false" autocomplete="off"></label>
-      <button data-terminal-key="Escape" type="button">Esc</button>
-      <button data-terminal-key="Tab" type="button">Tab</button>
-      <button data-terminal-key="ArrowLeft" type="button">←</button>
-      <button data-terminal-key="ArrowUp" type="button">↑</button>
-      <button data-terminal-key="ArrowDown" type="button">↓</button>
-      <button data-terminal-key="ArrowRight" type="button">→</button>
-      <button data-terminal-key="Enter" type="button">Enter</button>
-      <button data-terminal-key="Backspace" type="button">Backspace</button>
-    </div>
-    <div id="native-display">
-      <canvas id="native-canvas" role="application" tabindex="0" aria-label="Katui terminal. Press question mark for commands."></canvas>
-    </div>
-    <figure id="native-history" class="history" hidden>
-      <canvas id="native-chart" data-rate-chart="native" tabindex="0" role="img" aria-describedby="native-chart-caption"></canvas>
-      <figcaption id="native-chart-caption"></figcaption>
-    </figure>
-    <pre class="screen-reader" id="native-screen-text"></pre>
-  </section>
   <div class="workspaces" role="tablist" aria-label="Kafka workspaces">
     <button id="topics-tab" type="button" role="tab" aria-selected="true" aria-controls="topics-panel" aria-keyshortcuts="1">Topics</button>
     <button id="groups-tab" type="button" role="tab" aria-selected="false" aria-controls="groups-panel" aria-keyshortcuts="2" tabindex="-1">Consumer Groups</button>
@@ -69,25 +41,27 @@
     <button id="acls-tab" type="button" role="tab" aria-selected="false" aria-controls="acls-panel" aria-keyshortcuts="5" tabindex="-1">ACLs</button>
     <button id="scram-tab" type="button" role="tab" aria-selected="false" aria-controls="scram-panel" aria-keyshortcuts="6" tabindex="-1">SCRAM Users</button>
   </div>
-  <nav id="key-guide" aria-label="Workspace shortcuts" hidden></nav>
+  <nav id="key-guide" aria-label="Workspace shortcuts"></nav>
   <p id="admin-outcome" class="muted" role="status" hidden></p>
   <main>
     <section id="topics-panel" class="split topic-split" role="tabpanel" aria-labelledby="topics-tab">
       <section class="pane">
-        <div class="pane-head"><h2>Topics</h2><div class="inspector-actions"><span id="topic-count"></span>
-          <button id="topic-create" type="button" aria-keyshortcuts="n" hidden>Create topic</button></div></div>
-        <div class="filters">
-          <label class="search">Filter topics <input type="search" id="filter" placeholder="Topic name" aria-keyshortcuts="/"></label>
-          <label class="overview-sort">Sort by
-            <select id="topic-sort">
-              <option value="name">Name</option>
-              <option value="rate">Highest incoming rate</option>
-              <option value="messages">Most messages</option>
-              <option value="bytes">Largest replica disk</option>
-              <option value="affected">Most affected partitions</option>
-            </select>
-          </label>
-          <label><input type="checkbox" id="internal-topics" aria-keyshortcuts="h"> Show internal</label>
+        <div class="overview-toolbar">
+          <div class="pane-head"><h2>Topics</h2><div class="inspector-actions"><span id="topic-count"></span>
+            <button id="topic-create" type="button" aria-keyshortcuts="n" hidden>Create topic</button></div></div>
+          <div class="filters">
+            <label class="search"><span>Filter topics</span> <input type="search" id="filter" placeholder="Topic name" aria-keyshortcuts="/"></label>
+            <label class="overview-sort">Sort by
+              <select id="topic-sort">
+                <option value="name">Name</option>
+                <option value="rate">Highest incoming rate</option>
+                <option value="messages">Most messages</option>
+                <option value="bytes">Largest replica disk</option>
+                <option value="affected">Most affected partitions</option>
+              </select>
+            </label>
+            <label><input type="checkbox" id="internal-topics" aria-keyshortcuts="h"> Show internal</label>
+          </div>
         </div>
         <div class="topic-labels" aria-hidden="true">
           <span>Topic</span><span>Parts</span><span title="In-sync replicas / all replicas">ISR</span><span title="Partitions with missing replicas">Affected</span>
@@ -99,50 +73,49 @@
         <p id="topic-state" class="muted" role="status">Loading Kafka metadata…</p>
         <p id="coverage-note" class="overview-key" hidden>* Consumer assignments may be incomplete or out of date.</p>
       </section>
-      <section class="pane">
-        <div class="pane-head"><h2>Topic details</h2></div>
-        <div class="topic-details">
-          <p id="topic-details-empty" class="muted">Select a topic to see its details.</p>
-          <div id="topic-details" hidden>
-            <div class="detail-summary">
-              <h3 id="selected-topic"></h3>
-              <dl><dt>Partitions</dt><dd id="selected-partition-count"></dd></dl>
-              <button id="open-messages" type="button" aria-keyshortcuts="c">Open Messages</button>
-              <button id="produce-button" type="button" aria-keyshortcuts="p" hidden>Produce…</button>
-              <button id="topic-manage" type="button" aria-keyshortcuts="a" hidden>Manage topic</button>
-              <p id="produce-outcome" class="muted" role="status" hidden></p>
-              <p id="topic-sample-state" class="muted" role="status"></p>
-              <label class="chart-picker" id="topic-chart-picker" hidden>Partition history <select id="topic-chart-partition"></select></label>
-            </div>
-            <figure id="topic-history" class="history" hidden>
-              <canvas id="topic-chart" data-rate-chart="topic" tabindex="0" role="img" aria-describedby="topic-chart-caption"></canvas>
-              <figcaption id="topic-chart-caption"></figcaption>
-            </figure>
-            <div class="metrics-scroll" id="topic-metrics" hidden tabindex="0" aria-label="Topic partition table">
-              <table>
-                <thead><tr><th>Partition</th><th>Leader</th><th>ISR</th><th>Start</th><th>End</th><th>Replica bytes</th><th>Records/s</th></tr></thead>
-                <tbody id="topic-rows"></tbody>
-              </table>
-            </div>
+      <section class="pane topic-details" aria-label="Topic details">
+        <p id="topic-details-empty" class="muted">Select a topic to see its details.</p>
+        <div id="topic-details" hidden>
+          <div class="detail-summary">
+            <h2 id="selected-topic"></h2>
+            <dl><dt>Partitions</dt><dd id="selected-partition-count"></dd></dl>
+            <button id="open-messages" type="button" aria-keyshortcuts="c">Open Messages</button>
+            <button id="produce-button" type="button" aria-keyshortcuts="p" hidden>Produce…</button>
+            <button id="topic-manage" type="button" aria-keyshortcuts="a" hidden>Manage topic</button>
+            <p id="produce-outcome" class="muted" role="status" hidden></p>
+            <p id="topic-sample-state" class="muted" role="status"></p>
+            <label class="chart-picker" id="topic-chart-picker" hidden>Partition history <select id="topic-chart-partition"></select></label>
+          </div>
+          <figure id="topic-history" class="history" hidden>
+            <canvas id="topic-chart" data-rate-chart="topic" tabindex="0" role="img" aria-describedby="topic-chart-caption"></canvas>
+            <figcaption id="topic-chart-caption"></figcaption>
+          </figure>
+          <div class="metrics-scroll" id="topic-metrics" hidden tabindex="0" aria-label="Topic partition table">
+            <table>
+              <thead><tr><th>Partition</th><th>Leader</th><th>ISR</th><th>Start</th><th>End</th><th>Replica bytes</th><th>Records/s</th></tr></thead>
+              <tbody id="topic-rows"></tbody>
+            </table>
           </div>
         </div>
       </section>
     </section>
     <section id="groups-panel" class="split topic-split" role="tabpanel" aria-labelledby="groups-tab" hidden>
       <section class="pane">
-        <div class="pane-head"><h2>Consumer Groups</h2><span id="group-count"></span></div>
-        <div class="filters">
-          <label class="search">Filter groups <input type="search" id="group-filter" placeholder="Group name" aria-keyshortcuts="/"></label>
-          <label class="overview-sort">Sort by
-            <select id="group-sort">
-              <option value="name">Group name</option>
-              <option value="max">Highest partition lag</option>
-              <option value="active_max">Highest active lag</option>
-              <option value="idle_max">Highest idle lag</option>
-              <option value="lag">Highest total lag</option>
-              <option value="rate">Highest consumption rate</option>
-            </select>
-          </label>
+        <div class="overview-toolbar">
+          <div class="pane-head"><h2>Consumer Groups</h2><span id="group-count"></span></div>
+          <div class="filters">
+            <label class="search"><span>Filter groups</span> <input type="search" id="group-filter" placeholder="Group name" aria-keyshortcuts="/"></label>
+            <label class="overview-sort">Sort by
+              <select id="group-sort">
+                <option value="name">Group name</option>
+                <option value="max">Highest partition lag</option>
+                <option value="active_max">Highest active lag</option>
+                <option value="idle_max">Highest idle lag</option>
+                <option value="lag">Highest total lag</option>
+                <option value="rate">Highest consumption rate</option>
+              </select>
+            </label>
+          </div>
         </div>
         <div class="group-labels" aria-hidden="true">
           <span>Group</span><span>Total lag</span><span>Records/s</span>
@@ -152,34 +125,35 @@
         <p id="group-state" class="muted" role="status">Loading consumer groups…</p>
         <p class="overview-key">Active partitions have an assigned consumer. Idle partitions have none. <span id="partial-note" hidden>* Partial range · ≥ Known subtotal</span></p>
       </section>
-      <section class="pane">
-        <div class="pane-head"><h2>Group details</h2></div>
-        <div class="topic-details">
-          <p id="group-details-empty" class="muted">Select a group to see its lag.</p>
-          <div id="group-details" hidden>
-            <div class="detail-summary">
-              <h3 id="selected-group"></h3>
-              <button id="group-manage" type="button" aria-keyshortcuts="a" hidden>Manage group</button>
-              <p id="group-sample-state" class="muted" role="status"></p>
-              <label class="chart-picker" id="group-chart-picker" hidden>Partition history <select id="group-chart-partition"></select></label>
-            </div>
-            <figure id="group-history" class="history" hidden>
-              <canvas id="group-chart" data-rate-chart="group" tabindex="0" role="img" aria-describedby="group-chart-caption"></canvas>
-              <figcaption id="group-chart-caption"></figcaption>
-            </figure>
-            <div class="metrics-scroll" id="group-metrics" hidden tabindex="0" aria-label="Consumer group partition table">
-              <table>
-                <thead><tr><th>Topic</th><th>Partition</th><th>Committed</th><th>End</th><th>Lag</th><th>Records/s</th><th>Catch-up ETA</th><th>Owner</th></tr></thead>
-                <tbody id="group-rows"></tbody>
-              </table>
-            </div>
+      <section class="pane topic-details" aria-label="Group details">
+        <p id="group-details-empty" class="muted">Select a group to see its lag.</p>
+        <div id="group-details" hidden>
+          <div class="detail-summary">
+            <h2 id="selected-group"></h2>
+            <button id="group-manage" type="button" aria-keyshortcuts="a" hidden>Manage group</button>
+            <p id="group-sample-state" class="muted" role="status"></p>
+            <label class="chart-picker" id="group-chart-picker" hidden>Partition history <select id="group-chart-partition"></select></label>
+          </div>
+          <figure id="group-history" class="history" hidden>
+            <canvas id="group-chart" data-rate-chart="group" tabindex="0" role="img" aria-describedby="group-chart-caption"></canvas>
+            <figcaption id="group-chart-caption"></figcaption>
+          </figure>
+          <div class="metrics-scroll" id="group-metrics" hidden tabindex="0" aria-label="Consumer group partition table">
+            <table>
+              <thead><tr><th>Topic</th><th>Partition</th><th>Committed</th><th>End</th><th>Lag</th><th>Records/s</th><th>Catch-up ETA</th><th>Owner</th></tr></thead>
+              <tbody id="group-rows"></tbody>
+            </table>
           </div>
         </div>
       </section>
     </section>
     <section id="messages-panel" class="work" role="tabpanel" aria-labelledby="messages-tab" hidden>
       <header class="pane topic-header">
-        <div><span class="eyebrow">Record stream</span><h1 id="topic-name">Choose a topic</h1></div>
+        <div>
+          <span class="eyebrow">Record stream</span>
+          <h1 id="topic-name">Choose a topic</h1>
+          <span id="reader-info" class="muted" role="status" hidden></span>
+        </div>
         <button id="browse-topics" type="button">Browse topics</button>
         <label>Partition <select id="partition" disabled></select></label>
         <button id="tail" type="button" aria-keyshortcuts="x" disabled>Start tail</button>
@@ -187,7 +161,6 @@
         <button id="pause" type="button" aria-keyshortcuts="p" disabled>Pause</button>
         <span id="reader-state" role="status" class="badge">Idle</span>
       </header>
-      <p id="reader-info" class="muted" role="status" hidden></p>
       <div class="split">
         <section class="pane records">
           <div class="pane-head"><h2>Records</h2><span id="record-count">0 / 200</span></div>
@@ -200,24 +173,28 @@
           <p id="record-empty" class="muted">Start a tail to see recent and incoming records.</p>
         </section>
         <section class="pane inspector">
-          <div class="pane-head"><h2>Inspector</h2><div class="inspector-actions">
-            <a id="download-payload" class="action-link" download hidden>Download value</a>
-            <button id="copy" type="button" disabled>Copy view</button>
-            <button id="find-payload" type="button" disabled>Find</button>
-          </div></div>
+          <div class="pane-head">
+            <h2>Inspector</h2>
+            <label class="inspector-control">View
+              <select id="payload-view"><option value="auto">Auto</option><option value="raw">Raw</option>
+                <option value="tree">JSON tree</option><option value="csv">CSV table</option><option value="pivot">CSV pivot</option>
+                <option value="proto">Protobuf JSON</option><option value="proto-tree">Protobuf tree</option>
+              </select>
+            </label>
+            <div class="inspector-actions">
+              <button id="toggle-color" type="button" aria-pressed="true"><span>Toggle color</span></button>
+              <a id="download-payload" class="action-link" download hidden>Download value</a>
+              <button id="copy" type="button" disabled>Copy view</button>
+              <button id="find-payload" type="button" disabled>Find</button>
+            </div>
+          </div>
           <div id="payload-finder" class="inspector-control" hidden>
-            <label>Find in payload <input id="payload-search" type="search"></label>
+            <label><span class="screen-reader">Find in payload</span><input id="payload-search" type="search" placeholder="Find in payload"></label>
             <button id="payload-prev" type="button">Previous</button>
             <button id="payload-next" type="button">Next</button>
             <button id="payload-search-close" type="button">Close</button>
             <span id="payload-search-result" role="status"></span>
           </div>
-          <label class="inspector-control">View
-            <select id="payload-view"><option value="auto">Auto</option><option value="raw">Raw</option>
-              <option value="tree">JSON tree</option><option value="csv">CSV table</option><option value="pivot">CSV pivot</option>
-              <option value="proto">Protobuf JSON</option><option value="proto-tree">Protobuf tree</option>
-            </select>
-          </label>
           <div id="proto-options" class="inspector-control" hidden>
             <button id="inspect-schema" type="button" aria-keyshortcuts="u">Schema…</button>
             <label>Fallback type <select id="proto-fallback" aria-label="Fallback type"></select></label>

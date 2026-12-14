@@ -70,10 +70,6 @@ type ui struct {
 	tableZoom                      bool
 	width, height                  int
 	resizePending                  atomic.Bool
-	webShortcutsOff                atomic.Bool
-	webPasteEvent                  *tcell.EventKey
-	webPastes                      chan string
-	graphicalCharts                bool
 	accent                         tcell.Color
 	message                        string
 	interrupted                    bool
@@ -598,20 +594,6 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 		u.applyUpdates()
 		return nil
 	}
-	if ev == u.webPasteEvent {
-		text := <-u.webPastes
-		if u.pages.HasFocus() {
-			u.pages.PasteHandler()(text, u.focus)
-		}
-		return nil
-	}
-	// The Web checkbox disables accelerators while preserving text entry,
-	// ordinary navigation, and access to Help & Commands.
-	if u.webShortcutsOff.Load() && u.modalDepth == 0 && !isEditing(u.app.GetFocus()) {
-		if ev.Key() == tcell.KeyRune && ev.Rune() != '?' && ev.Rune() != ' ' || ev.Key() == tcell.KeyCtrlC {
-			return nil
-		}
-	}
 	if ev.Key() == tcell.KeyCtrlC {
 		u.interrupted = true
 		u.app.Stop()
@@ -984,18 +966,6 @@ func (u *ui) updateControls(kind string) string {
 		}
 		actions = []string{k("Esc") + " Back", k("c") + " Consume", k("i") + " Records/Payload", k("p") + " Pause", k("x") + " Stop",
 			k("f") + " " + follow, k("z") + " Zoom focused pane", k("w") + " Compare", k("a") + " Select all", k("n") + " Unselect all"}
-	}
-	if kind != "messages" && (u.b.disableAdmin || u.b.disableProduce) {
-		available := actions[:0]
-		for _, action := range actions {
-			switch {
-			case u.b.disableProduce && action == k("p")+" Produce":
-			case u.b.disableAdmin && (action == k("a")+" Manage" || action == k("n")+" Create" || action == k("d")+" Delete"):
-			default:
-				available = append(available, action)
-			}
-		}
-		actions = available
 	}
 	controls := strings.Join(actions, "  ")
 	u.controls.SetText(controls)

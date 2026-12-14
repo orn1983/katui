@@ -127,11 +127,9 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 	})
 	pending.Go(func() {
 		if req.RefreshGroups {
-			var names []string
-			names, out.GroupsError = b.groupNames(ctx)
-			if out.GroupsError == nil {
-				out.Groups = names
-			}
+			names, err := b.groupNames(ctx)
+			out.GroupsError = err
+			out.Groups = groupCatalogNames(out.Groups, names, err)
 		}
 		out.GroupDetails = make(map[string]webui.Detail, len(out.Groups))
 		var due []string
@@ -144,9 +142,8 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 				out.GroupDetails[name] = b.last.GroupDetails[name]
 			}
 		}
-		if len(due) > 0 && (out.GroupsError == nil || !req.RefreshGroups) {
-			groups = b.groupSnapshots(ctx, due)
-		}
+		// A failed listing does not prevent fetching offsets for known groups.
+		groups = b.groupSnapshots(ctx, due)
 	})
 	pending.Wait()
 
@@ -321,6 +318,8 @@ func monitoredPartition(p partition, m *measurement, group bool) webui.Partition
 	if group {
 		offsets = &m.commit
 		row.ETA = m.eta(p.lag(), false)
+	} else if len(p.Replicas) > 0 {
+		row.Critical = criticalISR(len(p.ISR), len(p.Replicas), p.Leader != nil)
 	}
 	if rate, ok := offsets.instant(); ok {
 		row.Rate = ptr(rate)

@@ -56,7 +56,7 @@ func run(port int) error {
 	if err := seed(ctx, broker.ListenAddrs()); err != nil {
 		return err
 	}
-	fmt.Printf("Kafka demo ready. Run ./bin/katui-web -b %s --enable-native-tui\n", broker.ListenAddrs()[0])
+	fmt.Printf("Kafka demo ready. Run ./bin/katui-web -b %s\n", broker.ListenAddrs()[0])
 	<-ctx.Done()
 	return nil
 }

@@ -39,8 +39,8 @@ func (u *ui) newSCRAMBrowser() *dialog {
 	}
 	buttons := func() {
 		credential, ok := selected()
-		add.SetDisabled(b.disableAdmin || busy || !loaded || !usesTLS)
-		selectionUnavailable := b.disableAdmin || busy || !loaded || !ok || !credential.supported()
+		add.SetDisabled(busy || !loaded || !usesTLS)
+		selectionUnavailable := busy || !loaded || !ok || !credential.supported()
 		rotate.SetDisabled(selectionUnavailable || !usesTLS)
 		revoke.SetDisabled(selectionUnavailable)
 		reload.SetDisabled(busy)

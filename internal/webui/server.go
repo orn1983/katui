@@ -63,13 +63,11 @@ type Backend interface {
 	AdminFields(context.Context, string, string) (AdminFields, error)
 	PrepareAdmin(context.Context, AdminDraft) (AdminReview, error)
 	LoadSchema(context.Context, string, map[string][]byte) (Schema, error)
-	RunTerminal(context.Context, Features, int, int, <-chan TerminalInput, func(TerminalFrame)) error
 }
 
 type Features struct {
-	Produce   bool
-	Admin     bool
-	NativeTUI bool
+	Produce bool
+	Admin   bool
 }
 
 type server struct {
@@ -86,14 +84,13 @@ type server struct {
 	refresh                    bool
 	changed                    chan struct{}
 	streams                    chan struct{}
-	terminals                  map[string]*terminalSession
 }
 
 func newServer(ctx context.Context, backend Backend, interval time.Duration, features Features) *server {
 	s := &server{
 		backend: backend, features: features, catalog: catalog{Topics: []Topic{}, Groups: []string{}, TopicState: "connecting", GroupState: "connecting"},
 		watches: make(map[string]*watch), changed: make(chan struct{}), streams: make(chan struct{}, 16),
-		terminals: make(map[string]*terminalSession), wake: make(chan struct{}, 1),
+		wake: make(chan struct{}, 1),
 	}
 	go s.observe(ctx, interval)
 	return s
@@ -114,7 +111,6 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /payload.js", files)
 	mux.Handle("GET /admin.js", files)
 	mux.Handle("GET /schema.js", files)
-	mux.Handle("GET /native.js", files)
 	mux.Handle("GET /style.css", files)
 	mux.Handle("GET /themes.css", files)
 	mux.Handle("GET /keys.js", files)
@@ -134,10 +130,6 @@ func (s *server) routes() http.Handler {
 		mux.HandleFunc("GET /admin/fields/{view}", s.adminFields)
 		mux.HandleFunc("POST /admin/review", s.reviewAdmin)
 		mux.HandleFunc("POST /admin/apply", s.applyAdmin)
-	}
-	if s.features.NativeTUI {
-		mux.HandleFunc("GET /native/events", s.terminalEvents)
-		mux.HandleFunc("POST /native/input", s.terminalInput)
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {

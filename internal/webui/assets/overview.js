@@ -148,7 +148,8 @@ function updateAge(cell, now) {
 }
 
 function refreshSampleAges() {
-  if (document.hidden || nativeActive || (workspace !== "topics" && workspace !== "groups")) return;
+  if (document.hidden || (workspace !== "topics" && workspace !== "groups")) return;
+  if (workspace === "topics" && displayedCoverage !== coverageState()) drawTopics();
   const now = Date.now();
   for (const row of $(workspace).children) updateAge(row.lastElementChild, now);
 }
@@ -168,11 +169,15 @@ function showConsumers(cell, name, state) {
     known && state ? known + " (" + state + " group coverage)" : value);
 }
 
+function replicaHealth(critical, affected) {
+  return critical ? "critical" : affected ? "degraded" : "healthy";
+}
+
 function topicCells(cells, item, coverage) {
-  const health = item.critical ? "critical" : item.affected ? "degraded" : "";
+  const health = replicaHealth(item.critical, item.affected);
   showMetric(cells[1], item.partitions.length);
   showMetric(cells[2], item.complete ? item.in_sync + "/" + item.replicas : null, health);
-  showMetric(cells[3], item.complete ? item.affected : item.affected ? "≥" + item.affected : null, health);
+  showMetric(cells[3], item.complete ? item.affected : item.affected ? "≥" + item.affected : null, item.affected ? health : "");
   showCount(cells[4], item.messages);
   showMetric(cells[5], replicaDisk(item.bytes), "", item.bytes == null ? null : number(item.bytes) + " bytes");
   showRate(cells[6], item);
@@ -182,6 +187,7 @@ function topicCells(cells, item, coverage) {
   showSample(cells[9], item, overview.topic_state === "unavailable");
 }
 
+let displayedCoverage;
 function drawTopics() {
   const filter = $("filter").value.toLowerCase();
   const visible = $("internal-topics").checked ? catalog : catalog.filter(item => !item.internal);
@@ -189,6 +195,7 @@ function drawTopics() {
     .map(item => ({...item, ...overview.topic_metrics?.[item.name]}));
   $("topic-count").textContent = items.length + " / " + visible.length;
   const coverage = coverageState();
+  displayedCoverage = coverage;
   $("coverage-note").hidden = coverage !== "Unknown" && coverage !== "Stale";
   drawCatalogRows("topic", items, selectedTopic, (cells, item) => topicCells(cells, item, coverage), name => {
     if (selectedTopic !== name) $("produce-outcome").hidden = true;

@@ -11,10 +11,6 @@ import (
 )
 
 func (u *ui) createTopic() {
-	if u.b.disableAdmin {
-		u.say("Administration is disabled. Start katui-web with --enable-admin.")
-		return
-	}
 	cluster := u.b.cluster
 	if u.b.profileName != "" {
 		cluster = u.b.profileName + " (" + cluster + ")"

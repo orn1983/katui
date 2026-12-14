@@ -6,6 +6,36 @@ let pinnedRecord;
 let matchedRanges = [];
 let matchIndex = -1;
 
+// Color only the visible, already formatted JSON. Keep a single text node so
+// searches and selections can span tokens without changing the copied text.
+function refreshJSONColors() {
+  if (!CSS.highlights || typeof Highlight === "undefined") return;
+  for (const kind of ["object", "array", "string", "number", "boolean", "null"]) CSS.highlights.delete("json-" + kind);
+  if (!document.documentElement.classList.contains("json-colors")) return;
+  const colors = {};
+  const target = $("comparison").open ? "#comparison" : ".inspector";
+  for (const pane of document.querySelectorAll(target + " pre.json")) {
+    const node = pane.firstChild;
+    if (!node) continue;
+    const tokens = /"(?:[^"\\]|\\.)*"|[{}\[\]]|-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?|true|false|null/g;
+    for (const match of node.data.matchAll(tokens)) {
+      const token = match[0], end = match.index + token.length;
+      let kind;
+      switch (token[0]) {
+        case '"': kind = node.data[end] === ":" ? "object" : "string"; break;
+        case "{": case "}": kind = "object"; break;
+        case "[": case "]": kind = "array"; break;
+        case "t": case "f": kind = "boolean"; break;
+        case "n": kind = "null"; break;
+        default: kind = "number";
+      }
+      colors[kind] ??= new Highlight();
+      colors[kind].add(new StaticRange({startContainer: node, startOffset: match.index, endContainer: node, endOffset: end}));
+    }
+  }
+  for (const [kind, highlight] of Object.entries(colors)) CSS.highlights.set("json-" + kind, highlight);
+}
+
 function payloadQuery(record) {
   return {session, reader: readerID, partition: record.partition, offset: record.offset};
 }
@@ -26,7 +56,11 @@ function drawPayloadOptions(record) {
   if (lastInspection && Object.keys(changed).every(key => changed[key] === lastInspection[key])) return;
   lastInspection = changed;
   inspection?.abort();
+  const view = mode === "raw" ? record?.raw || record?.value : record?.value;
+  $("payload").textContent = !structured && view && !record.value_missing ? view.text : "";
+  $("payload").classList.toggle("json", mode === "auto" && view?.encoding === "json");
   $("structured-payload").replaceChildren();
+  if (!$("comparison").open) refreshJSONColors();
   $("structured-payload").hidden = true;
   $("inspection-state").hidden = true;
   $("find-payload").disabled = !record || !!record.value_missing;
@@ -63,7 +97,9 @@ async function inspectRecord(options) {
     else if (view.text) {
       const pre = document.createElement("pre");
       pre.textContent = view.text;
+      pre.className = "json";
       container.append(pre);
+      if (!$("comparison").open) refreshJSONColors();
     }
     container.hidden = !container.childElementCount;
     inspectStatus(view.notice || (container.hidden ? "No structured data to show." : ""));
@@ -74,11 +110,15 @@ async function inspectRecord(options) {
 }
 
 function treeElement(node, root = false) {
-  if (!node.children?.length) return span(node.label, "tree-leaf");
+  const label = span(node.label, "json-" + node.kind);
+  if (!node.children?.length) {
+    label.classList.add("tree-leaf");
+    return label;
+  }
   const branch = document.createElement("details");
   branch.open = root;
   const summary = document.createElement("summary");
-  summary.textContent = node.label;
+  summary.append(label);
   branch.append(summary);
   for (const child of node.children) branch.append(treeElement(child));
   return branch;
@@ -166,7 +206,9 @@ function movePayloadMatch(direction) {
     details = details.parentElement.closest("details");
   }
   if (CSS.highlights && typeof Highlight !== "undefined") {
-    CSS.highlights.set("payload-match", new Highlight(range));
+    const highlight = new Highlight(range);
+    highlight.priority = 1;
+    CSS.highlights.set("payload-match", highlight);
   } else {
     const selection = window.getSelection();
     selection.removeAllRanges();
@@ -201,6 +243,20 @@ async function copyRawPayload() {
 }
 
 function initPayload() {
+  const toggle = $("toggle-color");
+  const showColors = enabled => {
+    document.documentElement.classList.toggle("json-colors", enabled);
+    toggle.setAttribute("aria-pressed", String(enabled));
+    refreshJSONColors();
+  };
+  let enabled = true;
+  try { enabled = localStorage.getItem("katui-json-colors") !== "off"; } catch {}
+  showColors(enabled);
+  toggle.onclick = () => {
+    enabled = !enabled;
+    showColors(enabled);
+    try { localStorage.setItem("katui-json-colors", enabled ? "on" : "off"); } catch {}
+  };
   $("find-payload").onclick = openPayloadSearch;
   $("payload-search-close").onclick = closePayloadSearch;
   $("payload-prev").onclick = () => movePayloadMatch(-1);
@@ -229,10 +285,14 @@ function initPayload() {
     }
     for (const [side, row] of [["left", pinnedRecord], ["right", record]]) {
       $("compare-" + side + "-title").textContent = describeRecord(row) + (row.value.truncated ? " · truncated" : "");
-      $("compare-" + side).textContent = row.value_missing ? "Null value" : row.value.text;
+      const pre = $("compare-" + side);
+      pre.textContent = row.value_missing ? "Null value" : row.value.text;
+      pre.classList.toggle("json", row.value.encoding === "json");
     }
     $("comparison").showModal();
+    refreshJSONColors();
   };
+  $("comparison").onclose = refreshJSONColors;
   $("clear-comparison").onclick = () => {
     pinnedRecord = null;
     updateCompare(records.get(selectedRecord));

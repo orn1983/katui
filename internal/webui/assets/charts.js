@@ -9,7 +9,7 @@ function initRateCharts() {
   const resize = new ResizeObserver(entries => {
     for (const {target} of entries) queueRateChart(rateCharts.get(target.dataset.rateChart));
   });
-  for (const name of ["topic", "group", "native"]) {
+  for (const name of ["topic", "group"]) {
     const canvas = $(name + "-chart");
     const model = {canvas, caption: $(name + "-chart-caption"), series: [], epoch: "", scale: 1, selected: null};
     rateCharts.set(name, model);

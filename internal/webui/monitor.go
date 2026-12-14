@@ -34,6 +34,7 @@ type Partition struct {
 	Leader   *int32       `json:"leader,omitempty"`
 	Replicas []int32      `json:"replicas,omitempty"`
 	InSync   []int32      `json:"in_sync,omitempty"`
+	Critical bool         `json:"critical,omitempty"`
 	Owner    string       `json:"owner,omitempty"`
 	Client   string       `json:"client,omitempty"`
 	Rate     *float64     `json:"rate,omitempty"`
@@ -59,7 +60,7 @@ type Detail struct {
 // Observation holds the catalog and cached details. Streams receive only their selections.
 type Observation struct {
 	Topics       []Topic
-	Groups       []string
+	Groups       []string // Includes previously known names when the listing is partial.
 	TopicsError  error
 	GroupsError  error
 	TopicMetrics map[string]TopicSummary
@@ -77,15 +78,15 @@ type TopicSummary struct {
 }
 
 type catalog struct {
-	Topics           []Topic                   `json:"topics"`
-	Groups           []string                  `json:"groups"`
-	TopicMetrics     map[string]TopicSummary   `json:"topic_metrics,omitempty"`
-	Consumers        map[string]topicConsumers `json:"consumers,omitempty"`
-	ConsumersPartial bool                      `json:"consumers_partial,omitempty"`
-	GroupsAt         time.Time                 `json:"groups_at,omitzero"`
-	GroupMetrics     map[string]groupSummary   `json:"group_metrics,omitempty"`
-	TopicState       string                    `json:"topic_state"`
-	GroupState       string                    `json:"group_state"`
+	Topics           []Topic                            `json:"topics"`
+	Groups           []string                           `json:"groups"`
+	TopicMetrics     map[string]TopicSummary            `json:"topic_metrics,omitempty"`
+	Consumers        map[string]sampling.TopicConsumers `json:"consumers,omitempty"`
+	ConsumersPartial bool                               `json:"consumers_partial,omitempty"`
+	GroupsAt         time.Time                          `json:"groups_at,omitzero"`
+	GroupMetrics     map[string]groupSummary            `json:"group_metrics,omitempty"`
+	TopicState       string                             `json:"topic_state"`
+	GroupState       string                             `json:"group_state"`
 }
 
 type monitoring struct {
@@ -93,7 +94,6 @@ type monitoring struct {
 	CanProduce bool    `json:"can_produce"`
 	CanAdmin   bool    `json:"can_admin"`
 	Connection string  `json:"connection"`
-	NativeTUI  bool    `json:"native_tui"`
 	Topic      *Detail `json:"topic_detail,omitempty"`
 	Group      *Detail `json:"group_detail,omitempty"`
 }
@@ -316,10 +316,11 @@ func (s *server) publish(next Observation, req MonitorRequest) {
 		current.Topics, current.TopicState = s.catalog.Topics, "unavailable"
 	}
 	if next.GroupsError != nil {
-		current.Groups, current.GroupState = s.catalog.Groups, "unavailable"
+		current.GroupState = "unavailable"
 	} else if next.GroupDetails == nil && next.Groups == nil {
 		current.GroupState = "connecting"
-	} else if !slices.Equal(current.Groups, s.catalog.Groups) {
+	}
+	if !slices.Equal(current.Groups, s.catalog.Groups) {
 		// Keep the watch set bounded by groups that still exist.
 		listed := make(map[string]bool, len(current.Groups))
 		for _, name := range current.Groups {
@@ -372,7 +373,7 @@ func (s *server) publish(next Observation, req MonitorRequest) {
 func (s *server) monitoring(active *watch) (monitoring, <-chan struct{}, <-chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := monitoring{catalog: s.catalog, CanProduce: s.features.Produce, CanAdmin: s.features.Admin, Connection: s.profileName, NativeTUI: s.features.NativeTUI}
+	out := monitoring{catalog: s.catalog, CanProduce: s.features.Produce, CanAdmin: s.features.Admin, Connection: s.profileName}
 	if topic, ok := s.topicDetails[active.topic]; ok {
 		out.Topic = &topic
 	}

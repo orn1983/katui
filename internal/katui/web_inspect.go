@@ -14,16 +14,7 @@ func (b *webBroker) Inspect(ctx context.Context, value []byte, opts webui.Inspec
 		return webui.Inspection{}, errors.New("this payload is not UTF-8 text")
 	}
 	if opts.Mode == "tree" {
-		decoded, err := jsonValueContext(ctx, value)
-		if err != nil {
-			return webui.Inspection{}, err
-		}
-		tree, limited := buildTree(ctx, "Root", decoded, false)
-		out := webui.Inspection{Tree: ptr(webTree(tree))}
-		if limited {
-			out.Notice = "The tree was limited to 2,000 nodes and 30 levels."
-		}
-		return out, ctx.Err()
+		return inspectWebTree(ctx, "Root", value)
 	}
 	data, notices, err := parseCSV(ctx, string(value), profile{header: opts.Header, delimiter: opts.Delimiter}, false, 200, 256<<10)
 	if err != nil {
@@ -44,14 +35,24 @@ func (b *webBroker) Inspect(ctx context.Context, value []byte, opts webui.Inspec
 			}
 		}
 	}
-	if data.truncated || data.limited {
-		notices = append(notices, "CSV view was limited.")
-	}
 	return webui.Inspection{Columns: columns, Rows: rows, Notice: strings.Join(notices, " ")}, ctx.Err()
 }
 
+func inspectWebTree(ctx context.Context, label string, value []byte) (webui.Inspection, error) {
+	decoded, err := jsonValueContext(ctx, value)
+	if err != nil {
+		return webui.Inspection{}, err
+	}
+	tree, limited := buildTree(ctx, label, decoded, false)
+	out := webui.Inspection{Tree: ptr(webTree(tree))}
+	if limited {
+		out.Notice = "The tree was limited to 2,000 nodes and 30 levels."
+	}
+	return out, ctx.Err()
+}
+
 func webTree(node *payloadNode) webui.TreeNode {
-	out := webui.TreeNode{Label: node.label}
+	out := webui.TreeNode{Label: node.label, Kind: node.jsonKind()}
 	for _, child := range node.children {
 		out.Children = append(out.Children, webTree(child))
 	}

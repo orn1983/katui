@@ -29,6 +29,7 @@ type InspectOptions struct {
 
 type TreeNode struct {
 	Label    string     `json:"label"`
+	Kind     string     `json:"kind"`
 	Children []TreeNode `json:"children,omitempty"`
 }
 

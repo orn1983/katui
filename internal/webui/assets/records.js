@@ -95,8 +95,6 @@ function drawInspector(record) {
       .filter(Boolean).join(" · ")
     : "Select a record to inspect its payload.";
   if ($("record-meta").textContent !== meta) $("record-meta").textContent = meta;
-  const payload = record && !record.value_missing ? view.text : "";
-  if ($("payload").textContent !== payload) $("payload").textContent = payload;
   drawPayloadOptions(record);
   if (inspectorRecord === record) return;
   inspectorRecord = record;
@@ -164,7 +162,12 @@ async function readerCommand(action, options) {
       body: JSON.stringify({session, id, action, options}),
     });
     if (!response.ok) throw new Error((await response.text()).trim());
-    if (action === "start") activateRead(id);
+    if (action === "start") {
+      // The events stream may have delivered the first batch or disconnected
+      // while the start request was waiting for its HTTP response.
+      activateRead(id);
+      return readerID === id && readerState !== "INTERRUPTED";
+    }
     return true;
   } catch (error) {
     if (pendingRead?.id === id) pendingRead = null;
@@ -193,14 +196,15 @@ function receiveRecords(update) {
 function openConsume() {
   if ($("consume-options").disabled) return;
   const current = $("partition").value;
-  const chosen = [...$("consume-partitions").selectedOptions].map(option => option.value);
+  const chosen = new Set([...$("consume-partitions").selectedOptions].map(option => option.value));
   const options = document.createDocumentFragment();
   for (const source of $("partition").options) {
     const option = new Option(source.text, source.value);
-    option.selected = chosen.includes(source.value) || (!chosen.length && source.value === current);
+    option.selected = chosen.has(source.value);
     options.append(option);
   }
   $("consume-partitions").replaceChildren(options);
+  if (!$("consume-partitions").selectedOptions.length) $("consume-partitions").value = current;
   $("consume-error").hidden = true;
   $("consume").showModal();
 }
@@ -262,7 +266,10 @@ function initRecords() {
       error.hidden = false;
     }
   };
-  $("partition").onchange = clearRecords;
+  $("partition").onchange = () => {
+    $("consume-partitions").replaceChildren();
+    clearRecords();
+  };
   $("record-filter").oninput = scheduleDraw;
   $("follow-records").onchange = scheduleDraw;
   $("payload-view").onchange = () => drawInspector(records.get(selectedRecord));

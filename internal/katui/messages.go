@@ -326,11 +326,13 @@ func (u *ui) payloadDialog(full bool, records []*storedRecord, mode string) *pay
 	p := u.newPayloadPane(full, !full, records)
 	p.modeName = mode
 	p.rebuild()
-	title := "Checked records"
+	var d *dialog
 	if full {
-		title = "Fullscreen"
+		d = u.openDialog("Fullscreen", p.root, p.content, true)
+	} else {
+		d = u.newDialog("Checked records", p.root)
+		u.showDialog(d, comparisonFrame{d.root}, p.content)
 	}
-	d := u.openDialog(title, p.root, p.content, full)
 	p.dialog = d
 	d.status.SetWordWrap(true)
 	d.root.RemoveItem(d.footer).AddItem(p.navigation, 2, 0, false).AddItem(d.footer, 1, 0, false)
@@ -408,6 +410,9 @@ func (u *ui) payloadDialog(full bool, records []*storedRecord, mode string) *pay
 		key := shortcutRune(ev)
 		if p.pair != nil {
 			switch key {
+			case 'f':
+				p.togglePairPin()
+				return true
 			case 'p':
 				p.movePair(-1)
 				return true

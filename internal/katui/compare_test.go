@@ -77,7 +77,18 @@ func TestCheckedRecordPairs(t *testing.T) {
 	waitKeyboardState(t, u, "lost right focus after fullscreen", p.pair.right.HasFocus)
 	press('i')
 	copyAndCheck(copyValueKey, "second")
+	press('f')
 	press('p')
+	waitKeyboardState(t, u, "previous did not skip the pinned record", func() bool {
+		return !p.rendering && p.pair.prev.IsDisabled() && p.viewer.doc.text == "second" && p.pair.right.doc.text == "first"
+	})
+	copyAndCheck(copyValueKey, "second")
+	press('i')
+	copyAndCheck(copyValueKey, "first")
+	press('2')
+	copyAndCheck(copyViewKey, metadataText(records[0]))
+	press('1')
+	press('f')
 	u.post(func() { screen.SetSize(65, 32) })
 	waitKeyboardState(t, u, "narrow comparison did not stack the first two records", func() bool {
 		x, y, _, h := p.viewer.GetInnerRect()
@@ -89,6 +100,49 @@ func TestCheckedRecordPairs(t *testing.T) {
 	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
 	waitKeyboardState(t, u, "lost selection after comparison", func() bool {
 		return len(u.checked) == 3 && u.modalDepth == 0 && u.table.HasFocus()
+	})
+}
+
+func TestPinnedComparisonPreservesReference(t *testing.T) {
+	u, screen, _ := startClusterUI(t, nil, "-b", "127.0.0.1:1")
+	var records []*storedRecord
+	for i, label := range []string{"first", "reference", "third", "fourth", "last"} {
+		r := retainedRecord(t, nil, []byte(label))
+		r.id.offset = int64(i)
+		records = append(records, r)
+	}
+	var p *payloadPane
+	u.post(func() {
+		screen.SetSize(200, 50)
+		p = u.payloadDialog(false, records, "raw")
+	})
+	press := func(key rune) { clusterKey(t, screen, tcell.KeyRune, key, 0) }
+	waitKeyboardState(t, u, "comparison was not floating and centered", func() bool {
+		x, y, width, height := p.dialog.root.GetRect()
+		return !p.rendering && x > 2 && y > 1 && x == (200-width)/2 && y == (50-height)/2
+	})
+	press('n')
+	waitKeyboardState(t, u, "reference was not ready", func() bool {
+		return !p.rendering && p.viewer.doc.text == "reference"
+	})
+	press('f')
+	clusterKey(t, screen, tcell.KeyRight, 0, tcell.ModShift)
+	press('n')
+	press('n')
+	waitKeyboardState(t, u, "paging replaced the reference or cleared its selection", func() bool {
+		return !p.rendering && p.viewer.selectedText() == "r" && p.pair.right.doc.text == "last" &&
+			strings.Contains(p.viewer.GetTitle(), "Pinned") && p.pair.next.IsDisabled()
+	})
+	press('2')
+	press('p')
+	waitKeyboardState(t, u, "pinned metadata was out of sync", func() bool {
+		return !p.rendering && p.viewer.doc.text == metadataText(records[1]) && p.pair.right.doc.text == metadataText(records[3])
+	})
+	press('1')
+	press('f')
+	waitKeyboardState(t, u, "unpinning did not resume adjacent pairs", func() bool {
+		return !p.rendering && p.viewer.doc.text == "third" && p.pair.right.doc.text == "fourth" &&
+			!strings.Contains(p.viewer.GetTitle(), "Pinned")
 	})
 }
 
@@ -171,10 +225,13 @@ message Dispatch { string destination = 1; }`), 0600); err != nil {
 			checkPair(`"summary": "Dock"`, `"destination": "Gate"`)
 			clusterKey(t, screen, tcell.KeyRune, 'n', 0)
 			checkPair(`"destination": "Gate"`, `"summary": "Yard"`)
+			clusterKey(t, screen, tcell.KeyRune, 'f', 0)
+			clusterKey(t, screen, tcell.KeyRune, 'p', 0)
+			checkPair(`"destination": "Gate"`, `"summary": "Dock"`)
 			clusterKey(t, screen, tcell.KeyRune, 'T', tcell.ModShift)
 			clusterKey(t, screen, tcell.KeyDown, 0, 0)
 			clusterKey(t, screen, tcell.KeyEnter, 0, 0)
-			checkPair(`"summary": "Gate"`, `"summary": "Yard"`)
+			checkPair(`"summary": "Gate"`, `"summary": "Dock"`)
 		})
 	}
 }

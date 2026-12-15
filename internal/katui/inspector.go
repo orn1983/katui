@@ -187,6 +187,9 @@ func (p *payloadPane) updateNavigation() {
 	}
 	mode := payloadScroll
 	viewHint := ""
+	if p.pair != nil {
+		viewHint = k("i") + " Switch side   "
+	}
 	if p.viewer.HasFocus() {
 		mode = p.viewer.mode
 	} else if p.pair != nil && p.pair.right.HasFocus() {
@@ -341,7 +344,7 @@ func (p *payloadPane) focusables() []tview.Primitive {
 	if p.pair != nil {
 		controls = append(controls, p.pair.right)
 		if p.pair.prev != nil {
-			for _, button := range []*tview.Button{p.pair.prev, p.pair.next} {
+			for _, button := range []*tview.Button{p.pair.pin, p.pair.prev, p.pair.next} {
 				if !button.IsDisabled() {
 					controls = append(controls, button)
 				}
@@ -595,10 +598,17 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 	revision := p.revision
 	records := p.records
 	split := p.pair != nil
+	keepLeft := p.pinnedPayloadReady()
+	var result payloadResult
+	var doc payloadDocument
 	if split {
-		records = records[p.pair.index : p.pair.index+2]
+		records = []*storedRecord{records[p.pair.leftIndex()], records[p.pair.rightIndex]}
+		if keepLeft {
+			result, doc = p.result, p.document
+		}
+	} else {
+		records = append([]*storedRecord(nil), records...)
 	}
-	records = append([]*storedRecord(nil), records...)
 	preferences := map[string]profile{}
 	for _, record := range records {
 		preferences[record.id.Topic] = p.u.profile(record.id.Topic)
@@ -613,7 +623,7 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 	}
 	p.rendering = true
 	p.updateLoadButton()
-	if !inspector || !p.previewHidden && p.root.HasFocus() {
+	if !split && (!inspector || !p.previewHidden && p.root.HasFocus()) {
 		status := "Preparing payload…"
 		if p.expanded {
 			status = "Loading full payload…"
@@ -640,11 +650,13 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 			}
 			return result, indexPayloadText(ctx, result.text, result.jsonRanges...)
 		}
-		var result, right payloadResult
-		var doc, rightDoc payloadDocument
+		var right payloadResult
+		var rightDoc payloadDocument
 		if split {
 			// Publish both columns in one revision, even if a decoder is slow.
-			result, doc = prepare(records[:1], false)
+			if !keepLeft {
+				result, doc = prepare(records[:1], false)
+			}
 			right, rightDoc = prepare(records[1:], false)
 		} else {
 			result, doc = prepare(records, len(records) > 1 || p.comparison)
@@ -705,7 +717,9 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 				p.dialog.say(strings.TrimSpace(result.warning + "\n" + right.warning))
 			}
 			if !p.metadataTab {
-				p.viewer.setDocument(doc)
+				if !keepLeft {
+					p.viewer.setDocument(doc)
+				}
 				if split {
 					p.pair.right.setDocument(rightDoc)
 				}
@@ -821,13 +835,8 @@ func (p *payloadPane) showNode(n *payloadNode) {
 func (p *payloadPane) showMetadata(on bool) {
 	if pair := p.pair; pair != nil {
 		p.metadataTab = on
-		left, right := p.document, pair.document
-		if on {
-			left = indexPayloadText(p.u.ctx, metadataText(p.records[pair.index]))
-			right = indexPayloadText(p.u.ctx, metadataText(p.records[pair.index+1]))
-		}
-		p.viewer.setDocument(left)
-		pair.right.setDocument(right)
+		p.viewer.setDocument(p.comparisonDocument(pair.leftIndex(), p.document))
+		pair.right.setDocument(p.comparisonDocument(pair.rightIndex, pair.document))
 		p.updatePair()
 		return
 	}

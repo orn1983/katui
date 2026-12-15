@@ -143,7 +143,8 @@ func (p *payloadPane) copyView() {
 	if p.previewHidden && !p.rendering {
 		p.startRender()
 	}
-	if p.rendering && !p.metadataTab {
+	copyingReference := p.pinnedPayloadReady() && !p.pair.rightActive
+	if p.rendering && !p.metadataTab && !copyingReference {
 		if !p.full && !p.comparison {
 			p.renderJob.copyRequest = p.u.clipboardRequest
 			p.notice("Copying view when the selected payload is ready…")

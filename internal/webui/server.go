@@ -125,6 +125,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("PUT /watch", s.watch)
 	mux.HandleFunc("PUT /reader", s.readCommand)
 	mux.HandleFunc("GET /inventory/{view}", s.inventory)
+	mux.HandleFunc("GET /admin/fields/topic-info", s.adminFields("topic-info"))
 	mux.HandleFunc("GET /connections", listProfiles(s.profiles))
 	mux.HandleFunc("GET /payload", s.downloadPayload)
 	mux.HandleFunc("POST /payload/inspect", s.inspectPayload)
@@ -135,7 +136,8 @@ func (s *server) routes() http.Handler {
 		mux.HandleFunc("POST /produce/send", s.sendProduce)
 	}
 	if s.features.Admin {
-		mux.HandleFunc("GET /admin/fields/{view}", s.adminFields)
+		mux.HandleFunc("GET /admin/fields/settings", s.adminFields("settings"))
+		mux.HandleFunc("GET /admin/fields/offsets", s.adminFields("offsets"))
 		mux.HandleFunc("POST /admin/review", s.reviewAdmin)
 		mux.HandleFunc("POST /admin/apply", s.applyAdmin)
 	}

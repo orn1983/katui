@@ -82,7 +82,7 @@
             <button id="open-messages" type="button">Open Messages</button>
             <button id="topic-consumers" type="button">Consumers</button>
             <button id="produce-button" type="button" aria-keyshortcuts="p" hidden>Produce…</button>
-            <button id="topic-manage" type="button" aria-keyshortcuts="a" hidden>Manage topic</button>
+            <button id="topic-manage" type="button" aria-keyshortcuts="a">Show info</button>
             <p id="produce-outcome" class="muted" role="status" hidden></p>
             <p id="topic-sample-state" class="muted" role="status"></p>
             <label class="chart-picker" id="topic-chart-picker" hidden>Partition history <select id="topic-chart-partition"></select></label>
@@ -260,6 +260,18 @@
     <section id="acls-panel" class="pane inventory" role="tabpanel" aria-labelledby="acls-tab" hidden></section>
     <section id="scram-panel" class="pane inventory" role="tabpanel" aria-labelledby="scram-tab" hidden></section>
   </main>
+  <template id="topic-info-template">
+    <p id="topic-info-summary" class="muted"></p>
+    <div class="topic-info-controls">
+      <button id="info-settings" type="button" data-alt="s">Settings</button>
+      <button id="info-partitions" type="button" data-alt="p">Partitions</button>
+      <label>Filter <input id="info-filter" type="search" data-alt="f" autocomplete="off"></label>
+    </div>
+    <div class="metrics-scroll" role="region" aria-label="Topic information" tabindex="0">
+      <table id="info-table"></table>
+      <p id="info-empty" class="muted" role="status" hidden></p>
+    </div>
+  </template>
   <dialog id="admin-dialog" aria-labelledby="admin-title">
     <div class="pane-head"><h2 id="admin-title">Kafka administration</h2></div>
     <form id="admin-form" class="consume-form">

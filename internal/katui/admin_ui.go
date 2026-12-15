@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
@@ -72,20 +71,7 @@ func (u *ui) topicForm(topic, initial string) {
 		active := 1
 		for _, k := range sortedKeys(settings) {
 			s := settings[k]
-			raw, display := s.value, s.value
-			if s.sensitive {
-				raw = "<sensitive>"
-				display = raw
-			} else if !s.available {
-				raw = "?"
-				display = "unavailable"
-			} else if duration := humanConfigDuration(k, raw); duration != "" {
-				display = duration
-			} else if strings.HasSuffix(k, ".bytes") {
-				if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= 0 {
-					display = binarySize(&n)
-				}
-			}
+			display, raw := s.displayValues(k)
 			source := s.source
 			if s.readOnly {
 				source += " · read-only"

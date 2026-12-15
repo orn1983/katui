@@ -244,6 +244,22 @@ dialog::backdrop { background: #040910b5; }
   #schema-form fieldset, #schema-form #schema-options { grid-template-columns: minmax(0, 1fr); }
 }
 #admin-dialog { width: min(40rem, calc(100% - 1.5rem)); }
+#admin-dialog.topic-info { width: min(69rem, calc(100% - 1.5rem)); }
+.topic-info #admin-form { grid-template-columns: minmax(0, 1fr); }
+.topic-info #admin-target { font: bold 1rem ui-monospace, monospace; margin: 0; }
+.topic-info #admin-fields { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.topic-info #admin-fields p { margin: 0; }
+.topic-info-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.topic-info-controls [aria-pressed="true"] { color: var(--accent); background: var(--selected); }
+.topic-info-controls label { margin-left: auto; min-width: 0; }
+@media (max-width: 600px) {
+  .topic-info-controls label { width: 100%; }
+}
+.topic-info .metrics-scroll { height: min(28rem, 46dvh); }
+#info-table :is(th, td) { text-align: left; }
+#info-table td { white-space: normal; overflow-wrap: anywhere; min-width: 8rem; }
+#info-table td:first-child { min-width: 12rem; }
+#info-table tbody tr:hover { background: var(--hover); }
 #admin-target, #admin-fields p { overflow-wrap: anywhere; margin: .4rem 0; }
 #admin-fields, #admin-passwords, .admin-setting-list { display: grid; gap: .65rem; }
 #admin-fields fieldset { display: grid; gap: .4rem; min-width: 0; border: 1px solid var(--line); }

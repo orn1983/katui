@@ -147,7 +147,7 @@ func RunWeb(ctx context.Context, args []string) int {
 	clusterFile := flags.String("profiles-file", "", "server-side connection profile catalog to make available in the browser")
 	config := flags.String("client-config", "", "server-side JSON broker connection settings")
 	sizeConfig := flags.String("size-client-config", "", "optional server-side JSON disk-query connection settings")
-	allowProduce := flags.Bool("enable-produce", false, "allow reviewed text production using the configured Kafka identity")
+	allowProduce := flags.Bool("enable-produce", false, "allow reviewed message production using the configured Kafka identity")
 	allowAdmin := flags.Bool("enable-admin", false, "allow reviewed topic, group, ACL, and SCRAM changes using the configured Kafka identity")
 	payloadMiB := flags.Int64("payload-storage-mib", 0, "shared temporary storage for retained payloads larger than 64 KiB")
 	if err := flags.Parse(args); err != nil {

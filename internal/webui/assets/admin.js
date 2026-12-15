@@ -1,13 +1,13 @@
 "use strict";
 
 const adminNames = {
-  "topic-create": "Create topic", "topic-configure": "Configure topic", "topic-delete": "Delete topic",
+  "topic-info": "Show info", "topic-create": "Create topic", "topic-configure": "Configure topic", "topic-delete": "Delete topic",
   "group-reset": "Reset offsets", "group-rebalance": "Request rebalance", "group-delete": "Delete consumer group",
   "acl-create": "Create ACL", "acl-edit": "Replace ACL", "acl-delete": "Delete ACL",
   "scram-add": "Add credential", "scram-rotate": "Rotate password", "scram-revoke": "Revoke credential",
 };
 const groupActions = ["group-reset", "group-rebalance", "group-delete"];
-const topicActions = ["topic-configure", "topic-delete"];
+const topicActions = ["topic-info", "topic-configure", "topic-delete"];
 let canAdmin = false;
 let adminBusy = false;
 let adminContext;
@@ -18,7 +18,8 @@ let fieldsRequest;
 function showAdminCapability(enabled) {
   const changed = enabled !== canAdmin;
   canAdmin = enabled;
-  for (const id of ["topic-create", "topic-manage", "group-manage"]) $(id).hidden = !enabled;
+  for (const id of ["topic-create", "group-manage"]) $(id).hidden = !enabled;
+  if (changed) $("topic-manage").textContent = enabled ? "Manage topic" : "Show info";
   for (const name of ["acls", "scram"]) updateInventoryActions(name);
   if (changed) drawShortcutGuide();
 }
@@ -38,17 +39,23 @@ function inventoryAction(name, action, origin = document.activeElement) {
 }
 
 function openAdmin(actions, target = "", row = null, initial = actions[0]) {
-  if (!canAdmin || $("admin-dialog").open || (actions === topicActions || actions === groupActions) && !target) return;
+  if ($("admin-dialog").open || (actions === topicActions || actions === groupActions) && !target) return;
+  if (!canAdmin) {
+    if (initial !== "topic-info") return;
+    actions = ["topic-info"];
+  }
   adminContext = {target, row};
   const action = $("admin-action");
+  $("admin-title").textContent = canAdmin ? "Kafka administration" : "Topic info";
+  action.parentElement.hidden = !canAdmin;
   action.replaceChildren(...actions.map(key => new Option(adminNames[key], key)));
   if (actions.length > 1) action.dataset.alt = "o";
   else delete action.dataset.alt;
   action.value = initial;
   $("admin-outcome").hidden = true;
   showAdminDraft();
-  $("admin-dialog").showModal();
   renderAdminFields();
+  $("admin-dialog").showModal();
 }
 
 function showAdminDraft() {
@@ -166,6 +173,74 @@ async function loadAdminFields(view, target, signal) {
   return response.json();
 }
 
+function showTopicInfo(container, {topic_id, internal, partitions = [], settings = [], settings_error}) {
+  container.append($("topic-info-template").content.cloneNode(true));
+  const factors = new Set(partitions.map(p => p.replicas?.length).filter(Boolean));
+  $("topic-info-summary").textContent = [
+    internal && "Internal topic", topic_id && "Topic ID " + topic_id,
+    factors.size && "Replication factor " + (factors.size === 1 ? [...factors][0] : "varies"),
+  ].filter(Boolean).join(" · ");
+  const filter = $("info-filter");
+  const table = $("info-table");
+  const settingsButton = $("info-settings");
+  const partitionsButton = $("info-partitions");
+  settingsButton.textContent += " (" + settings.length + ")";
+  partitionsButton.textContent += " (" + partitions.length + ")";
+  if (settings_error) {
+    settingsButton.disabled = true;
+    setAdminError("admin-error", "Could not read settings. " + settings_error);
+  }
+  function select(showSettings) {
+    settingsButton.setAttribute("aria-pressed", String(showSettings));
+    partitionsButton.setAttribute("aria-pressed", String(!showSettings));
+    filter.value = "";
+    table.replaceChildren();
+    table.setAttribute("aria-label", showSettings ? "Topic settings" : "Partition assignments");
+    const headings = showSettings ? ["Setting", "Display", "Current raw", "Source"] :
+      ["Partition", "Leader", "Replicas", "In sync", "Offline"];
+    const head = table.createTHead().insertRow();
+    for (const label of headings) {
+      const th = document.createElement("th");
+      th.textContent = label;
+      head.append(th);
+    }
+    const body = table.createTBody();
+    function addRow(values, style = "") {
+      const row = body.insertRow();
+      row.className = style;
+      for (const value of values) row.insertCell().textContent = value;
+    }
+    if (showSettings) {
+      for (const s of settings) addRow([s.name, s.display, s.raw, s.source + (s.editable ? "" : " · read-only")]);
+    } else {
+      const brokers = ids => ids?.length ? ids.join(", ") : "—";
+      for (const p of partitions) {
+        const missing = p.leader == null || p.leader < 0;
+        const shortfall = (p.replicas?.length || 0) - (p.in_sync?.length || 0);
+        const critical = p.error || missing || !p.in_sync?.length || shortfall > 1;
+        const style = replicaHealth(critical, shortfall > 0 || p.offline?.length);
+        addRow([p.id, p.error || (missing ? "No leader" : p.leader), brokers(p.replicas),
+          brokers(p.in_sync), brokers(p.offline)], style);
+      }
+    }
+    filter.oninput = () => {
+      const query = filter.value.trim().toLowerCase();
+      let visible = 0;
+      for (const row of body.rows) {
+        row.hidden = !!query && !Array.from(row.cells).some(cell => cell.textContent.toLowerCase().includes(query));
+        if (!row.hidden) visible++;
+      }
+      $("info-empty").hidden = visible > 0;
+      $("info-empty").textContent = query ? "No matching rows." : "No " + (showSettings ? "settings" : "partitions") + " returned by Kafka.";
+      table.parentElement.scrollTop = 0;
+    };
+    filter.oninput();
+  }
+  settingsButton.onclick = () => select(true);
+  partitionsButton.onclick = () => select(false);
+  select(!settings_error && settings.length > 0);
+}
+
 function aclFields(container, row) {
   const names = ["principal", "kind", "resource", "pattern", "host", "operation", "permission"];
   const before = row && Object.fromEntries(names.map((name, index) => [name, row[index]]));
@@ -237,25 +312,31 @@ async function renderAdminFields() {
   targetBox.hidden = !targetBox.textContent;
   box.replaceChildren();
   $("admin-error").hidden = true;
-  readDraft = () => ({action, target});
-  $("admin-review").disabled = false;
+  const info = action === "topic-info";
+  $("admin-dialog").classList.toggle("topic-info", info);
+  $("admin-cancel").textContent = info ? "Close" : "Cancel";
+  $("admin-review").hidden = $("admin-review").disabled = info;
+  readDraft = info ? null : () => ({action, target});
   if (action === "topic-create") {
     const name = appendField(box, "n", "Topic name", "", null, {required: true});
     const partitions = appendField(box, "p", "Partitions", "1", null, {type: "number", required: true, min: 1, max: 2147483647});
     const replicas = appendField(box, "f", "Replication factor", "1", null, {type: "number", required: true, min: 1, max: 32767});
     const settings = chooseSettings(box);
     readDraft = () => ({action, target: name.value, partitions: Number(partitions.value), replicas: Number(replicas.value), settings: settings()});
-  } else if (action === "topic-configure" || action === "group-reset") {
+  } else if (info || action === "topic-configure" || action === "group-reset") {
     $("admin-review").disabled = true;
     updateDialogHints($("admin-dialog"));
     const loading = document.createElement("p");
     loading.textContent = "Loading current Kafka state…";
     box.append(loading);
     try {
-      const data = await loadAdminFields(action === "topic-configure" ? "settings" : "offsets", target, request.signal);
+      const view = info ? "topic-info" : action === "topic-configure" ? "settings" : "offsets";
+      const data = await loadAdminFields(view, target, request.signal);
       if (request.signal.aborted) return;
       loading.remove();
-      if (action === "topic-configure") {
+      if (info) {
+        showTopicInfo(box, data);
+      } else if (action === "topic-configure") {
         const settings = chooseSettings(box, data.settings || []);
         readDraft = () => ({action, target, settings: settings()});
       } else {
@@ -270,9 +351,11 @@ async function renderAdminFields() {
         const selected = chooseResetPartitions(box, data.offsets || []);
         readDraft = () => ({action, target, mode: mode.value, value: value.value, selected: selected()});
       }
-      $("admin-review").disabled = false;
+      $("admin-review").disabled = info;
     } catch (error) {
-      if (!request.signal.aborted) setAdminError("admin-error", error.message);
+      if (request.signal.aborted) return;
+      loading.remove();
+      setAdminError("admin-error", error.message);
     }
   } else if (action === "acl-create" || action === "acl-edit") {
     const controls = aclFields(box, action === "acl-edit" ? row : null);
@@ -331,7 +414,7 @@ function initAdmin() {
   };
   $("admin-form").onsubmit = async event => {
     event.preventDefault();
-    if (adminBusy || $("admin-review").disabled) return;
+    if (!canAdmin || !readDraft || adminBusy || $("admin-review").disabled) return;
     adminBusy = true;
     $("admin-review").disabled = true;
     $("admin-action").disabled = true;

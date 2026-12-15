@@ -39,13 +39,31 @@ type AdminDraft struct {
 }
 
 type AdminFields struct {
+	*TopicInfo
 	Settings []ConfigRow `json:"settings,omitempty"`
 	Offsets  []OffsetRow `json:"offsets,omitempty"`
+}
+
+type TopicInfo struct {
+	TopicID       string           `json:"topic_id,omitempty"`
+	Internal      bool             `json:"internal"`
+	Partitions    []TopicPartition `json:"partitions"`
+	SettingsError string           `json:"settings_error,omitempty"`
+}
+
+type TopicPartition struct {
+	ID       int32   `json:"id"`
+	Leader   int32   `json:"leader"`
+	Replicas []int32 `json:"replicas"`
+	InSync   []int32 `json:"in_sync"`
+	Offline  []int32 `json:"offline"`
+	Error    string  `json:"error,omitempty"`
 }
 
 type ConfigRow struct {
 	Name     string `json:"name"`
 	Display  string `json:"display"`
+	Raw      string `json:"raw"`
 	Value    string `json:"value"`
 	Source   string `json:"source"`
 	Editable bool   `json:"editable"`
@@ -74,23 +92,25 @@ type pendingAdmin struct {
 	review  AdminReview
 }
 
-func (s *server) adminFields(w http.ResponseWriter, r *http.Request) {
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
-		http.Error(w, "use the same origin", http.StatusForbidden)
-		return
+func (s *server) adminFields(view string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+			http.Error(w, "use the same origin", http.StatusForbidden)
+			return
+		}
+		target := r.URL.Query().Get("target")
+		if target == "" || len(target) > 1024 {
+			http.Error(w, "invalid target", http.StatusBadRequest)
+			return
+		}
+		fields, err := s.backend.AdminFields(r.Context(), view, target)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(fields)
 	}
-	target := r.URL.Query().Get("target")
-	if target == "" || len(target) > 1024 {
-		http.Error(w, "invalid target", http.StatusBadRequest)
-		return
-	}
-	fields, err := s.backend.AdminFields(r.Context(), r.PathValue("view"), target)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(fields)
 }
 
 func (s *server) reviewAdmin(w http.ResponseWriter, r *http.Request) {

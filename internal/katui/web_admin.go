@@ -1,6 +1,7 @@
 package katui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/orn1983/katui/internal/webui"
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
@@ -18,15 +20,32 @@ func (b *webBroker) AdminFields(ctx context.Context, view, target string) (webui
 	defer cancel()
 	var out webui.AdminFields
 	switch view {
-	case "settings":
+	case "settings", "topic-info":
+		if view == "topic-info" {
+			if !topicName.MatchString(target) || target == "." || target == ".." {
+				return out, errors.New("invalid topic name")
+			}
+			_, topic, err := describeTopic(ctx, b.client, target)
+			if err != nil {
+				return out, err
+			}
+			out.TopicInfo = webTopicInfo(topic)
+		}
 		settings, err := b.settings(ctx, target)
 		if err != nil {
+			// Describe and DescribeConfigs are independent permissions.
+			if out.TopicInfo != nil {
+				out.SettingsError = err.Error()
+				return out, nil
+			}
 			return out, err
 		}
 		for _, name := range sortedKeys(settings) {
 			entry := settings[name]
 			row := webui.ConfigRow{Name: name, Source: entry.source, Editable: modifiable(name, entry) == nil}
-			if entry.available {
+			if out.TopicInfo != nil {
+				row.Display, row.Raw = entry.displayValues(name)
+			} else if entry.available && !entry.sensitive {
 				row.Value, row.Display = durationEditValue(name, entry.value), describeConfigValue(name, entry.value)
 			}
 			out.Settings = append(out.Settings, row)
@@ -49,6 +68,30 @@ func (b *webBroker) AdminFields(ctx context.Context, view, target string) (webui
 		return out, errors.New("unknown administration view")
 	}
 	return out, nil
+}
+
+func webTopicInfo(topic kmsg.MetadataResponseTopic) *webui.TopicInfo {
+	out := &webui.TopicInfo{
+		Internal:   topic.IsInternal || (topic.Topic != nil && strings.HasPrefix(*topic.Topic, "__")),
+		Partitions: make([]webui.TopicPartition, 0, len(topic.Partitions)),
+	}
+	if topic.TopicID != ([16]byte{}) {
+		out.TopicID = kadm.TopicID(topic.TopicID).String()
+	}
+	for _, p := range topic.Partitions {
+		row := webui.TopicPartition{
+			ID: p.Partition, Leader: p.Leader,
+			Replicas: append([]int32{}, p.Replicas...),
+			InSync:   append([]int32{}, p.ISR...),
+			Offline:  append([]int32{}, p.OfflineReplicas...),
+		}
+		if err := kerr.ErrorForCode(p.ErrorCode); err != nil {
+			row.Error = err.Error()
+		}
+		out.Partitions = append(out.Partitions, row)
+	}
+	slices.SortFunc(out.Partitions, func(a, b webui.TopicPartition) int { return cmp.Compare(a.ID, b.ID) })
+	return out
 }
 
 func readACL(input *webui.ACLDraft) (aclBinding, error) {

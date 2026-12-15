@@ -22,9 +22,9 @@ function shortcutCommands(origin = document.activeElement) {
       if (row) { row.click(); showWorkspace("groups", row.title); }
     }), action("c", "Consume", () => consumeFromTopics(catalogRow, origin)));
     if (canProduce) commands.push(action("p", "Produce", () => actOnCatalogRow(catalogRow, openProduce)));
+    commands.push(action("a", canAdmin ? "Manage" : "Show info", () => actOnCatalogRow(catalogRow, name => openAdmin(topicActions, name))));
     if (canAdmin) commands.push(
       action("n", "Create", () => $("topic-create").click()),
-      action("a", "Manage", () => actOnCatalogRow(catalogRow, name => openAdmin(topicActions, name))),
       action("d", "Delete", () => actOnCatalogRow(catalogRow, name => openAdmin(topicActions, name, null, "topic-delete"))),
     );
     commands.push(action("h", $("internal-topics").checked ? "Hide internal" : "Show internal", () => $("internal-topics").click()));

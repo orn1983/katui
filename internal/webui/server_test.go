@@ -260,6 +260,11 @@ func TestHTTPRejectsInvalidStreamAndServesApp(t *testing.T) {
 		{"/events?topic=orders", "GET", 400},
 		{"/events", "POST", 405},
 		{"/produce/send", "POST", 404},
+		{"/admin/fields/topic-info?target=orders", "GET", 200},
+		{"/admin/fields/topic-info", "GET", 400},
+		{"/admin/fields/settings?target=orders", "GET", 404},
+		{"/admin/fields/offsets?target=orders", "GET", 404},
+		{"/admin/review", "POST", 404},
 		{"/admin/apply", "POST", 404},
 	} {
 		w := httptest.NewRecorder()

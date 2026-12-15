@@ -270,7 +270,8 @@ monospace layout with key hints beside the controls. Press `?` for commands
 in the current workspace and `?` again for the keyboard reference.
 
 - Use `1`–`6` to switch workspaces, `/` to search, and `j`/`k` or the arrow
-  keys to move. In Topics, press `g` to see the topic's consumer groups.
+  keys to move. In Topics, `g` shows consumer groups and `a` opens **Show info**
+  for topic settings and replica assignments, including in read-only mode.
 - Open a topic or group with Enter, then Tab to its partitions. Press `z` to
   zoom or restore the details and `c` to consume from the highlighted partition.
 - In Consume, use `a` for all partitions, `n` for none, and Space to toggle

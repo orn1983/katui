@@ -42,6 +42,25 @@ type setting struct {
 	value, source                  string
 	sensitive, readOnly, available bool
 }
+
+func (s setting) displayValues(key string) (display, raw string) {
+	if s.sensitive {
+		return "<sensitive>", "<sensitive>"
+	}
+	if !s.available {
+		return "unavailable", "?"
+	}
+	if duration := humanConfigDuration(key, s.value); duration != "" {
+		return duration, s.value
+	}
+	if strings.HasSuffix(key, ".bytes") {
+		if n, err := strconv.ParseInt(s.value, 10, 64); err == nil && n >= 0 {
+			return binarySize(&n), s.value
+		}
+	}
+	return s.value, s.value
+}
+
 type topicIdentity struct {
 	id         kadm.TopicID
 	layout     string

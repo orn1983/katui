@@ -277,6 +277,24 @@ in the current workspace and `?` again for the keyboard reference.
 - In the record list, Space checks one record, `a` checks all visible records,
   and `n` clears the checks. Press `w` to compare previews, `1` / `2` to switch
   between payloads and metadata, and Left / Right to move through pairs.
+  With three or more checked records, press `f` to pin the left record while
+  browsing the others on the right. Press `f` again to resume adjacent pairs.
+
+### Protobuf in the browser
+
+Open a topic in Messages and press `u` or choose a Protobuf view and click
+**Schema**. You can do this before starting a reader. Load your schema with
+Alt+L, choose the fallback type with Alt+M and the wire format with Alt+F,
+then apply with Alt+A. In the producer, Alt+M chooses the message type to encode.
+
+**Remember for this topic** (Alt+S) saves a copy of the uploaded files,
+fallback, framing and Protobuf view in this browser for the current connection
+and topic. Katui reloads that copy when you return. Import again to pick up
+file changes or choose **Forget saved schema** to remove the local copy.
+
+**Auto** prefers a matching fully qualified type in the Kafka headers. Use
+`T` for a temporary override. Both Protobuf views compare records as formatted
+JSON, resolving the type independently for each side.
 
 ### Differences from the terminal client
 
@@ -287,10 +305,9 @@ in the current workspace and `?` again for the keyboard reference.
 - **Colors.** Use **Toggle color** in the inspector or press comma (`,`) with
   TUI shortcuts enabled. JSON and Protobuf use the same colors for each data
   type in formatted text and trees. The browser remembers your preference.
-- **Inspection.** The web app compares previews two at a time and stores uploaded
-  Protobuf schemas for the active stream. Reconnect and start a new reader or
-  reload the schema as needed. Use the terminal interface for full-payload
-  comparison, saved per-topic inspector profiles, or inline Protobuf editing.
+- **Inspection.** The web app compares previews two at a time. Unsaved schemas
+  last for the active connection. Use the terminal interface for full-payload
+  comparison, saved CSV profiles, or inline Protobuf editing.
   The web app retains up to 64 KiB per value in memory. Set
   `--payload-storage-mib` to share a temporary disk quota across sessions
   for larger values. The default of zero disables disk storage.
@@ -300,5 +317,7 @@ in the current workspace and `?` again for the keyboard reference.
 ![Topics and partition history in the Midnight theme.](docs/screenshots/web-topics.jpg)
 
 ![A decoded Protobuf record in the Daylight theme.](docs/screenshots/web-messages.jpg)
+
+![A pinned Protobuf shipment compared with another checked record in the katui theme.](docs/screenshots/web-comparison.jpg)
 
 <img src="docs/screenshots/web-groups-phone.jpg" alt="Consumer-group lag at phone width." width="350">

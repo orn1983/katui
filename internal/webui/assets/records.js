@@ -24,7 +24,7 @@ function clearRecords() {
   checkedRecords.clear();
   $("records").replaceChildren();
   selectedRecord = "";
-  pinnedRecord = null;
+  drawInspector();
   scheduleDraw();
 }
 
@@ -118,22 +118,20 @@ function drawRecords() {
   $("record-count").textContent = checkedRecords.size ? total + " · " + checkedRecords.size + " checked" : total;
   $("check-visible").disabled = !shown;
   $("uncheck-records").disabled = !checkedRecords.size;
+  $("compare-record").disabled = !checkedRecords.size;
   $("record-empty").hidden = shown > 0;
   $("record-empty").textContent = filter ? "No matching records." :
     records.size ? "No records to show." : readerState === "COMPLETE" ? "The reader found no matching records." : "Records will appear when a reader finds them.";
   drawInspector(records.get(selectedRecord));
 }
 
-function drawInspector(record) {
-  const view = record && ($("payload-view").value === "raw" ? (record.raw || record.value) : record.value);
-  $("copy").disabled = !record || !!record.value_missing;
+function drawRecordMetadata(record, view) {
   const meta = record
     ? ["Partition " + record.partition, "Offset " + record.offset, record.timestamp,
        record.value_missing ? "Null payload" : view.encoding + (view.truncated ? " (truncated)" : "")]
       .filter(Boolean).join(" · ")
     : "Select a record to inspect its payload.";
   if ($("record-meta").textContent !== meta) $("record-meta").textContent = meta;
-  drawPayloadOptions(record);
   if (inspectorRecord === record) return;
   inspectorRecord = record;
   $("headers").hidden = !record?.header_count;
@@ -350,7 +348,8 @@ function initRecords() {
     drawShortcutGuide();
   };
   $("copy").onclick = async () => {
-    if ($("payload").hidden && $("structured-payload").hidden) return;
+    flushRecordDraw();
+    if ($("copy").disabled) return;
     try {
       const text = $("payload").hidden ? $("structured-payload").innerText : $("payload").textContent;
       await navigator.clipboard.writeText(text);

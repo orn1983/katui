@@ -139,7 +139,7 @@ type watch struct {
 	done         <-chan struct{}
 	produce      *pendingProduce
 	admin        *pendingAdmin
-	schema       Schema
+	schemas      sessionSchemas
 	payloads     []retainedPayload
 }
 

@@ -40,8 +40,9 @@ type pendingProduce struct {
 
 func (s *server) reviewProduce(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Session string `json:"session"`
-		Draft   Draft  `json:"draft"`
+		Session  string `json:"session"`
+		SchemaID string `json:"schema_id"`
+		Draft    Draft  `json:"draft"`
 	}
 	if !decodeCommand(w, r, &req, 1<<20) {
 		return
@@ -54,11 +55,15 @@ func (s *server) reviewProduce(w http.ResponseWriter, r *http.Request) {
 	active := s.watches[req.Session]
 	var schema Schema
 	if active != nil {
-		schema = active.schema
+		schema = active.schemas.lookup(req.SchemaID, true)
 	}
 	s.mu.Unlock()
 	if active == nil {
 		http.Error(w, "event stream unavailable", http.StatusConflict)
+		return
+	}
+	if req.SchemaID != "" && schema == nil {
+		http.Error(w, "schema changed; load the schema again", http.StatusConflict)
 		return
 	}
 	review, err := s.backend.PrepareProduce(r.Context(), req.Draft, schema)

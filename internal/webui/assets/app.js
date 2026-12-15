@@ -83,6 +83,7 @@ async function openMessages(chosenTopic = selectedTopic) {
     $("browse-topics").hidden = true;
     updatePartitions(false);
     clearRecords();
+    restoreTopicSchema();
   }
   showWorkspace("messages");
   if (!$("tail").disabled) $("tail").focus();
@@ -131,6 +132,7 @@ function connect() {
   source.addEventListener("monitor", event => {
     if (stream !== source) return;
     receiveMonitoring(JSON.parse(event.data));
+    if (!schemaKey) restoreTopicSchema();
   });
   source.addEventListener("records", event => {
     if (stream !== source) return;

@@ -224,6 +224,23 @@ dialog::backdrop { background: #040910b5; }
 .produce-header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: .5rem; margin-bottom: .6rem; }
 #produce-topic { overflow-wrap: anywhere; margin: 0; }
 .consume-form [role="alert"] { color: var(--error); margin: 0; overflow-wrap: anywhere; }
+#schema-dialog { width: min(39rem, calc(100% - 1.5rem)); }
+#schema-form { grid-template-columns: minmax(0, 1fr); }
+#schema-form fieldset {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-width: 0; margin: 0; padding: 0; border: 0; gap: .6rem;
+}
+#schema-form p { margin: 0; overflow-wrap: anywhere; }
+#schema-form :is(input, select, textarea, label) { min-width: 0; max-width: 100%; }
+#schema-form :is(#schema-root-label, label:has(textarea), #schema-load, #schema-storage, #schema-auto) { grid-column: 1 / -1; }
+#schema-form #schema-options { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); border-top: 1px solid var(--line); padding-top: .6rem; }
+#schema-options:has(#schema-framing-label[hidden]) label:first-child { grid-column: 1 / -1; }
+#schema-storage .inline-control { color: var(--text); }
+#schema-form #schema-storage-note { margin-top: .25rem; }
+#schema-forget { margin-right: auto; }
+@media (max-width: 600px) {
+  #schema-form fieldset, #schema-form #schema-options { grid-template-columns: minmax(0, 1fr); }
+}
 #admin-dialog { width: min(40rem, calc(100% - 1.5rem)); }
 #admin-target, #admin-fields p { overflow-wrap: anywhere; margin: .4rem 0; }
 #admin-fields, #admin-passwords, .admin-setting-list { display: grid; gap: .65rem; }
@@ -238,6 +255,14 @@ dialog::backdrop { background: #040910b5; }
 .inspector-control, .inspector-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
 .inspector .pane-head { flex-wrap: wrap; }
 .inspector .pane-head .inspector-control { margin: 0 auto 0 0; }
+/* Keep fast inspections visually silent. Slow requests reuse the title's space. */
+.inspector[aria-busy] :is(button:disabled, .action-link) { opacity: .5; transition: opacity .1s .25s; }
+.inspector[aria-busy] h2 { position: relative; }
+.inspector[aria-busy] h2::after {
+  content: "Loading…"; position: absolute; inset: 0; color: var(--accent); background: var(--panel);
+  animation: inspection-delay .25s step-end;
+}
+@keyframes inspection-delay { from { opacity: 0; } }
 .action-link { display: inline-flex; align-items: center; padding: .4rem .55rem; color: var(--accent); }
 .structured-payload { overflow: auto; max-height: 64dvh; margin: .65rem .8rem; }
 .json-colors .json-object, .json-colors pre::highlight(json-object) { color: var(--json-object); }
@@ -268,7 +293,7 @@ dialog::backdrop { background: #040910b5; }
 .comparison-controls [aria-pressed="true"] { color: var(--accent); background: var(--selected); }
 #comparison .split:has(section[hidden]) { grid-template-columns: minmax(0, 1fr); }
 #comparison .split { padding: .65rem .8rem; }
-#comparison h3 { margin: .25rem 0; font-size: .9rem; }
+#comparison h3 { margin: .25rem 0; font-size: .9rem; overflow-wrap: anywhere; }
 #comparison pre { overflow: auto; max-height: 65dvh; margin: 0; }
 .screen-reader { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
 .header-list { padding: .65rem .8rem; border-top: 1px solid var(--line); }
@@ -286,6 +311,7 @@ kbd { padding: .15em .3em; border: 1px solid var(--line); border-radius: .25rem;
 #messages-panel[data-zoom] .split { grid-template-columns: minmax(0, 1fr); }
 #messages-panel[data-zoom="records"] .inspector, #messages-panel[data-zoom="inspector"] .records { display: none; }
 @media (min-width: 731px) {
+  #comparison .split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .masthead { padding: .4rem 1rem; }
   .brand { font-size: 1.35rem; }
   .header-actions { max-width: 65%; }

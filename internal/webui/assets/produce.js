@@ -94,7 +94,7 @@ function initProduce() {
       key: row.querySelector(".header-key").value, value: row.querySelector(".header-value").value,
     }));
     try {
-      const review = await produceRequest("review", {draft: {
+      const review = await produceRequest("review", {schema_id: $("produce-type").value ? producerSchema?.id : undefined, draft: {
         topic: produceTopic, partition: partition === "" ? null : Number(partition),
         key: $("produce-key").value, value: $("produce-value").value, headers, proto_type: $("produce-type").value,
       }});

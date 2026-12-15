@@ -191,6 +191,7 @@
             <span class="katui-legend"><kbd>Space</kbd> Check</span>
             <button id="check-visible" type="button" aria-keyshortcuts="a">All <kbd class="tui-hint">a</kbd></button>
             <button id="uncheck-records" type="button" aria-keyshortcuts="n">None <kbd class="tui-hint">n</kbd></button>
+            <button id="compare-record" type="button" aria-keyshortcuts="w" disabled>Compare <kbd class="tui-hint">w</kbd></button>
           </div>
           <div class="filters">
             <label class="search">Search buffered records <input type="search" id="record-filter" aria-keyshortcuts="/"></label>
@@ -200,7 +201,7 @@
           <div id="records" aria-label="Records"></div>
           <p id="record-empty" class="muted">Start a tail to see recent and incoming records.</p>
         </section>
-        <section class="pane inspector">
+        <section id="inspector" class="pane inspector">
           <div class="pane-head">
             <h2>Inspector</h2>
             <label class="inspector-control">View
@@ -224,6 +225,7 @@
             <span id="payload-search-result" role="status"></span>
             <span class="katui-legend"><kbd>Enter</kbd> Payload <kbd>n</kbd> Next <kbd>N</kbd> Previous <kbd>Esc</kbd> Close</span>
           </div>
+          <p id="schema-notice" class="muted" role="status" hidden></p>
           <div id="proto-options" class="inspector-control" hidden>
             <button id="inspect-schema" type="button" aria-keyshortcuts="u">Schema…</button>
             <label>Fallback type <select id="proto-fallback" aria-label="Fallback type"></select></label>
@@ -246,11 +248,6 @@
             <span><kbd>u</kbd> Schema</span> <span><kbd>g</kbd> Copy raw</span>
             <span><kbd>.</kbd> Copy view</span> <span><kbd>s</kbd> Download</span>
             <span><kbd>Ctrl+A</kbd> Select text</span> <span><kbd>y</kbd> Copy selection</span>
-          </div>
-          <div class="inspector-control">
-            <button id="compare-record" type="button" aria-keyshortcuts="w" disabled>Pin for comparison</button>
-            <button id="clear-comparison" type="button" hidden>Clear pin</button>
-            <span id="compare-status" role="status"></span>
           </div>
           <details id="headers" class="header-list" hidden>
             <summary id="headers-label">Headers</summary>
@@ -299,6 +296,7 @@
     <div class="comparison-controls">
       <button id="compare-values" type="button">Payloads <kbd class="tui-hint">1</kbd></button>
       <button id="compare-metadata" type="button">Metadata <kbd class="tui-hint">2</kbd></button>
+      <button id="compare-pin" type="button" aria-keyshortcuts="f" aria-pressed="false" hidden>Pin left <kbd class="tui-hint">f</kbd></button>
       <button id="compare-prev" type="button" hidden>Previous <kbd class="tui-hint">←</kbd></button>
       <span id="compare-position" role="status"></span>
       <button id="compare-next" type="button" hidden>Next <kbd class="tui-hint">→</kbd></button>
@@ -350,15 +348,28 @@
   <dialog id="schema-dialog" aria-labelledby="schema-title">
     <div class="pane-head"><h2 id="schema-title">Protobuf schema</h2></div>
     <form id="schema-form" class="consume-form">
-      <label>Schema files <input id="schema-files" type="file" accept=".proto,.pb,.desc,.protoset" multiple></label>
-      <label>Import folder <input id="schema-folder" type="file" webkitdirectory multiple></label>
-      <label id="schema-root-label" hidden>Root file <select id="schema-root"></select></label>
-      <label>Or paste a .proto file <textarea id="schema-source" rows="7" spellcheck="false"></textarea></label>
+      <fieldset id="schema-inputs">
+        <label>Schema files <input id="schema-files" type="file" accept=".proto,.pb,.desc,.protoset" multiple></label>
+        <label>Import folder <input id="schema-folder" type="file" webkitdirectory multiple></label>
+        <label id="schema-root-label" hidden>Root file <select id="schema-root"></select></label>
+        <label>Or paste a .proto file <textarea id="schema-source" rows="3" spellcheck="false"></textarea></label>
+        <button id="schema-load" type="submit">Load schema</button>
+      </fieldset>
       <p id="schema-state" class="muted" role="status"></p>
+      <fieldset id="schema-options" hidden>
+        <label><span id="schema-type-label">Fallback type</span><select id="schema-type"></select></label>
+        <label id="schema-framing-label">Wire format <select id="schema-framing"><option value="raw">Raw</option><option value="confluent">Confluent prefix</option></select></label>
+        <p id="schema-auto" class="muted">Auto uses the type in the record headers. The fallback applies when no type matches or headers disagree.</p>
+        <div id="schema-storage">
+          <label class="inline-control"><input id="schema-remember" type="checkbox"> Remember for this topic</label>
+          <p class="muted" id="schema-storage-note"></p>
+        </div>
+      </fieldset>
       <p id="schema-error" role="alert" hidden></p>
       <div class="form-actions">
-        <button id="schema-close" type="button">Close</button>
-        <button id="schema-load" type="submit">Load schema</button>
+        <button id="schema-forget" type="button" hidden>Forget saved schema</button>
+        <button id="schema-close" type="button">Cancel</button>
+        <button id="schema-apply" type="button" disabled>Apply</button>
       </div>
     </form>
   </dialog>

@@ -129,6 +129,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /payload", s.downloadPayload)
 	mux.HandleFunc("POST /payload/inspect", s.inspectPayload)
 	mux.HandleFunc("POST /schema", s.uploadSchema)
+	mux.HandleFunc("POST /schema/apply", s.applySchema)
 	if s.features.Produce {
 		mux.HandleFunc("POST /produce/review", s.reviewProduce)
 		mux.HandleFunc("POST /produce/send", s.sendProduce)

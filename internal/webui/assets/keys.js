@@ -67,7 +67,7 @@ function shortcutCommands(origin = document.activeElement) {
       action("g", "Copy raw", copyRawPayload),
       action(".", "Copy view", () => $("copy").click()),
       action("s", "Download value", () => { if (!$("download-payload").hidden) $("download-payload").click(); }),
-      action("w", "View checked / pin", () => { flushRecordDraw(); $("compare-record").click(); }),
+      action("w", "Compare checked", () => { flushRecordDraw(); $("compare-record").click(); }),
       action("Escape", "Back", backFromMessages),
     );
     if (!$("csv-options").hidden) commands.push(action("d", "Delimiter", () => $("csv-delimiter").focus()));
@@ -304,6 +304,8 @@ const modalKeys = {
   "schema-dialog": {
     b: ["schema-files", "Browse files"], i: ["schema-folder", "Import folder"],
     r: ["schema-root", "Root file"], p: ["schema-source", "Paste schema"], l: ["schema-load", "Load schema"],
+    m: ["schema-type", "Fallback or producer message type"], f: ["schema-framing", "Wire format"],
+    s: ["schema-remember", "Remember for this topic"], a: ["schema-apply", "Apply schema"],
   },
 };
 
@@ -348,12 +350,12 @@ function altLetter(event) {
 function runDialogShortcut(dialog, event) {
   const key = altLetter(event);
   const control = [...dialog.querySelectorAll("[data-alt]")].find(el =>
-    el.dataset.alt === key && !el.disabled && !el.closest("[hidden]"));
+    el.dataset.alt === key && !el.matches(":disabled") && !el.closest("[hidden]"));
   if (!control) return;
   event.preventDefault();
   if (event.repeat) return;
   if (control.id === "consume-partitions") control.querySelector('[tabindex="0"]')?.focus();
-  else if (control.matches('button, input[type="file"]')) control.click();
+  else if (control.matches('button, input[type="file"]') || control.id === "schema-remember") control.click();
   else control.focus();
 }
 
@@ -595,8 +597,8 @@ function showKeyboardReference() {
       shortcutCommands().map(({key, label}) => [keyName(key), label])]);
     if (workspace === "messages") sections.push(["Inspector", [
       ["Space / a / n", "Check record / check visible / uncheck all in the list"],
-      ["w", "View checked previews or pin and compare"], ["1 / 2", "Payloads / metadata in comparison"],
-      ["← / →", "Previous / next pair in comparison"],
+      ["w", "Compare checked records"], ["1 / 2", "Payloads / metadata in comparison"],
+      ["← / →", "Previous / next comparison"], ["f", "Pin or unpin the left record in comparison"],
       ["Arrows / hjkl", "Scroll text or navigate the tree"], ["Enter", "Inspect record or return from Find"],
       ["n / N", "Next / previous match"], ["Alt+B", "Browse Protobuf files in Protobuf view"],
       ["Alt+M / T", "Protobuf fallback / override"],

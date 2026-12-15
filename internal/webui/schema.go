@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,46 @@ type Schema interface {
 	Decode(context.Context, []byte, []string, InspectOptions) (Inspection, error)
 }
 
+type schemaSlot struct {
+	id     string
+	schema Schema
+}
+
+// A tab can preview a replacement without changing its inspector or a draft
+// in the producer. Each new upload supersedes the previous preview.
+type sessionSchemas struct {
+	inspector, producer, preview schemaSlot
+	latestUpload                 string
+}
+
+func (s *sessionSchemas) lookup(id string, producer bool) Schema {
+	if id == "" || id == s.inspector.id {
+		return s.inspector.schema
+	}
+	if producer && id == s.producer.id {
+		return s.producer.schema
+	}
+	return nil
+}
+
+func (s *sessionSchemas) apply(id string, producer bool) bool {
+	slot := s.preview
+	if slot.id == id {
+		s.preview = schemaSlot{}
+	} else {
+		slot = schemaSlot{id, s.lookup(id, producer)}
+	}
+	if slot.schema == nil {
+		return false
+	}
+	if producer {
+		s.producer = slot
+	} else {
+		s.inspector = slot
+	}
+	return true
+}
+
 func (s *server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 	const maxFiles, maxBytes = 64, 8 << 20
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
@@ -22,13 +63,18 @@ func (s *server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session := r.URL.Query().Get("session")
+	preview := r.URL.Query().Get("preview") == "1"
+	id := rand.Text()
 	s.mu.Lock()
 	active := s.watches[session]
-	s.mu.Unlock()
 	if active == nil || !validSession(session) {
+		s.mu.Unlock()
 		http.Error(w, "use a connected tab", http.StatusConflict)
 		return
 	}
+	active.schemas.latestUpload = id
+	active.schemas.preview = schemaSlot{}
+	s.mu.Unlock()
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(128<<10))
 	form, err := r.MultipartReader()
 	if err != nil {
@@ -81,17 +127,45 @@ func (s *server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	current := s.watches[session]
-	if current == active {
-		active.schema = schema
-	}
-	s.mu.Unlock()
-	if active != current {
-		http.Error(w, "event stream changed; load the schema again", http.StatusConflict)
+	if s.watches[session] != active || active.schemas.latestUpload != id || ctx.Err() != nil {
+		s.mu.Unlock()
+		http.Error(w, "schema upload superseded or disconnected; load the schema again", http.StatusConflict)
 		return
 	}
+	slot := schemaSlot{id, schema}
+	if preview {
+		active.schemas.preview = slot
+	} else {
+		active.schemas.inspector = slot
+	}
+	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
+		ID    string   `json:"id"`
 		Types []string `json:"types"`
-	}{schema.MessageTypes()})
+	}{id, schema.MessageTypes()})
+}
+
+func (s *server) applySchema(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Session  string `json:"session"`
+		ID       string `json:"id"`
+		Producer bool   `json:"producer"`
+	}
+	if !decodeCommand(w, r, &req, 1024) {
+		return
+	}
+	if !validSession(req.Session) || req.ID == "" || (req.Producer && !s.features.Produce) {
+		http.Error(w, "invalid schema selection", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	active := s.watches[req.Session]
+	applied := active != nil && active.schemas.apply(req.ID, req.Producer)
+	s.mu.Unlock()
+	if !applied {
+		http.Error(w, "schema unavailable; load the schema again", http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

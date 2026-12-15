@@ -128,6 +128,7 @@ func (s *server) inspectPayload(w http.ResponseWriter, r *http.Request) {
 	const inputLimit = 1 << 20
 	var req struct {
 		Session   string `json:"session"`
+		SchemaID  string `json:"schema_id"`
 		Reader    uint32 `json:"reader"`
 		Partition int32  `json:"partition"`
 		Offset    string `json:"offset"`
@@ -165,9 +166,13 @@ func (s *server) inspectPayload(w http.ResponseWriter, r *http.Request) {
 		active := s.watches[req.Session]
 		var schema Schema
 		if active != nil {
-			schema = active.schema
+			schema = active.schemas.lookup(req.SchemaID, false)
 		}
 		s.mu.Unlock()
+		if schema == nil && req.SchemaID != "" {
+			http.Error(w, "schema changed; load the schema again", http.StatusConflict)
+			return
+		}
 		if schema == nil {
 			http.Error(w, "load a Protobuf schema first", http.StatusBadRequest)
 			return

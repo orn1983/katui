@@ -2,7 +2,6 @@
 
 let inspection;
 let lastInspection;
-let pinnedRecord;
 let matchedRanges = [];
 let matchIndex = -1;
 
@@ -36,41 +35,79 @@ function refreshJSONColors() {
   for (const [kind, highlight] of Object.entries(colors)) CSS.highlights.set("json-" + kind, highlight);
 }
 
-function payloadQuery(record) {
-  return {session, reader: readerID, partition: record.partition, offset: record.offset};
+function payloadQuery(record, reader = readerID) {
+  return {session, reader, partition: record.partition, offset: record.offset};
 }
 
-function drawPayloadOptions(record) {
+function inspectionOptions(mode) {
+  return {mode, delimiter: $("csv-delimiter").value, header: $("csv-header").checked, reader: readerID,
+    type: $("proto-override").value, fallback: $("proto-fallback").value, framing: $("proto-framing").value,
+    schemaVersion, schema_id: mode.startsWith("proto") ? activeSchema?.id : undefined};
+}
+
+async function fetchInspection(options, signal) {
+  const {record, reader, mode, delimiter, header, type, fallback, framing, schema_id} = options;
+  if (mode.startsWith("proto") && !schema_id) throw new Error("Load a Protobuf schema in the inspector first.");
+  const response = await fetch("./payload/inspect", {method: "POST", signal,
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify({
+      ...payloadQuery(record, reader), mode, delimiter, header, type, fallback, framing, schema_id,
+    })});
+  if (response.status === 404) throw new Error("This record is no longer retained. Read it again to inspect its value.");
+  if (!response.ok) throw new Error((await response.text()).trim());
+  return response.json();
+}
+
+function drawInspector(record) {
+  const mode = $("payload-view").value;
+  const protobuf = mode.startsWith("proto");
+  const structured = mode !== "auto" && mode !== "raw";
+  $("csv-options").hidden = mode !== "csv" && mode !== "pivot";
+  $("proto-options").hidden = !protobuf;
+  const options = inspectionOptions(mode);
+  // A busy live stream can outpace the decoder. Let the current sample finish
+  // and skip straight to the newest row. Manual navigation still cancels it.
+  const sameOptions = lastInspection && Object.keys(options).every(key => options[key] === lastInspection[key]);
+  if (sameOptions && (record === lastInspection.record || (inspection && record && $("follow-records").checked))) {
+    return;
+  }
+  lastInspection = {...options, record};
+  inspection?.abort();
+  if (structured && record?.can_download) {
+    inspectRecord(lastInspection);
+    return;
+  }
+  const notice = structured && record ?
+    (record.value_missing ? "This record has a null value." : "The full value was unavailable to inspect.") : "";
+  showInspection(lastInspection, null, notice);
+}
+
+// Commit metadata, actions and payload together. The last complete frame stays
+// visible during decoding, including its scroll position and search matches.
+function showInspection({record, mode}, content, notice) {
+  inspection = undefined;
+  $("inspector").removeAttribute("aria-busy");
   const download = $("download-payload");
   download.hidden = !record?.can_download;
   if (!download.hidden) download.href = "./payload?" + new URLSearchParams(payloadQuery(record));
-  updateCompare(record);
-  const mode = $("payload-view").value;
-  const protobuf = mode === "proto" || mode === "proto-tree";
+  else download.removeAttribute("href");
   const structured = mode !== "auto" && mode !== "raw";
-  $("payload").hidden = structured;
-  $("csv-options").hidden = mode !== "csv" && mode !== "pivot";
-  $("proto-options").hidden = !protobuf;
-  const changed = {record, mode, delimiter: $("csv-delimiter").value, header: $("csv-header").checked, reader: readerID,
-    type: $("proto-override").value, fallback: $("proto-fallback").value, framing: $("proto-framing").value, schemaVersion};
-  if (lastInspection && Object.keys(changed).every(key => changed[key] === lastInspection[key])) return;
-  lastInspection = changed;
-  inspection?.abort();
   const view = mode === "raw" ? record?.raw || record?.value : record?.value;
+  drawRecordMetadata(record, view);
+  const focused = payloadPane().contains(document.activeElement);
+  $("payload").hidden = structured;
   $("payload").textContent = !structured && view && !record.value_missing ? view.text : "";
   $("payload").classList.toggle("json", mode === "auto" && view?.encoding === "json");
-  $("structured-payload").replaceChildren();
+  const container = $("structured-payload");
+  container.hidden = !structured;
+  if (content) container.replaceChildren(content);
+  else container.replaceChildren();
+  const pane = payloadPane();
+  pane.scrollTo(0, 0);
+  if (focused) pane.focus({preventScroll: true});
+  inspectStatus(notice || "");
   if (!$("comparison").open) refreshJSONColors();
-  $("structured-payload").hidden = true;
-  $("inspection-state").hidden = true;
-  $("find-payload").disabled = !record || !!record.value_missing;
+  $("copy").disabled = $("find-payload").disabled = !record || !!record.value_missing || (structured && !content);
   refreshPayloadSearch();
-  if (!structured || !record) return;
-  if (!record.can_download) {
-    inspectStatus(record.value_missing ? "This record has a null value." : "The full value was unavailable to inspect.");
-    return;
-  }
-  inspectRecord(changed);
 }
 
 function inspectStatus(text) {
@@ -81,32 +118,30 @@ function inspectStatus(text) {
 async function inspectRecord(options) {
   const request = new AbortController();
   inspection = request;
-  inspectStatus("Inspecting…");
+  $("inspector").setAttribute("aria-busy", "true");
+  $("download-payload").removeAttribute("href");
+  $("copy").disabled = $("find-payload").disabled = true;
+  let content, notice;
   try {
-    const response = await fetch("./payload/inspect", {method: "POST", signal: request.signal,
-      headers: {"Content-Type": "application/json"}, body: JSON.stringify({
-        ...payloadQuery(options.record), mode: options.mode, delimiter: options.delimiter, header: options.header,
-        type: options.type, fallback: options.fallback, framing: options.framing,
-      })});
-    if (!response.ok) throw new Error((await response.text()).trim());
-    const view = await response.json();
+    const view = await fetchInspection(options, request.signal);
     if (request.signal.aborted) return;
-    const container = $("structured-payload");
-    if (view.tree) container.append(treeElement(view.tree, true));
-    else if (view.columns) container.append(csvElement(view));
+    if (view.tree) content = treeElement(view.tree, true);
+    else if (view.columns) content = csvElement(view);
     else if (view.text) {
-      const pre = document.createElement("pre");
-      pre.textContent = view.text;
-      pre.className = "json";
-      container.append(pre);
-      if (!$("comparison").open) refreshJSONColors();
+      content = document.createElement("pre");
+      content.textContent = view.text;
+      content.className = "json";
     }
-    container.hidden = !container.childElementCount;
-    inspectStatus(view.notice || (container.hidden ? "No structured data to show." : ""));
-    refreshPayloadSearch();
+    notice = view.notice || (content ? "" : "No structured data to show.");
   } catch (error) {
-    if (!request.signal.aborted) inspectStatus(error.message);
+    if (request.signal.aborted) return;
+    notice = error.message;
   }
+  flushRecordDraw();
+  if (request.signal.aborted) return;
+  showInspection(options, content, notice);
+  const latest = records.get(selectedRecord);
+  if (latest !== options.record) drawInspector(latest);
 }
 
 function treeElement(node, root = false) {
@@ -147,14 +182,6 @@ function describeRecord(record) {
   return "Partition " + record.partition + " · Offset " + record.offset;
 }
 
-function updateCompare(record) {
-  const count = checkedRecords.size;
-  $("compare-record").disabled = !count && (!record || pinnedRecord === record);
-  $("compare-record").textContent = count ? "View checked (" + count + ")" : pinnedRecord ? "Compare with pin" : "Pin for comparison";
-  $("clear-comparison").hidden = !pinnedRecord;
-  $("compare-status").textContent = pinnedRecord ? describeRecord(pinnedRecord) + " pinned" : "";
-}
-
 function previewMetadata(row) {
   const key = row.key_missing ? "∅" : row.key.text;
   const lines = [row.timestamp, "Key  " + key, "Size  " + row.value_bytes + " B",
@@ -166,49 +193,112 @@ function previewMetadata(row) {
   return lines.join("\n");
 }
 
-// Keep a snapshot while the reader continues. Only highlight two previews
-// at once, even when the entire record buffer was checked.
+async function decodeComparisonRecord(record, options, signal) {
+  if (record.value_missing) return {text: "Null value"};
+  if (!record.can_download) return {text: "The full value was unavailable to decode."};
+  try {
+    const view = await fetchInspection({...options, record}, signal);
+    return {text: view.text, notice: view.notice, json: true};
+  } catch (error) {
+    return {text: error.message};
+  }
+}
+
+// Compare both Protobuf modes as formatted text. The server resolves type
+// headers per record. Retain just the last pair for paging and metadata toggles.
 function showComparison(rows) {
   if (!rows.length) return;
   const dialog = $("comparison");
-  let index = 0;
+  const options = $("payload-view").value.startsWith("proto") ? inspectionOptions("proto") : null;
+  let decoded = new Map();
+  let pending;
+  const pin = $("compare-pin");
+  pin.hidden = $("compare-prev").hidden = $("compare-next").hidden = rows.length <= 2;
+  let right = 1;
+  let pinned = null;
+  let lastLeft;
   let metadata = false;
-  function draw() {
+  function neighbor(step) {
+    let candidate = right + step;
+    if (candidate === pinned) candidate += step;
+    return candidate >= (pinned === null ? 1 : 0) && candidate < rows.length ? candidate : null;
+  }
+  async function draw() {
+    pending?.abort();
     $("compare-values").setAttribute("aria-pressed", String(!metadata));
     $("compare-metadata").setAttribute("aria-pressed", String(metadata));
-    $("compare-prev").hidden = $("compare-next").hidden = rows.length <= 2;
-    $("compare-prev").disabled = !index;
-    $("compare-next").disabled = index + 2 >= rows.length;
-    $("compare-position").textContent = rows.length > 2 ? (index + 1) + "–" + (index + 2) + " of " + rows.length : "";
-    for (const [side, row] of [["left", rows[index]], ["right", rows[index + 1]]]) {
+    const focused = document.activeElement;
+    $("compare-prev").disabled = neighbor(-1) === null;
+    $("compare-next").disabled = neighbor(1) === null;
+    pin.setAttribute("aria-pressed", String(pinned !== null));
+    pin.disabled = pin.hidden || !!(options && !metadata);
+    // Disabling a focused button can send the next key outside the dialog.
+    if (focused?.disabled) dialog.focus({preventScroll: true});
+    const left = pinned ?? right - 1;
+    const pair = [rows[left], rows[right]].filter(Boolean);
+    if (options && !metadata) {
+      const request = new AbortController();
+      pending = request;
+      dialog.setAttribute("aria-busy", "true");
+      const views = await Promise.all(pair.map(row => decoded.get(row) ?? decodeComparisonRecord(row, options, request.signal)));
+      if (request.signal.aborted || !dialog.open || dialog.onclose !== close) return;
+      if (options.reader !== readerID || options.schemaVersion !== schemaVersion) {
+        views.fill({text: "The reader or schema changed. Reopen the comparison."});
+      }
+      decoded = new Map(pair.map((row, i) => [row, views[i]]));
+    }
+    dialog.removeAttribute("aria-busy");
+    pin.disabled = pin.hidden;
+    $("compare-position").textContent = rows.length > 2 ?
+      (left + 1) + (pinned === null ? "–" : " vs ") + (right + 1) + " of " + rows.length : "";
+    for (const [side, row] of [["left", pair[0]], ["right", pair[1]]]) {
       const pre = $("compare-" + side);
       pre.parentElement.hidden = !row;
       if (!row) continue;
-      $("compare-" + side + "-title").textContent = describeRecord(row) + (!metadata && row.value.truncated ? " · truncated" : "");
-      pre.textContent = metadata ? previewMetadata(row) : row.value_missing ? "Null value" : row.value.text;
-      pre.classList.toggle("json", !metadata && row.value.encoding === "json");
+      const view = metadata ? {text: previewMetadata(row)} : decoded.get(row) ?? {
+        text: row.value_missing ? "Null value" : row.value.text,
+        json: row.value.encoding === "json", notice: row.value.truncated ? "truncated" : "",
+      };
+      const fixed = side === "left" && pinned !== null;
+      $("compare-" + side + "-title").textContent = [fixed && "Pinned", describeRecord(row), view.notice].filter(Boolean).join(" · ");
+      // Preserve the reference pane's scroll position and text selection.
+      if (side === "left" && lastLeft === row && pre.textContent === view.text) continue;
+      pre.textContent = view.text;
+      pre.classList.toggle("json", !!view.json);
       pre.scrollTo(0, 0);
     }
+    lastLeft = pair[0];
     refreshJSONColors();
   }
-  const commands = {"1": "compare-values", "2": "compare-metadata", ArrowLeft: "compare-prev", ArrowRight: "compare-next"};
+  const commands = {"1": "compare-values", "2": "compare-metadata", f: "compare-pin", ArrowLeft: "compare-prev", ArrowRight: "compare-next"};
   $("compare-values").onclick = () => { metadata = false; draw(); };
   $("compare-metadata").onclick = () => { metadata = true; draw(); };
-  $("compare-prev").onclick = () => { index--; draw(); };
-  $("compare-next").onclick = () => { index++; draw(); };
+  pin.onclick = () => {
+    pinned = pinned === null ? right - 1 : null;
+    if (pinned === null) right = Math.max(1, right);
+    draw();
+  };
+  $("compare-prev").onclick = () => { right = neighbor(-1); draw(); };
+  $("compare-next").onclick = () => { right = neighbor(1); draw(); };
   dialog.onkeydown = event => {
     if (!$("tui-shortcuts").checked || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     if (!Object.hasOwn(commands, event.key)) return;
     event.preventDefault();
+    if (event.key === "f" && event.repeat) return;
     $(commands[event.key]).click();
   };
-  dialog.onclose = () => {
+  function close() {
     if (dialog.open) return;
+    pending?.abort();
+    dialog.removeAttribute("aria-busy");
     dialog.onkeydown = dialog.onclose = null;
     for (const id of Object.values(commands)) $(id).onclick = null;
     for (const pre of dialog.querySelectorAll("pre")) pre.replaceChildren();
     refreshJSONColors();
-  };
+  }
+  dialog.onclose = close;
+  $("compare-position").textContent = "";
+  for (const side of ["left", "right"]) $("compare-" + side).parentElement.hidden = true;
   dialog.showModal();
   draw();
 }
@@ -349,6 +439,8 @@ function movePayloadMatch(direction) {
 }
 
 async function copyRawPayload() {
+  flushRecordDraw();
+  if (inspection) return;
   const record = records.get(selectedRecord);
   if (!record || record.value_missing) return;
   try {
@@ -370,6 +462,7 @@ async function copyRawPayload() {
 }
 
 function initPayload() {
+  $("download-payload").onclick = flushRecordDraw;
   const toggle = $("toggle-color");
   const showColors = enabled => {
     document.documentElement.classList.toggle("json-colors", enabled);
@@ -406,26 +499,10 @@ function initPayload() {
     }
   };
   for (const id of ["csv-delimiter", "csv-header"]) {
-    $(id).onchange = () => drawPayloadOptions(records.get(selectedRecord));
+    $(id).onchange = () => drawInspector(records.get(selectedRecord));
   }
   $("compare-record").onclick = () => {
-    if (checkedRecords.size) {
-      showComparison([...checkedRecords].map(id => records.get(id)).filter(Boolean));
-      return;
-    }
-    const record = records.get(selectedRecord);
-    if (!record || record === pinnedRecord) return;
-    if (!pinnedRecord) {
-      pinnedRecord = record;
-      updateCompare(record);
-      $("clear-comparison").focus();
-      return;
-    }
-    showComparison([pinnedRecord, record]);
-  };
-  $("clear-comparison").onclick = () => {
-    pinnedRecord = null;
-    updateCompare(records.get(selectedRecord));
-    $("compare-record").focus();
+    flushRecordDraw();
+    showComparison([...checkedRecords].map(id => records.get(id)).filter(Boolean));
   };
 }

@@ -171,10 +171,12 @@ The demo uses a previously configured Protobuf schema. It sets the **Value filte
 [Static JSON inspector screenshot](docs/screenshots/record-inspector.png).
 
 - **Browse.** Use `i` to switch between records and inspector, `z` to zoom the focused pane, and `f` to follow the newest record. Space checks records in the list, `a` checks all visible records up to the selection limit, and `n` clears the selection.
-- **Compare.** Press `w` to compare checked records side by side. Use `n` and `p` for the next and previous pairs. With three or more records, press `f` to pin the left record and browse the others on the right. Press `f` again to unpin. Use `i` to switch the side you scroll, copy, or save, `1` for payloads, and `2` for metadata. Narrow terminals stack the records. Use `z` to open all checked records together or `/` to search them.
+- **Compare.** Press `w` to compare checked records side by side. With three or more, `f` pins or unpins the left record while `n` / `p` page through the others. Press `i` to switch sides, `1` / `2` for payloads or metadata, `z` to view all checked records, or `/` to search them. Narrow terminals stack the two panes.
 - **Decode.** Press `m` for Raw, JSON text or tree, CSV table or pivot, or Protobuf JSON or tree. CSV supports custom delimiters (`d`) and column names (`o`). Alt+H toggles the CSV header row. In a Protobuf view, press Alt+B to browse for a local `.proto` or descriptor set, or `u` to open the schema editor. Choosing a file loads it in the schema editor. Use Alt+M to choose the fallback type and Alt+A to apply. If you type the path, press Alt+L to load it.
 - **Colors.** Press comma (`,`) to toggle syntax colors in JSON and Protobuf text and trees. The **Toggle color** label appears in multiple colors when enabled and in gray when disabled. The setting is saved across topics and clusters.
 - **Search and copy.** In the inspector, `/` opens fullscreen search. Use `n` and `p` for matches. Use `g` to copy the complete raw text, `.` for the rendered view, or `s` to save the retained value, including binary data. In a tree, use Up/Down or `k`/`j` to select a node.
+
+![The terminal compares the same parcel at acceptance and delivery, with the earlier record pinned on the left.](docs/screenshots/record-comparison.png)
 
 ### Load a Protobuf schema
 
@@ -276,10 +278,9 @@ in the current workspace and `?` again for the keyboard reference.
 - In Messages, Enter opens the inspector, `/` searches the payload, and
   `n` / `N` move between matches. Use `z` to zoom and `b` to return to records.
 - In the record list, Space checks one record, `a` checks all visible records,
-  and `n` clears the checks. Press `w` to compare previews, `1` / `2` to switch
-  between payloads and metadata, and Left / Right to move through pairs.
-  With three or more checked records, press `f` to pin the left record while
-  browsing the others on the right. Press `f` again to resume adjacent pairs.
+  and `n` clears the checks. Press `w` to compare, Left / Right to page through
+  pairs, and `1` / `2` for payloads or metadata. With three or more records,
+  `f` pins or unpins the left record.
 
 ### Protobuf in the browser
 
@@ -315,10 +316,10 @@ JSON, resolving the type independently for each side.
 
 ### Screenshots
 
-![Topics and partition history in the Midnight theme.](docs/screenshots/web-topics.jpg)
+![Topics and the incoming message rate for one partition.](docs/screenshots/web-topics.jpg)
 
-![A decoded Protobuf record in the Daylight theme.](docs/screenshots/web-messages.jpg)
+![Two checked records and a decoded Protobuf shipment in the inspector.](docs/screenshots/web-messages.jpg)
 
-![A pinned Protobuf shipment compared with another checked record in the katui theme.](docs/screenshots/web-comparison.jpg)
+![A pinned Protobuf shipment compared with another checked record.](docs/screenshots/web-comparison.jpg)
 
 <img src="docs/screenshots/web-groups-phone.jpg" alt="Consumer-group lag at phone width." width="350">

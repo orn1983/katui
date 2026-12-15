@@ -308,6 +308,7 @@ func (v *payloadText) selectedText() string {
 
 func (v *payloadText) Draw(screen tcell.Screen) {
 	v.Box.DrawForSubclass(screen, v)
+	base := tcell.StyleDefault.Background(v.GetBackgroundColor())
 	x, y, w, h := v.GetInnerRect()
 	v.left = min(v.left, v.maxLeft(w))
 	v.top = min(v.top, v.maxTop(h))
@@ -329,7 +330,7 @@ func (v *payloadText) Draw(screen tcell.Screen) {
 		col := pos.cell - v.left
 		for col < w && g.Next() {
 			a, b := g.Positions()
-			style := tcell.StyleDefault.Foreground(colors.at(pos.byteOffset + a))
+			style := base.Foreground(colors.at(pos.byteOffset + a))
 			matched := at+a < v.match[1] && at+b > v.match[0]
 			selected := at+a < selectionHigh && at+b > selectionLow
 			switch {
@@ -352,7 +353,7 @@ func (v *payloadText) Draw(screen tcell.Screen) {
 			col += width
 		}
 		if v.mode != payloadScroll && v.HasFocus() && end == v.cursor && col >= 0 && col < w {
-			screen.SetContent(x+col, y+row-v.top, ' ', nil, tcell.StyleDefault.Reverse(true))
+			screen.SetContent(x+col, y+row-v.top, ' ', nil, base.Reverse(true))
 		}
 	}
 }

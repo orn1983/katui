@@ -101,15 +101,23 @@ func TestFormattedJSONColorsWhilePanningAndCopying(t *testing.T) {
 	var copied string
 	view := newPayloadText(func(s string) { copied = s })
 	view.setDocument(doc)
+	view.SetBackgroundColor(tcell.ColorDarkSlateGray)
 	view.SetRect(0, 0, 10, 3)
-	const pan = 256
-	view.left = pan
 
 	screen := tcell.NewSimulationScreen("UTF-8")
 	if err := screen.Init(); err != nil {
 		t.Fatal(err)
 	}
 	defer screen.Fini()
+	view.Draw(screen)
+	// A terminal's default background can differ from the pane fill.
+	for _, cell := range [][2]int{{0, 1}, {3, 1}, {9, 2}} {
+		_, _, style, _ := screen.GetContent(cell[0], cell[1])
+		if _, bg, _ := style.Decompose(); bg != view.GetBackgroundColor() {
+			t.Fatalf("cell %v has background %v, want pane background %v", cell, bg, view.GetBackgroundColor())
+		}
+	}
+	view.left = 256
 	check := func(wantFG, wantBG tcell.Color) {
 		t.Helper()
 		view.Draw(screen)
@@ -119,14 +127,14 @@ func TestFormattedJSONColorsWhilePanningAndCopying(t *testing.T) {
 			t.Fatalf("panned cell %q has style %v/%v, want é with %v/%v", r, fg, bg, wantFG, wantBG)
 		}
 	}
-	check(tcell.ColorPaleGreen, tcell.ColorDefault)
+	check(tcell.ColorPaleGreen, view.GetBackgroundColor())
 	copySelection := func() { view.InputHandler()(tcell.NewEventKey(tcell.KeyRune, 'y', 0), nil) }
 	copySelection()
 	if copied != "" {
 		t.Fatalf("copied %q without a selection", copied)
 	}
 	view.jsonColorsOff = true
-	check(tcell.ColorDefault, tcell.ColorDefault)
+	check(tcell.ColorDefault, view.GetBackgroundColor())
 	at := view.offsetAt(1, 0)
 	view.match = [2]int{at, at + len("é")}
 	check(tcell.ColorBlack, tcell.ColorYellow)
@@ -139,7 +147,7 @@ func TestFormattedJSONColorsWhilePanningAndCopying(t *testing.T) {
 	view.match = [2]int{}
 	view.anchor = view.cursor
 	view.jsonColorsOff = false
-	check(tcell.ColorPaleGreen, tcell.ColorDefault)
+	check(tcell.ColorPaleGreen, view.GetBackgroundColor())
 }
 
 func TestRenderTextKeepsUTF8AndHonorsBudget(t *testing.T) {

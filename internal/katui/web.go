@@ -133,7 +133,7 @@ func webPreview(data []byte, limit int, pretty bool) webui.Preview {
 	return view
 }
 
-// RunWeb starts the browser with operator-configured connections.
+// RunWeb keeps local profiles and hosted, per-login connections mutually exclusive.
 func RunWeb(ctx context.Context, args []string) int {
 	flags := flag.NewFlagSet("katui-web", flag.ContinueOnError)
 	address := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
@@ -150,22 +150,65 @@ func RunWeb(ctx context.Context, args []string) int {
 	allowProduce := flags.Bool("enable-produce", false, "allow reviewed message production using the configured Kafka identity")
 	allowAdmin := flags.Bool("enable-admin", false, "allow reviewed topic, group, ACL, and SCRAM changes using the configured Kafka identity")
 	payloadMiB := flags.Int64("payload-storage-mib", 0, "shared temporary storage for retained payloads larger than 64 KiB")
+	var login webui.OIDCConfig
+	flags.StringVar(&login.Origin, "public-url", "", "hosted mode: external HTTPS origin, e.g. https://katui.example.com")
+	flags.StringVar(&login.Issuer, "oidc-issuer", "", "hosted mode: OpenID Connect issuer URL")
+	flags.StringVar(&login.ClientID, "oidc-client-id", "", "hosted mode: OIDC client ID (set KATUI_OIDC_CLIENT_SECRET)")
+	flags.StringVar(&login.RequiredRole, "oidc-role", "", "hosted mode: require this exact role in the ID token's roles claim")
+	var allowed []string
+	flags.Func("allow-broker", "hosted mode: permitted Kafka host:port including advertised brokers (repeatable)", func(value string) error {
+		allowed = append(allowed, value)
+		return nil
+	})
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	emptyTarget := false
+	var secretSet bool
+	login.ClientSecret, secretSet = os.LookupEnv("KATUI_OIDC_CLIENT_SECRET")
+	deviceKey, keySet := os.LookupEnv("KATUI_DEVICE_KEY")
+	hosted := secretSet || keySet
+	emptyTarget, localFlag := false, false
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "b", "bootstrap-server", "profiles-file", "cluster":
 			emptyTarget = emptyTarget || strings.TrimSpace(f.Value.String()) == ""
+			localFlag = true
+		case "allowed-host", "client-config", "size-client-config", "payload-storage-mib":
+			localFlag = true
+		case "allow-broker":
+			hosted = true // Validated as a list by hostedConnector.
+		case "public-url", "oidc-issuer", "oidc-client-id", "oidc-role":
+			hosted = true
+			emptyTarget = emptyTarget || strings.TrimSpace(f.Value.String()) == ""
 		}
 	})
 	if flags.NArg() != 0 || emptyTarget || (seeds != "" && *profile != "") {
-		fmt.Fprintln(os.Stderr, "katui-web: use -b host:port or --cluster name (no positional arguments)")
+		fmt.Fprintln(os.Stderr, "katui-web: unexpected arguments, conflicting broker selections, or empty options. See --help.")
 		return 2
+	}
+	features := webui.Features{Produce: *allowProduce, Admin: *allowAdmin}
+	if hosted {
+		if keySet && deviceKey == "" {
+			fmt.Fprintln(os.Stderr, "katui-web: KATUI_DEVICE_KEY cannot be empty")
+			return 2
+		}
+		if localFlag || login.Issuer == "" || login.ClientID == "" || login.ClientSecret == "" || login.Origin == "" {
+			fmt.Fprintln(os.Stderr, "katui-web: hosted mode requires --public-url, --oidc-issuer, --oidc-client-id, KATUI_OIDC_CLIENT_SECRET and --allow-broker. Server profiles, --allowed-host and disk storage are disabled.")
+			return 2
+		}
+		connect, err := hostedConnector(allowed)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "katui-web:", err)
+			return 2
+		}
+		if err := webui.ServeHosted(ctx, *address, login, deviceKey, features, connect); err != nil {
+			log.Print("katui-web: ", err)
+			return 1
+		}
+		return 0
 	}
 	automatic := seeds == "" && *profile == "" && *clusterFile == ""
 	if automatic && (!webui.LocalAddress(*address) || len(hosts) != 0) {
@@ -210,7 +253,7 @@ func RunWeb(ctx context.Context, args []string) int {
 		}
 		connections = append(connections, connection)
 	}
-	features := webui.Features{Produce: *allowProduce, Admin: *allowAdmin, LocalProfiles: automatic}
+	features.OnDemand = automatic
 	if err := webui.Serve(ctx, *address, hosts, features, connections); err != nil {
 		log.Print("katui-web: ", err)
 		return 1

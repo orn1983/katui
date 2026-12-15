@@ -239,6 +239,10 @@ the Go process. For a local demo, start
 `go run ./internal/webdemo` in another terminal and use `-b 127.0.0.1:19092`.
 The demo includes a [Protobuf schema](internal/webdemo/shipment.proto).
 
+For multiple users, enable [OpenID Connect sign-in](docs/web-sign-in.md).
+Each user connects with their own Kafka credentials and can optionally save
+an encrypted profile in their browser. Local startup stays the same.
+
 **Topics** shows replica health, estimated retained messages, disk usage across
 replicas, incoming records per second and consumer assignments. **Last observed**
 is when Katui last saw an offset advance. **Consumer Groups** shows total lag,
@@ -252,7 +256,7 @@ lag. **Caught up** measures the percentage of that lag cleared since observation
 began. A negative value means the backlog grew. The ETA needs 60 seconds of
 samples and uses the net decline in lag, including new arrivals.
 
-Tabs on the same cluster share a sampler. While Topics is open, Katui batches
+Tabs sharing a connection use one sampler. While Topics is open, Katui batches
 offsets for all topics every 5 seconds and checks replica sizes every 30 seconds.
 Rates need two samples. Topic charts use up to 90 rate samples from the overview,
 including those collected before you opened the topic. The **Avg60/s** column
@@ -303,7 +307,7 @@ JSON, resolving the type independently for each side.
 
 - **Write access.** The web app starts read-only. Pass
   `--enable-produce` for reviewed sends or `--enable-admin` for admin writes.
-- **Connections.** Use `--profiles-file /path/to/connections.json --cluster NAME`
+- **Local connections.** Use `--profiles-file /path/to/connections.json --cluster NAME`
   to offer a separate set of profiles and choose which one opens first.
 - **Colors.** Use **Toggle color** in the inspector or press comma (`,`) with
   TUI shortcuts enabled. JSON and Protobuf use the same colors for each data
@@ -311,7 +315,7 @@ JSON, resolving the type independently for each side.
 - **Inspection.** The web app compares previews two at a time. Unsaved schemas
   last for the active connection. Use the terminal interface for full-payload
   comparison, saved CSV profiles, or inline Protobuf editing.
-  The web app retains up to 64 KiB per value in memory. Set
+  The web app retains up to 64 KiB per value in memory. In local mode, set
   `--payload-storage-mib` to share a temporary disk quota across sessions
   for larger values. The default of zero disables disk storage.
 

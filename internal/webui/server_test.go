@@ -355,7 +355,7 @@ func (f *clusterFixture) Monitor(context.Context, MonitorRequest) Observation {
 
 func TestLocalPickerOnlyConnectsSelectedProfileOnce(t *testing.T) {
 	var first, second atomic.Int32
-	h := clusterRoutes(t.Context(), Features{LocalProfiles: true}, []Cluster{
+	h := clusterRoutes(t.Context(), Features{OnDemand: true}, []Cluster{
 		{Name: "First", Backend: &fixture{}, Connect: func() error { first.Add(1); return nil }},
 		{Name: "Second", Backend: &fixture{}, Connect: func() error { second.Add(1); return nil }},
 	})

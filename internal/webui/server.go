@@ -66,9 +66,9 @@ type Backend interface {
 }
 
 type Features struct {
-	Produce       bool
-	Admin         bool
-	LocalProfiles bool
+	Produce  bool
+	Admin    bool
+	OnDemand bool // Connect on selection and suspend polling without viewers.
 }
 
 type server struct {
@@ -289,8 +289,12 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 func Serve(ctx context.Context, address string, hosts AllowedHosts, features Features, clusters []Cluster) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	return serveHTTP(ctx, address, hosts.protect(clusterRoutes(ctx, features, clusters)))
+}
+
+func serveHTTP(ctx context.Context, address string, handler http.Handler) error {
 	s := &http.Server{
-		Addr: address, Handler: hosts.protect(clusterRoutes(ctx, features, clusters)),
+		Addr: address, Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}

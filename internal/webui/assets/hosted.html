@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>katui · Connect to Kafka</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/themes.css">
+  <script defer src="/keys.js"></script>
+  <script type="module" src="/hosted.js"></script>
+</head>
+<body class="picker-page hosted-page">
+  <main class="pane">
+    <header class="pane-head">
+      <span class="brand">katui</span>
+      <span id="account" class="ellipsis"></span>
+      <button id="logout" type="button" hidden>Sign out</button>
+    </header>
+    <p id="session-status" role="status" class="muted">Checking your session…</p>
+    <section id="current-profile" class="profile-row" hidden>
+      <h1 id="current-name"></h1>
+      <button id="disconnect" type="button">Disconnect</button>
+      <button id="resume" type="button" class="primary-action">Resume</button>
+    </section>
+    <section id="saved" hidden>
+      <h2>Saved on this device</h2>
+      <div id="saved-profiles"></div>
+    </section>
+    <form id="connect-form" class="consume-form" autocomplete="off" method="post" hidden>
+      <div class="profile-row"><h1>Connect to Kafka</h1><span class="badge">TLS required</span></div>
+      <label>Connection name
+        <input type="text" id="profile-name" required maxlength="128" placeholder="Staging">
+      </label>
+      <label>Bootstrap brokers
+        <input type="text" id="brokers" required placeholder="kafka.example.org:9093" spellcheck="false" autocapitalize="none" aria-describedby="broker-hint">
+      </label>
+      <small id="broker-hint">Separate multiple host:port pairs with commas. Use brokers approved by your administrator.</small>
+      <label>Authentication
+        <select id="mechanism">
+          <option>SCRAM-SHA-512</option>
+          <option>SCRAM-SHA-256</option>
+          <option>PLAIN</option>
+          <option value="">Client certificate (mTLS)</option>
+        </select>
+      </label>
+      <div id="credentials" class="profile-fields">
+        <label>Kafka username <input id="username" type="text" required spellcheck="false" autocapitalize="none"></label>
+        <label>Kafka password <input id="password" type="password" required></label>
+      </div>
+      <details id="certificates">
+        <summary> TLS certificates <span id="cert-hint">· optional</span></summary>
+        <div class="profile-fields">
+          <label>Custom CA bundle (optional) <input id="ca" type="file"></label>
+          <label>Client certificate <input id="cert" type="file"></label>
+          <label>Private key <input id="key" type="file"></label>
+        </div>
+        <small>Use PEM files. If you provide a client certificate, include its matching private key.</small>
+      </details>
+      <label class="inline-control"><input type="checkbox" id="remember" disabled aria-describedby="storage-hint"> Save credentials on this device</label>
+      <small id="storage-hint">Leave unchecked for this session only. Save only on a private device.</small>
+      <div class="form-actions">
+        <span id="connect-status" role="status"></span>
+        <button id="connect-submit" class="primary-action" type="submit">Connect</button>
+      </div>
+    </form>
+  </main>
+</body>
+</html>

@@ -28,7 +28,7 @@ type profileLink struct {
 func clusterRoutes(ctx context.Context, features Features, clusters []Cluster) http.Handler {
 	mux := http.NewServeMux()
 	streams := make(chan struct{}, 16)
-	picker := features.LocalProfiles && len(clusters) > 1
+	picker := features.OnDemand && len(clusters) > 1
 	links := make([]profileLink, len(clusters))
 	for i, cluster := range clusters {
 		address := "/"

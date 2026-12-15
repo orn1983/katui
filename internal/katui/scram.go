@@ -46,7 +46,8 @@ func (b *broker) scramUsesTLS() bool {
 		return false
 	}
 	enabled, _ := b.client.OptValue(kgo.DialTLS).(bool)
-	return enabled
+	// A custom kgo.Dialer and kgo.DialTLS are mutually exclusive.
+	return enabled || b.hostedTLS != nil
 }
 
 func (b *broker) listSCRAMCredentials(ctx context.Context) ([]scramCredential, error) {

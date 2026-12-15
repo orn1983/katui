@@ -11,6 +11,8 @@ let schemaRemembered = false;
 // Store a snapshot of just the selected uploads, never credentials or records.
 // IndexedDB can store binary descriptor sets and imported files without base64.
 function schemaPreference(key, action, settings) {
+  // Identical connection and topic names may belong to different clusters.
+  if (hostedSession) key = [hostedSession.scope, ...key];
   return new Promise((resolve, reject) => {
     const open = indexedDB.open("katui", 1);
     open.onupgradeneeded = () => open.result.createObjectStore("protobuf");

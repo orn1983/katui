@@ -26,6 +26,7 @@ type options struct {
 
 	config     string
 	security   *securityConfig
+	hostedTLS  *hostedTLS
 	sizeConfig string
 	inspector  string
 

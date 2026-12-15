@@ -176,7 +176,7 @@ func TestManualRefreshIsSharedAndKeepsTheReader(t *testing.T) {
 }
 
 func TestLocalProfileStopsPollingBetweenVisits(t *testing.T) {
-	s := &server{features: Features{LocalProfiles: true}, watches: make(map[string]*watch), changed: make(chan struct{})}
+	s := &server{features: Features{OnDemand: true}, watches: make(map[string]*watch), changed: make(chan struct{})}
 	var last schedule
 	now := time.Now()
 	for range 2 {

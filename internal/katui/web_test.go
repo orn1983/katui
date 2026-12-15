@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -424,6 +426,42 @@ func TestWebRequiresExplicitTargetForNonLocalListeners(t *testing.T) {
 		if code := RunWeb(ctx, args); code != 2 {
 			t.Fatalf("expected usage error for %v, got %d", args, code)
 		}
+	}
+}
+
+func TestHostedStartupIsExclusiveAndFailsClosed(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("KATUI_OIDC_CLIENT_SECRET", "fixture-secret")
+	t.Setenv("KATUI_DEVICE_KEY", strings.Repeat("x", 32))
+	var discoveries atomic.Int32
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			discoveries.Add(1)
+		}
+		// Stop startup at discovery, before the listener opens.
+		http.Error(w, "provider unavailable", http.StatusServiceUnavailable)
+	}))
+	defer idp.Close()
+	args := []string{"--public-url", "http://localhost:8888", "--oidc-client-id", "katui", "--oidc-issuer", idp.URL,
+		"--allow-broker", "one:9093", "--allow-broker", "two:9093", "--oidc-role", "Katui.User"}
+	for _, local := range [][]string{
+		{"-b", "broker:9092"}, {"--client-config", "settings.json"}, {"--size-client-config", "size.json"},
+		{"--cluster", "local"}, {"--profiles-file", "profiles.json"}, {"--payload-storage-mib", "1"},
+		{"--allowed-host", "other.example.com"}, {"--allow-broker", "*"}, {"--oidc-role", ""},
+	} {
+		if code := RunWeb(t.Context(), slices.Concat(args, local)); code != 2 {
+			t.Fatalf("accepted %v: %d", local, code)
+		}
+	}
+	if RunWeb(t.Context(), nil) != 2 || RunWeb(t.Context(), args[:6]) != 2 || discoveries.Load() != 0 {
+		t.Fatal("incomplete or mixed settings were accepted")
+	}
+	if RunWeb(t.Context(), args) != 1 || discoveries.Load() != 1 {
+		t.Fatal("valid repeated broker flags must reach discovery and fail closed when the issuer is offline")
+	}
+	t.Setenv("KATUI_OIDC_CLIENT_SECRET", "")
+	if RunWeb(t.Context(), args) != 2 {
+		t.Fatal("empty OIDC secret accepted")
 	}
 }
 

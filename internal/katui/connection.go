@@ -197,6 +197,14 @@ func (o options) kafkaOptions(path string) ([]kgo.Opt, error) {
 		kgo.RequestTimeoutOverhead(o.timeout),
 	}
 	c := o.security
+	// All clients, including the reader's reconnects and short-lived producers,
+	// must use the same restricted dialer for a hosted session.
+	if o.hostedTLS != nil {
+		if path != "" || c == nil {
+			return nil, errors.New("hosted connections require in-memory connection settings")
+		}
+		return c.withSASL(append(opts, kgo.Dialer(o.hostedTLS.dial)), true)
+	}
 	if path != "" {
 		var err error
 		c, err = loadSecurityConfig(path)
@@ -214,13 +222,17 @@ func (o options) kafkaOptions(path string) ([]kgo.Opt, error) {
 	if t != nil {
 		opts = append(opts, kgo.DialTLSConfig(t))
 	}
+	return c.withSASL(opts, t != nil)
+}
+
+func (c *securityConfig) withSASL(opts []kgo.Opt, tlsEnabled bool) ([]kgo.Opt, error) {
 	switch strings.ToUpper(c.SASL.Mechanism) {
 	case "":
 		if c.SASL.Username != "" || c.SASL.Password != "" {
 			return nil, errors.New("specify a SASL mechanism")
 		}
 	case "PLAIN":
-		if t == nil {
+		if !tlsEnabled {
 			return nil, errors.New("SASL PLAIN requires TLS")
 		}
 		opts = append(opts, kgo.SASL(plain.Auth{User: c.SASL.Username, Pass: c.SASL.Password}.AsMechanism()))

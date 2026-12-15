@@ -258,7 +258,7 @@ func (s *server) watched(now time.Time, last *schedule) (MonitorRequest, bool) {
 		watches = nil
 	}
 	req := MonitorRequest{Idle: len(watches) == 0, Groups: make(map[string]bool)}
-	if req.Idle && s.features.LocalProfiles {
+	if req.Idle && s.features.OnDemand {
 		// Clear history once and take fresh samples as soon as a tab returns.
 		changed := !last.idle
 		*last = schedule{idle: true}

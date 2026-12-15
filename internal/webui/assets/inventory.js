@@ -55,7 +55,8 @@ async function loadProfileLinks() {
     const links = await response.json();
     const rows = document.createDocumentFragment();
     for (const link of links || []) {
-      if (link.url !== "/" && !/^\/clusters\/[0-9]+\/$/.test(link.url)) continue;
+      if (link.url !== "/" && !/^\/clusters\/[0-9]+\/$/.test(link.url) &&
+          !(link.active && link.url === location.pathname)) continue;
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.row = "";

@@ -118,6 +118,36 @@ th:first-child, .text-cell, .error-cell { text-align: left; }
 .picker-page .cluster-picker button:hover { background: var(--hover); }
 .picker-page .cluster-picker button:focus { background: var(--selected); color: var(--accent); }
 #picker-help { display: flex; justify-content: space-between; padding: .75rem 1rem; border-top: 1px solid var(--line); color: var(--muted); }
+.hosted-page { height: auto; }
+.hosted-page main.pane { width: min(38rem, 100%); min-width: 0; flex: none; }
+.hosted-page .pane-head { gap: .75rem; }
+.hosted-page #logout { white-space: nowrap; }
+#account { margin-left: auto; color: var(--muted); }
+#account-actions, .profile-row { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; min-width: 0; }
+#account-actions #account { max-width: 16ch; }
+#account-actions { justify-content: end; }
+#session-status:empty { display: none; }
+.hosted-page #saved, #current-profile { padding: 1rem; border-bottom: 1px solid var(--line); }
+#saved-profiles { display: grid; gap: .5rem; max-height: 11rem; overflow: auto; padding: 3px; margin: .45rem -3px 0; }
+.profile-row > :first-child { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.profile-row > [data-row]:hover { background: var(--selected); }
+#connect-form { padding: 1rem; gap: .8rem; grid-template-columns: minmax(0, 1fr); }
+.profile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); gap: .8rem; }
+#connect-form :is(input, label, details) { min-width: 0; }
+#connect-form input[type=file] { max-width: 100%; }
+#connect-form small { color: var(--muted); font-size: .8rem; margin-top: -.55rem; }
+#certificates { padding-block: .6rem; border-block: 1px solid var(--line); }
+#certificates summary { cursor: pointer; color: var(--accent); }
+#certificates .profile-fields { margin-block: .65rem; }
+#certificates label:first-child { grid-column: 1 / -1; }
+#connect-form .form-actions { align-items: center; }
+#connect-status { flex: 1 1 10rem; overflow-wrap: anywhere; color: var(--error); }
+#connect-form[inert] #connect-status { color: var(--accent); }
+.hosted-page .primary-action { background: var(--accent); color: var(--back); padding-inline: 1.3rem; font-weight: 600; }
+@media (min-width: 731px) and (max-height: 50rem) {
+  .hosted-page .pane-head, #connect-form { padding-block: .65rem; }
+  #connect-form { gap: .65rem; }
+}
 .masthead > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .header-actions { flex: 0 0 auto; max-width: min(100%, 25rem); }
 .inventory tbody button[data-row] { background: transparent; border-color: transparent; text-align: left; }

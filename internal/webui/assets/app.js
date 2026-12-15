@@ -12,6 +12,7 @@ let catalog = [];
 let selectedTopic = "";
 let topic = "";
 let stream;
+let hostedSession;
 function showWorkspace(name, consumerTopic = "") {
   if (name === "groups" && groupTopic !== consumerTopic) {
     groupTopic = consumerTopic;
@@ -120,6 +121,7 @@ function connect() {
   };
   source.onerror = () => {
     if (stream !== source) return;
+    hostedSession?.checkSession();
     $("connection").textContent = source.readyState === EventSource.CLOSED ? "Disconnected" : "Reconnecting…";
     $("reconnect").hidden = source.readyState !== EventSource.CLOSED;
     resetStreamSchema();
@@ -166,4 +168,16 @@ initRateCharts();
 initKeyboard();
 drawTopics();
 drawGroups();
-connect();
+if (location.pathname.startsWith("/workspace/")) {
+  import("/hosted.js").then(module => module.startWorkspace()).then(current => {
+    if (!current) return;
+    hostedSession = current;
+    connect();
+  }).catch(() => {
+    $("connection").textContent = "Could not verify session";
+    $("reconnect").hidden = false;
+    $("reconnect").onclick = () => location.replace("/");
+  });
+} else {
+  connect();
+}

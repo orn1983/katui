@@ -1,0 +1,282 @@
+// Hosted mode starts with an authenticated browser session and no Kafka client.
+// Keep the session binding and the profile secret in this module, never in a URL.
+const el = id => document.getElementById(id);
+const encoder = new TextEncoder();
+const form = el("connect-form");
+const updates = typeof BroadcastChannel === "function" ? new BroadcastChannel("katui-session") : null;
+let login;
+let leaving = false;
+
+function leave(path) {
+  // SSE closure and a cross-tab invalidation can arrive together. Replacing
+  // the page a second time can cancel the first navigation mid-flight.
+  if (leaving) return;
+  leaving = true;
+  document.body.hidden = true;
+  form?.reset();
+  location.replace(path);
+}
+
+async function request(path, data) {
+  const options = {redirect: "error", cache: "no-store"};
+  if (data) {
+    options.method = "POST";
+    options.headers = {"Content-Type": "application/json", "X-Katui-Session": login.session};
+    options.body = JSON.stringify(data);
+  }
+  const response = await fetch(path, options);
+  if (response.status === 401) {
+    leave("/signed-out");
+    throw new Error("Session expired.");
+  }
+  if (response.status === 409 && data) await checkSession();
+  if (!response.ok) throw new Error((await response.text()).trim() || "Request failed.");
+  if (response.status !== 204) return response.json();
+}
+
+function workspaceURL(url) {
+  if (!/^\/workspace\/[A-Za-z0-9_-]+\/$/.test(url)) throw new Error("Invalid workspace address.");
+  return url;
+}
+
+async function checkSession() {
+  if (leaving) return;
+  const previous = login.connection?.url;
+  try {
+    const current = await request("/session");
+    if (login.session !== current.session || (previous === login.connection?.url && previous !== current.connection?.url)) leave("/");
+  } catch {
+    // Let the event stream retry a transient network failure.
+  }
+}
+
+async function startSession() {
+  login = await request("/session");
+  if (!form && login.connection?.url !== location.pathname) {
+    leave("/");
+    return;
+  }
+  el("account").textContent = el("account").title = login.name;
+  for (const id of ["disconnect", "logout"]) {
+    const button = el(id);
+    button.hidden = id === "disconnect" && !login.connection;
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        await request("/" + id, id === "disconnect" ? {url: login.connection.url} : {});
+        updates?.postMessage(null);
+        leave(id === "logout" ? "/signed-out" : "/");
+      } catch (error) {
+        el("session-status").textContent = error.message;
+        button.disabled = false;
+      }
+    };
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) checkSession();
+  });
+  // Another tab may have changed accounts, disconnected, or signed out.
+  // Broadcast only an invalidation. Recheck ownership against the server.
+  if (updates) {
+    updates.onmessage = checkSession;
+    updates.postMessage(null);
+  }
+  // A restored page must never expose a previous user's records or form.
+  window.addEventListener("pagehide", () => {
+    leaving = true;
+    updates?.close();
+    document.body.hidden = true;
+    form?.reset();
+  });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) location.reload();
+  });
+  // The server owns the deadline. Local wall clocks may differ.
+  setTimeout(() => leave("/signed-out"), login.expiresInMS);
+  return true;
+}
+
+export async function startWorkspace() {
+  const current = await startSession();
+  if (!current) return;
+  el("account-actions").hidden = false;
+  return {scope: login.connection.schemaScope, checkSession};
+}
+
+// Separate saved profiles by account. The non-exportable device key alone
+// cannot decrypt a profile. The second input is returned only during sign-in
+// for this account. Store only a digest of it as the lookup namespace.
+function profileStore() {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("katui-connections", 1);
+    open.onerror = () => reject(open.error);
+    open.onupgradeneeded = () => {
+      open.result.createObjectStore("profiles", {keyPath: ["scope", "id"]}).createIndex("scope", "scope");
+    };
+    open.onsuccess = () => {
+      const db = open.result;
+      db.onversionchange = () => db.close();
+      window.addEventListener("pagehide", () => db.close());
+      resolve((mode, action) => new Promise((done, fail) => {
+        const tx = db.transaction("profiles", mode);
+        const result = action(tx.objectStore("profiles"));
+        tx.onabort = () => fail(tx.error);
+        tx.oncomplete = () => done(result.result);
+      }));
+    };
+  });
+}
+
+async function profileKey({key, id}) {
+  return crypto.subtle.deriveKey({
+    name: "HKDF", hash: "SHA-256", salt: encoder.encode(login.user), info: encoder.encode("katui-profile/" + id)
+  }, key, {name: "AES-GCM", length: 256}, false, ["encrypt", "decrypt"]);
+}
+
+async function saveProfile(data, scope, store) {
+  const key = await crypto.subtle.importKey("raw", crypto.getRandomValues(new Uint8Array(32)), "HKDF", false, ["deriveKey"]);
+  const entry = {scope, id: crypto.randomUUID(), key, iv: crypto.getRandomValues(new Uint8Array(12))};
+  entry.ciphertext = await crypto.subtle.encrypt({name: "AES-GCM", iv: entry.iv},
+    await profileKey(entry), encoder.encode(JSON.stringify(data)));
+  await store("readwrite", profiles => profiles.add(entry));
+}
+
+async function readProfile(entry) {
+  const bytes = await crypto.subtle.decrypt({name: "AES-GCM", iv: entry.iv}, await profileKey(entry), entry.ciphertext);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+function connectionFields() {
+  const sasl = !!el("mechanism").value;
+  el("credentials").hidden = !sasl;
+  el("username").disabled = el("password").disabled = !sasl;
+  el("cert-hint").textContent = sasl ? "· optional" : "· required";
+  if (!sasl) el("certificates").open = true;
+}
+
+async function formData() {
+  const mechanism = el("mechanism").value;
+  const data = {
+    name: el("profile-name").value.trim(), brokers: el("brokers").value.trim(), mechanism,
+    username: mechanism ? el("username").value : "", password: mechanism ? el("password").value : "",
+  };
+  if (!mechanism || el("cert").files.length || el("key").files.length) {
+    if (!el("cert").files.length || !el("key").files.length) {
+      el("certificates").open = true;
+      throw new Error("Choose both a client certificate and a private key.");
+    }
+  }
+  for (const name of ["ca", "cert", "key"]) {
+    const file = el(name).files[0];
+    if (file && (!file.size || file.size > 1024 * 1024)) throw new Error("Use nonempty PEM files totaling less than 1 MiB.");
+    data[name] = file ? await file.text() : "";
+  }
+  return data;
+}
+
+function showCurrent({name, url}) {
+  form.hidden = el("saved").hidden = true;
+  el("current-profile").hidden = el("disconnect").hidden = false;
+  el("current-name").textContent = name;
+  el("resume").onclick = () => leave(workspaceURL(url));
+}
+
+async function connect(load, save) {
+  if (form.inert) return;
+  const status = el("connect-status");
+  form.inert = el("saved").inert = true;
+  status.textContent = "Connecting…";
+  try {
+    const data = await load();
+    const {url} = await request("/connect", data);
+    login.connection = {name: data.name, url};
+    if (save) {
+      try {
+        await save(data);
+      } catch {
+        form.reset();
+        showCurrent(login.connection);
+        updates?.postMessage(null);
+        el("session-status").textContent = "Connected, but this browser could not save the profile.";
+        return;
+      }
+    }
+    // Starting the workspace notifies any other open tabs after saving.
+    leave(workspaceURL(url));
+  } catch (error) {
+    status.textContent = error.message;
+    status.scrollIntoView({block: "nearest"});
+  } finally {
+    form.inert = el("saved").inert = false;
+  }
+}
+
+async function savedProfiles(scope, store) {
+  const rows = el("saved-profiles");
+  for (const entry of await store("readonly", profiles => profiles.index("scope").getAll(scope))) {
+    const row = document.createElement("div");
+    row.className = "profile-row";
+    const open = document.createElement("button");
+    const forget = document.createElement("button");
+    const index = [scope, entry.id];
+    try {
+      const {name, brokers, username} = await readProfile(entry);
+      open.textContent = [name, brokers, username || "mTLS"].join(" · ");
+      open.setAttribute("aria-label", "Connect to " + open.textContent);
+      open.dataset.row = "";
+      open.onclick = () => connect(async () => {
+        const current = await store("readonly", profiles => profiles.get(index));
+        if (!current) throw new Error("This profile has been removed. Reload to refresh the list.");
+        return readProfile(current);
+      });
+    } catch {
+      open.textContent = "Unable to unlock this profile";
+      open.disabled = true;
+    }
+    forget.textContent = "Forget";
+    forget.setAttribute("aria-label", "Forget " + open.textContent);
+    forget.onclick = async () => {
+      if (!confirm("Remove " + open.textContent + " from this browser?")) return;
+      try {
+        await store("readwrite", profiles => profiles.delete(index));
+        row.remove();
+        el("saved").hidden = !rows.childElementCount;
+      } catch {
+        el("session-status").textContent = "Could not remove this profile from browser storage.";
+      }
+    };
+    row.append(open, forget);
+    rows.append(row);
+  }
+  el("saved").hidden = !rows.childElementCount;
+}
+
+async function startPicker() {
+  const preferences = displayPreferences();
+  document.documentElement.dataset.theme = preferences.theme;
+  if (!await startSession()) return;
+  el("session-status").textContent = "";
+  if (login.connection) return showCurrent(login.connection);
+  let store;
+  let scope;
+  form.onsubmit = event => {
+    event.preventDefault();
+    connect(formData, el("remember").checked ? data => saveProfile(data, scope, store) : null);
+  };
+  el("mechanism").onchange = connectionFields;
+  connectionFields();
+  form.hidden = false;
+  try {
+    const hash = await crypto.subtle.digest("SHA-256", encoder.encode(login.user));
+    scope = btoa(String.fromCharCode(...new Uint8Array(hash)));
+    store = await profileStore();
+    await savedProfiles(scope, store);
+    el("remember").disabled = false;
+  } catch {
+    el("storage-hint").textContent = "Device storage unavailable. Credentials will last for this session only.";
+  }
+}
+
+if (form) startPicker().catch(() => {
+  el("session-status").textContent = "Could not open your session. Reload to try again.";
+});

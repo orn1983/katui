@@ -29,6 +29,12 @@
         <select id="theme"><option value="midnight">Midnight</option><option value="daylight">Daylight</option><option value="amber">Amber</option><option value="tui">katui</option></select>
       </label>
       <label class="theme-picker"><input id="tui-shortcuts" type="checkbox" checked> TUI shortcuts</label>
+      <div id="account-actions" hidden>
+        <span id="account" class="ellipsis"></span>
+        <button id="disconnect" type="button">Disconnect</button>
+        <button id="logout" type="button">Sign out</button>
+        <span id="session-status" role="status" class="critical"></span>
+      </div>
     </div>
   </header>
   <div class="workspaces" role="tablist" aria-label="Kafka workspaces">

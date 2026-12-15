@@ -1,0 +1,394 @@
+package webui
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/orn1983/katui/internal/sampling"
+)
+
+// Connection is deliberately separate from a local profile. No filenames,
+// environment variables, TLS bypasses or server-side credentials are accepted.
+type Connection struct {
+	Name      string `json:"name"`
+	Brokers   string `json:"brokers"`
+	Mechanism string `json:"mechanism"`
+	Username  string `json:"username"`
+	Password  string `json:"password"`
+	CA        string `json:"ca"`
+	Cert      string `json:"cert"`
+	Key       string `json:"key"`
+}
+
+// Connector checks the credentials using the request context. Errors must be
+// safe for the user. The authenticated client lives until Close is called.
+type Connector func(context.Context, Connection) (*KafkaSession, error)
+
+type KafkaSession struct {
+	Backend
+	Cluster string // Broker-reported cluster ID or normalized bootstrap addresses.
+	Close   func()
+}
+
+type hostedApp struct {
+	ctx       context.Context
+	login     *oidcLogin
+	origin    string
+	deviceKey []byte
+	cookie    http.Cookie
+	features  Features
+	connect   Connector
+	mu        sync.Mutex
+	sessions  map[string]*browserSession
+}
+
+// The cookie identifies a login. Each tab still has its own watch within that
+// login's workspace. Neither a tab ID nor a workspace URL grants access.
+type browserSession struct {
+	ctx      context.Context
+	cancel   context.CancelFunc
+	token    string
+	identity loginIdentity
+	mu       sync.Mutex
+	pending  context.CancelFunc
+	active   *workspace
+}
+
+type workspace struct {
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	SchemaScope string `json:"schemaScope"`
+	ctx         context.Context
+	cancel      context.CancelFunc
+	handler     http.Handler
+}
+
+func ServeHosted(ctx context.Context, address string, cfg OIDCConfig, deviceKey string, features Features, connect Connector) error {
+	if !LocalAddress(address) && !strings.HasPrefix(cfg.Origin, "https://") {
+		return errors.New("public URL must use HTTPS for a non-loopback listener")
+	}
+	if deviceKey != "" && len(deviceKey) < 32 {
+		return errors.New("KATUI_DEVICE_KEY must contain at least 32 bytes")
+	}
+	if deviceKey == "" {
+		deviceKey = cfg.ClientSecret
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	login, err := newOIDC(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	app := newHostedApp(ctx, login, cfg.Origin, deviceKey, features, connect)
+	return serveHTTP(ctx, address, app.routes())
+}
+
+func newHostedApp(ctx context.Context, login *oidcLogin, origin, deviceKey string, features Features, connect Connector) *hostedApp {
+	cookie := http.Cookie{Name: "__Host-katui", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	if strings.HasPrefix(origin, "http://") {
+		cookie.Name, cookie.Secure = "katui-local", false
+	}
+	// As with local profiles, suspend polling when the last tab goes away.
+	features.OnDemand = true
+	return &hostedApp{
+		ctx: ctx, login: login, origin: origin, deviceKey: []byte(deviceKey), cookie: cookie,
+		features: features, connect: connect, sessions: make(map[string]*browserSession),
+	}
+}
+
+func (a *hostedApp) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /oidc/callback", a.callback)
+	mux.HandleFunc("GET /signed-out", func(w http.ResponseWriter, r *http.Request) {
+		if a.lookup(r) != nil {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		loginPage(w, http.StatusOK, "Signed out of Katui")
+	})
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if a.lookup(r) == nil {
+			a.login.start(w, r)
+			return
+		}
+		http.ServeFileFS(w, r, assets, "assets/hosted.html")
+	})
+	files := staticFiles()
+	for _, file := range []string{"style.css", "themes.css", "keys.js", "hosted.js"} {
+		mux.Handle("GET /"+file, files)
+	}
+	mux.HandleFunc("GET /session", a.authenticated(a.describe))
+	mux.HandleFunc("POST /connect", a.authenticated(a.open))
+	mux.HandleFunc("POST /disconnect", a.authenticated(a.disconnect))
+	mux.HandleFunc("POST /logout", a.authenticated(a.logout))
+	mux.HandleFunc("/workspace/", a.authenticated(a.workspace))
+
+	origin, _ := url.Parse(a.origin) // Validated by newOIDC.
+	return withHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Only probes may use the pod IP. Do not infer the public origin from
+		// proxy headers or redirect callbacks based on incoming Host values.
+		if r.Method == http.MethodGet && (r.URL.Path == "/healthz" || r.URL.Path == "/readyz") {
+			fmt.Fprintln(w, "ok")
+			return
+		}
+		if !strings.EqualFold(r.Host, origin.Host) {
+			http.Error(w, "unrecognized HTTP host", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") != a.origin {
+			http.Error(w, "use the configured origin", http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
+}
+
+func (a *hostedApp) lookup(r *http.Request) *browserSession {
+	cookies := r.CookiesNamed(a.cookie.Name)
+	if len(cookies) != 1 {
+		return nil
+	}
+	a.mu.Lock()
+	s := a.sessions[cookies[0].Value]
+	a.mu.Unlock()
+	if s == nil || s.ctx.Err() != nil || !time.Now().Before(s.identity.Expires) {
+		return nil
+	}
+	return s
+}
+
+func (a *hostedApp) callback(w http.ResponseWriter, r *http.Request) {
+	id, err := a.login.callback(w, r)
+	if errors.Is(err, errOIDCRole) {
+		loginPage(w, http.StatusForbidden, "Your account lacks the required Katui application role.")
+		return
+	}
+	if err != nil {
+		loginPage(w, http.StatusUnauthorized, "Sign-in failed or expired.")
+		return
+	}
+	a.begin(w, r, id)
+}
+
+func loginPage(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	fmt.Fprintf(w, `<!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Katui · Sign in</title><link rel="stylesheet" href="/style.css">
+<body class="picker-page hosted-page"><main class="pane"><header class="pane-head"><span class="brand">katui</span></header>
+<section class="topic-header"><h1>%s</h1><form action="/"><button class="primary-action">Sign in again</button></form></section></main></body></html>`, html.EscapeString(message))
+}
+
+func (a *hostedApp) begin(w http.ResponseWriter, r *http.Request, id loginIdentity) {
+	if previous := a.lookup(r); previous != nil {
+		previous.cancel()
+	}
+	// Keep a stable, account-specific secret out of browser storage. This
+	// binds the device's non-exportable key to the authenticated account.
+	mac := hmac.New(sha256.New, a.deviceKey)
+	fmt.Fprint(mac, "katui/device/v1/", id.User)
+	id.User = base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	if limit := time.Now().Add(8 * time.Hour); id.Expires.After(limit) {
+		id.Expires = limit
+	}
+	cookie := a.cookie
+	cookie.Value = rand.Text()
+	ctx, cancel := context.WithDeadline(a.ctx, id.Expires)
+	s := &browserSession{ctx: ctx, cancel: cancel, token: rand.Text(), identity: id}
+	a.mu.Lock()
+	if len(a.sessions) >= 128 {
+		a.mu.Unlock()
+		cancel()
+		http.Error(w, "Too many active sessions. Try again later.", http.StatusServiceUnavailable)
+		return
+	}
+	a.sessions[cookie.Value] = s
+	a.mu.Unlock()
+	context.AfterFunc(ctx, func() {
+		a.mu.Lock()
+		delete(a.sessions, cookie.Value)
+		a.mu.Unlock()
+	})
+	http.SetCookie(w, &cookie)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (a *hostedApp) authenticated(next func(http.ResponseWriter, *http.Request, *browserSession)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s := a.lookup(r)
+		if s == nil {
+			if r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Dest") == "document" {
+				http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
+				return
+			}
+			http.Error(w, "Session expired. Sign in again.", http.StatusUnauthorized)
+			return
+		}
+		// A stale connection form must never submit one user's credentials
+		// into another user's login after a cookie change in a different tab.
+		if r.Method == http.MethodPost && !strings.HasPrefix(r.URL.Path, "/workspace/") {
+			if r.Header.Get("X-Katui-Session") != s.token {
+				http.Error(w, "Session changed. Reload Katui.", http.StatusUnauthorized)
+				return
+			}
+			if kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); kind != "application/json" {
+				http.Error(w, "Expected JSON.", http.StatusUnsupportedMediaType)
+				return
+			}
+		}
+		next(w, r, s)
+	}
+}
+
+func (a *hostedApp) describe(w http.ResponseWriter, _ *http.Request, s *browserSession) {
+	s.mu.Lock()
+	active := s.active
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		User        string     `json:"user"`
+		Name        string     `json:"name"`
+		Session     string     `json:"session"`
+		ExpiresInMS int64      `json:"expiresInMS"`
+		Connection  *workspace `json:"connection,omitempty"`
+	}{s.identity.User, s.identity.Name, s.token, time.Until(s.identity.Expires).Milliseconds(), active})
+}
+
+func (a *hostedApp) logout(w http.ResponseWriter, _ *http.Request, s *browserSession) {
+	s.cancel()
+	clear := a.cookie
+	clear.MaxAge = -1
+	http.SetCookie(w, &clear)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *hostedApp) disconnect(w http.ResponseWriter, r *http.Request, s *browserSession) {
+	var target struct {
+		URL string `json:"url"`
+	}
+	if !decodeCommand(w, r, &target, 512) {
+		return
+	}
+	s.mu.Lock()
+	if s.active != nil {
+		if target.URL != s.active.URL {
+			s.mu.Unlock()
+			http.Error(w, "The connection changed in another tab. Reload Katui.", http.StatusConflict)
+			return
+		}
+		s.active.cancel()
+		s.active = nil
+	} else if s.pending != nil && target.URL == "" {
+		s.pending()
+	}
+	s.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Bind a request (including a long-lived event stream) to both the browser
+// connection and the authenticated workspace's lifetime.
+func until(r *http.Request, lifetime context.Context) (*http.Request, func()) {
+	ctx, cancel := context.WithCancel(r.Context())
+	stop := context.AfterFunc(lifetime, cancel)
+	if lifetime.Err() != nil {
+		cancel()
+	}
+	return r.WithContext(ctx), func() { stop(); cancel() }
+}
+
+func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSession) {
+	var cfg Connection
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&cfg) != nil || decoder.Decode(new(any)) != io.EOF {
+		http.Error(w, "Invalid connection. Use at most 1 MiB including PEM files.", http.StatusBadRequest)
+		return
+	}
+	cfg.Name = strings.TrimSpace(cfg.Name)
+	if cfg.Name == "" || len(cfg.Name) > 128 || strings.IndexFunc(cfg.Name, unicode.IsControl) >= 0 {
+		http.Error(w, "Choose a connection name of 1–128 bytes.", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	if s.pending != nil || s.active != nil {
+		s.mu.Unlock()
+		http.Error(w, "A connection is already open or connecting. Disconnect it first.", http.StatusConflict)
+		return
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.pending = cancel
+	s.mu.Unlock()
+
+	r, done := until(r, ctx)
+	defer done()
+	var client *KafkaSession
+	var err error
+	if r.Context().Err() == nil {
+		client, err = a.connect(r.Context(), cfg)
+	}
+	s.mu.Lock()
+	s.pending = nil
+	if ctx.Err() != nil || r.Context().Err() != nil {
+		s.mu.Unlock()
+		cancel()
+		if client != nil {
+			client.Close()
+		}
+		http.Error(w, "Connection cancelled.", http.StatusUnauthorized)
+		return
+	}
+	if err != nil {
+		s.mu.Unlock()
+		cancel()
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	context.AfterFunc(ctx, client.Close)
+	path := "/workspace/" + rand.Text() + "/"
+	server := newServer(ctx, client.Backend, sampling.Interval, a.features)
+	server.profileName = cfg.Name
+	server.profiles = []profileLink{{Name: cfg.Name, URL: path, Active: true}}
+	// Display names are user-supplied. Scope saved schema lookups to the
+	// actual cluster without persisting its ID or broker list in IndexedDB.
+	scope := sha256.Sum256([]byte(s.identity.User + "/" + client.Cluster))
+	active := &workspace{
+		Name: cfg.Name, URL: path, SchemaScope: base64.RawURLEncoding.EncodeToString(scope[:]),
+		ctx: ctx, cancel: cancel, handler: http.StripPrefix(strings.TrimSuffix(path, "/"), server.routes()),
+	}
+	s.active = active
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(active)
+}
+
+func (a *hostedApp) workspace(w http.ResponseWriter, r *http.Request, s *browserSession) {
+	s.mu.Lock()
+	active := s.active
+	s.mu.Unlock()
+	if active == nil || !strings.HasPrefix(r.URL.Path, active.URL) {
+		if r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Dest") == "document" {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		http.Error(w, "Connection closed. Return to Katui to connect.", http.StatusUnauthorized)
+		return
+	}
+	r, done := until(r, active.ctx)
+	defer done()
+	active.handler.ServeHTTP(w, r)
+}

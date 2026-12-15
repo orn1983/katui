@@ -152,18 +152,20 @@ button[data-row]:focus-visible { outline-offset: -2px; }
 .topic-split .fresh { color: var(--success); }
 .positive-lag { color: var(--warning); font-weight: 700; }
 .healthy { color: var(--success); }
-#topics button:hover, #groups button:hover, #records button:hover { background: var(--hover); }
-#topics button[aria-current="true"], #groups button[aria-current="true"], #records button[aria-current="true"] { background: var(--selected); }
+#topics button:hover, #groups button:hover,
+#records > div:hover, #records > div:has(> input:checked) { background: var(--hover); }
+#topics button[aria-current="true"], #groups button[aria-current="true"],
+#records > div:has(> button[aria-current="true"]) { background: var(--selected); }
 .records .pane-head, .comparison-controls { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .records .pane-head { justify-content: flex-start; }
 #record-count { margin-right: auto; }
 .records .pane-head button { padding: .14rem .35rem; }
 #records > div { display: flex; align-items: center; }
 #records input { margin: 0 0 0 .55rem; width: 1rem; height: 1rem; accent-color: var(--accent); }
-#records input:checked + button:not([aria-current]):not(:focus) { color: var(--success); background: var(--hover); }
+#records input:checked + button:not([aria-current]):not(:focus) { color: var(--success); }
 .record-labels, #records button { display: grid; grid-template-columns: 4ch minmax(4rem, 1fr) minmax(0, 1.35fr) minmax(3rem, auto); gap: .5rem; padding: .4rem .8rem; font: .83rem/1.5 ui-monospace, monospace; }
 .record-labels { padding-left: 2.35rem; }
-#records button { flex: 1; min-width: 0; }
+#records button { flex: 1; min-width: 0; color: inherit; font-weight: inherit; }
 .topic-labels, .group-labels, .record-labels { color: var(--muted); border-bottom: 1px solid var(--line); }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .muted { color: var(--muted); margin: .65rem .8rem; }

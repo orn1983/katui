@@ -88,13 +88,14 @@
 [data-theme="tui"] :is(.topic-labels, .group-labels) span { font: inherit; }
 [data-theme="tui"] #topics button:has(:nth-child(3).degraded) { color: var(--warning); }
 [data-theme="tui"] #topics button:has(:nth-child(3).critical) { color: var(--error); }
-[data-theme="tui"] :is(#topics, #groups, #records, .cluster-picker) button[aria-current="true"],
-[data-theme="tui"] :is(#topics, #groups, #records, .cluster-picker) button:focus,
+[data-theme="tui"] :is(#topics, #groups, .cluster-picker) button:is([aria-current="true"], :focus),
+[data-theme="tui"] #records > div:has(> button:is([aria-current="true"], :focus)),
 [data-theme="tui"] #consume-partitions label:focus-within {
   background: var(--accent); color: black; font-weight: bold;
 }
 [data-theme="tui"] :is(#topics, #groups, #records, .cluster-picker) button:is([aria-current="true"], :focus) span { color: inherit; }
-[data-theme="tui"] :is(#topics, #groups, #records):focus-within button[aria-current="true"]:not(:focus) {
+[data-theme="tui"] :is(#topics, #groups):focus-within button[aria-current="true"]:not(:focus),
+[data-theme="tui"] #records:focus-within > div:has(> button[aria-current="true"]:not(:focus)) {
   background: var(--selected); color: white;
 }
 [data-theme="tui"] button[data-row]:focus-visible { outline: 1px solid black; }

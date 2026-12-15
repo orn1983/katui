@@ -75,7 +75,7 @@ func (p *payloadPane) copyValue() {
 		p.notice("Select a record first")
 		return
 	}
-	records := append([]*storedRecord(nil), p.records...)
+	records := append([]*storedRecord(nil), p.actionRecords()...)
 	p.u.clipboardRequest++
 	request := p.u.clipboardRequest
 	release := p.u.holdPayloads(records)
@@ -152,11 +152,15 @@ func (p *payloadPane) copyView() {
 		p.notice("Payload is still being prepared")
 		return
 	}
+	viewer, result := p.viewer, p.result
+	if p.pair != nil && p.pair.rightActive {
+		viewer, result = p.pair.right, p.pair.result
+	}
 	if p.metadataTab {
-		go p.sendClipboard(p.viewer.doc.text)
+		go p.sendClipboard(viewer.doc.text)
 		return
 	}
-	p.copyRendered(p.result)
+	p.copyRendered(result)
 }
 
 func (p *payloadPane) copyRendered(result payloadResult) {
@@ -217,7 +221,7 @@ func (p *payloadPane) exportValue() {
 		p.notice("Select a record first")
 		return
 	}
-	records := append([]*storedRecord(nil), p.records...)
+	records := append([]*storedRecord(nil), p.actionRecords()...)
 	release := p.u.holdPayloads(records)
 	form := tview.NewForm().SetItemPadding(0)
 	var choice *tview.DropDown

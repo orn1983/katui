@@ -406,6 +406,23 @@ func (u *ui) payloadDialog(full bool, records []*storedRecord, mode string) *pay
 			return true
 		}
 		key := shortcutRune(ev)
+		if p.pair != nil {
+			switch key {
+			case 'p':
+				p.movePair(-1)
+				return true
+			case 'n':
+				p.movePair(1)
+				return true
+			case 'i':
+				if p.pair.rightActive {
+					u.app.SetFocus(p.viewer)
+				} else {
+					u.app.SetFocus(p.pair.right)
+				}
+				return true
+			}
+		}
 		switch key {
 		case 'N':
 			if full {

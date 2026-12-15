@@ -25,6 +25,7 @@ type payloadPane struct {
 	dialog                                   *dialog
 	metadata, navigation, status             *tview.TextView
 	viewer, nodeView                         *payloadText
+	pair                                     *recordPair
 	document                                 payloadDocument
 	expanded                                 bool
 	mode, loadButton                         *tview.Button
@@ -111,6 +112,9 @@ func (u *ui) newPayloadPane(full, comparison bool, records []*storedRecord) *pay
 	}
 	if comparison {
 		p.modeName = textMode(p.modeName)
+		if len(records) > 1 {
+			p.initPair()
+		}
 	}
 	p.rebuild()
 	return p
@@ -185,6 +189,8 @@ func (p *payloadPane) updateNavigation() {
 	viewHint := ""
 	if p.viewer.HasFocus() {
 		mode = p.viewer.mode
+	} else if p.pair != nil && p.pair.right.HasFocus() {
+		mode = p.pair.right.mode
 	} else if p.nodeView.HasFocus() {
 		mode = p.nodeView.mode
 		viewHint = "[::b]Node preview[-:-:-] · "
@@ -217,6 +223,9 @@ func (p *payloadPane) toggleJSONColors() {
 func (p *payloadPane) applyJSONColors() {
 	off := p.u.jsonColorsOff
 	p.viewer.jsonColorsOff, p.nodeView.jsonColorsOff = off, off
+	if p.pair != nil {
+		p.pair.right.jsonColorsOff = off
+	}
 	if root := p.tree.GetRoot(); root != nil {
 		root.Walk(func(w, _ *tview.TreeNode) bool {
 			w.SetColor(w.GetReference().(*payloadNode).treeColor(off))
@@ -227,8 +236,13 @@ func (p *payloadPane) applyJSONColors() {
 }
 
 func (p *payloadPane) sizeViewerFooter(frame *tview.Flex, notice *tview.TextView) {
+	lastWidth := -1
 	frame.SetDrawFunc(func(_ tcell.Screen, _, _, _, _ int) (int, int, int, int) {
 		x, y, width, height := frame.GetInnerRect()
+		if p.comparison && width != lastWidth {
+			p.dialog.wrapComparisonButtons(width)
+			lastWidth = width
+		}
 		maxFooterRows := height / 2
 		if notice == nil {
 			// Leave room for the split inspector's metadata, format, status and payload.
@@ -294,7 +308,12 @@ func (p *payloadPane) rebuild() {
 	if p.full {
 		p.root.AddItem(p.search, 1, 0, false)
 	}
-	p.root.AddItem(p.status, 1, 0, false).AddItem(p.content, 0, 1, true)
+	if p.pair != nil {
+		p.root.AddItem(p.pair.toolbar, 1, 0, false)
+	} else {
+		p.root.AddItem(p.status, 1, 0, false)
+	}
+	p.root.AddItem(p.content, 0, 1, true)
 	if !p.full && !p.comparison {
 		p.root.AddItem(p.navigation, 2, 0, false)
 	}
@@ -309,7 +328,9 @@ func (p *payloadPane) showingTree() bool {
 
 func (p *payloadPane) layout() {
 	p.content.Clear()
-	if !p.showingTree() {
+	if p.pair != nil {
+		p.content.AddItem(p.viewer, 0, 1, true).AddItem(p.pair.right, 0, 1, false)
+	} else if !p.showingTree() {
 		p.content.AddItem(p.viewer, 0, 1, true)
 	} else {
 		p.content.AddItem(p.tree, 0, 2, true).AddItem(p.nodeView, 0, 1, false)
@@ -317,6 +338,16 @@ func (p *payloadPane) layout() {
 }
 func (p *payloadPane) focusables() []tview.Primitive {
 	controls := []tview.Primitive{p.viewer}
+	if p.pair != nil {
+		controls = append(controls, p.pair.right)
+		if p.pair.prev != nil {
+			for _, button := range []*tview.Button{p.pair.prev, p.pair.next} {
+				if !button.IsDisabled() {
+					controls = append(controls, button)
+				}
+			}
+		}
+	}
 	if p.showingTree() {
 		controls = []tview.Primitive{p.tree, p.nodeView}
 	}
@@ -359,6 +390,8 @@ func (p *payloadPane) focusViewer() {
 	p.root.SetBorderColor(p.u.accent)
 	if p.showingTree() {
 		p.u.app.SetFocus(p.tree)
+	} else if p.pair != nil && p.pair.rightActive {
+		p.u.app.SetFocus(p.pair.right)
 	} else {
 		p.u.app.SetFocus(p.viewer)
 	}
@@ -528,6 +561,12 @@ func (p *payloadPane) clearRender() {
 	}
 	p.document = payloadDocument{}
 	p.viewer.setDocument(payloadDocument{})
+	if p.pair != nil {
+		p.pair.result = payloadResult{}
+		p.pair.document = payloadDocument{}
+		p.pair.right.setDocument(payloadDocument{})
+		p.updatePair()
+	}
 	p.nodeView.setDocument(payloadDocument{})
 	p.layout()
 	if p.dialog != nil {
@@ -554,7 +593,12 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 	job := &payloadRenderJob{cancel: cancel}
 	p.renderJob = job
 	revision := p.revision
-	records := append([]*storedRecord{}, p.records...)
+	records := p.records
+	split := p.pair != nil
+	if split {
+		records = records[p.pair.index : p.pair.index+2]
+	}
+	records = append([]*storedRecord(nil), records...)
 	preferences := map[string]profile{}
 	for _, record := range records {
 		preferences[record.id.Topic] = p.u.profile(record.id.Topic)
@@ -581,8 +625,30 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 	}
 	run := func() {
 		defer cancel()
-		result := p.u.preparePayload(ctx, records, preferences, mode, p.full, len(records) > 1 || p.comparison, limits)
-		doc := indexPayloadText(ctx, result.text, result.jsonRanges...)
+		prepare := func(batch []*storedRecord, combined bool) (payloadResult, payloadDocument) {
+			var result payloadResult
+			if p.comparison && protoMode(mode) {
+				result = p.u.prepareProtobufColumn(ctx, batch[0], preferences, mode, combined, limits)
+			} else {
+				result = p.u.preparePayload(ctx, batch, preferences, mode, p.full, combined, limits)
+			}
+			// Reuse a schema loaded for the first column in the second column.
+			for topic, schema := range result.schemas {
+				pref := preferences[topic]
+				pref.schema = schema
+				preferences[topic] = pref
+			}
+			return result, indexPayloadText(ctx, result.text, result.jsonRanges...)
+		}
+		var result, right payloadResult
+		var doc, rightDoc payloadDocument
+		if split {
+			// Publish both columns in one revision, even if a decoder is slow.
+			result, doc = prepare(records[:1], false)
+			right, rightDoc = prepare(records[1:], false)
+		} else {
+			result, doc = prepare(records, len(records) > 1 || p.comparison)
+		}
 		var metadata string
 		if inspector {
 			if ctx.Err() != nil {
@@ -609,10 +675,13 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 			p.rendering = false
 			p.renderJob = nil
 			p.previewTimer = nil
-			for topic, schema := range result.schemas {
+			for topic, pref := range preferences {
+				if pref.schema == nil {
+					continue
+				}
 				current := p.u.profile(topic)
-				if current.schema == nil && current.Protobuf == preferences[topic].Protobuf {
-					current.schema = schema
+				if current.schema == nil && current.Protobuf == pref.Protobuf {
+					current.schema = pref.schema
 					p.u.updateProfile(topic, current, "")
 				}
 			}
@@ -626,14 +695,20 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 			p.result = result
 			p.document = doc
 			p.updateLoadButton()
-			if !p.full {
+			if split {
+				p.pair.result, p.pair.document = right, rightDoc
+				p.updatePair()
+			} else if !p.full {
 				p.showRenderStatus()
 			}
-			if p.dialog != nil && result.warning != "" {
-				p.dialog.say(result.warning)
+			if p.dialog != nil && (result.warning != "" || right.warning != "") {
+				p.dialog.say(strings.TrimSpace(result.warning + "\n" + right.warning))
 			}
 			if !p.metadataTab {
 				p.viewer.setDocument(doc)
+				if split {
+					p.pair.right.setDocument(rightDoc)
+				}
 				if result.tree != nil {
 					root := result.tree.treeWidget(p.u.jsonColorsOff)
 					p.tree.SetRoot(root).SetCurrentNode(root)
@@ -744,6 +819,18 @@ func (p *payloadPane) showNode(n *payloadNode) {
 }
 
 func (p *payloadPane) showMetadata(on bool) {
+	if pair := p.pair; pair != nil {
+		p.metadataTab = on
+		left, right := p.document, pair.document
+		if on {
+			left = indexPayloadText(p.u.ctx, metadataText(p.records[pair.index]))
+			right = indexPayloadText(p.u.ctx, metadataText(p.records[pair.index+1]))
+		}
+		p.viewer.setDocument(left)
+		pair.right.setDocument(right)
+		p.updatePair()
+		return
+	}
 	hadFocus := p.viewer.HasFocus() || p.tree.HasFocus() || p.nodeView.HasFocus()
 	p.metadataTab = on
 	if on {

@@ -264,7 +264,7 @@ dialog::backdrop { background: #040910b5; }
 }
 #schema-form p { margin: 0; overflow-wrap: anywhere; }
 #schema-form :is(input, select, textarea, label) { min-width: 0; max-width: 100%; }
-#schema-form :is(#schema-root-label, label:has(textarea), #schema-load, #schema-storage, #schema-auto) { grid-column: 1 / -1; }
+#schema-form :is(#schema-root-label, label:has(textarea), #schema-storage, #schema-auto) { grid-column: 1 / -1; }
 #schema-form #schema-options { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); border-top: 1px solid var(--line); padding-top: .6rem; }
 #schema-options:has(#schema-framing-label[hidden]) label:first-child { grid-column: 1 / -1; }
 #schema-storage .inline-control { color: var(--text); }

@@ -5,8 +5,12 @@ let activeSchema;
 let producerSchema;
 let schemaCandidate;
 let schemaRequest;
+let schemaPreview;
+let schemaPreviewTimer;
+let schemaPreferredType;
 let schemaKey;
 let schemaRemembered = false;
+const schemaFileName = /\.(proto|pb|desc|protoset)$/i;
 
 // Store a snapshot of just the selected uploads, never credentials or records.
 // IndexedDB can store binary descriptor sets and imported files without base64.
@@ -36,11 +40,12 @@ function schemaPreference(key, action, settings) {
 
 function namedSchemaFiles() {
   const paths = new Map();
-  for (const file of $("schema-files").files) paths.set(file.name, file);
   for (const file of $("schema-folder").files) {
     const path = file.webkitRelativePath.split("/").slice(1).join("/");
-    if (/\.(proto|pb|desc|protoset)$/i.test(path)) paths.set(path, file);
+    if (schemaFileName.test(path)) paths.set(path, file);
   }
+  // Adding an import directory must never replace an explicitly selected file.
+  for (const file of $("schema-files").files) paths.set(file.name, file);
   return paths;
 }
 
@@ -94,6 +99,7 @@ async function uploadSchema({root, files}, signal, preview) {
 }
 
 function resetStreamSchema() {
+  cancelSchemaPreview();
   schemaRequest?.abort();
   schemaRequest = schemaKey = schemaCandidate = undefined;
   schemaRemembered = false;
@@ -108,6 +114,7 @@ async function restoreTopicSchema() {
   if (!topic || !overview.connection || stream?.readyState !== EventSource.OPEN) return;
   const key = [overview.connection, topic];
   if (schemaKey && schemaKey[0] === key[0] && schemaKey[1] === key[1]) return;
+  cancelSchemaPreview();
   schemaRequest?.abort();
   // A schema chosen in an empty Messages workspace belongs to the first topic.
   if (schemaKey) setInspectorSchema();
@@ -131,20 +138,14 @@ async function restoreTopicSchema() {
   } finally {
     if (schemaRequest === request) {
       schemaRequest = undefined;
-      if ($("schema-dialog").open) showSchemaCandidate(currentDialogSchema());
+      if ($("schema-dialog").open) initSchemaSelection();
     }
   }
 }
 
-function currentDialogSchema() {
-  return $("produce-dialog").open ? producerSchema || activeSchema : activeSchema;
-}
-
-function showSchemaCandidate(schema) {
-  schemaCandidate = schema;
+function initSchemaSelection() {
   const producer = $("produce-dialog").open;
-  const selected = $(producer ? "produce-type" : "proto-fallback").value;
-  fillSchemaSelect($("schema-type"), (schema?.types || []).map(name => [name, name]), selected);
+  schemaPreferredType = $(producer ? "produce-type" : "proto-fallback").value;
   $("schema-title").textContent = producer ? "Produce · Protobuf schema" : "Inspect · Protobuf schema";
   $("schema-type-label").textContent = producer ? "Message type" : "Fallback type";
   $("schema-framing").value = $("proto-framing").value;
@@ -153,10 +154,16 @@ function showSchemaCandidate(schema) {
   $("schema-remember").checked = schemaRemembered;
   $("schema-storage-note").textContent = "Save a copy of the uploaded files in this browser and reload them for " + topic + " on " + (schemaKey?.[0] || "") + ".";
   $("schema-forget").hidden = producer || !schemaRemembered;
+  showSchemaCandidate(producer ? producerSchema || activeSchema : activeSchema);
+}
+
+function showSchemaCandidate(schema) {
+  schemaCandidate = schema;
+  fillSchemaSelect($("schema-type"), (schema?.types || []).map(name => [name, name]), schemaPreferredType);
   $("schema-options").hidden = !schema;
   $("schema-state").textContent = schema
     ? "Loaded " + schema.types.length + (schema.types.length === 1 ? " message type" : " message types") + " from " + schema.root + "."
-    : "Choose a file or paste a schema, then load it to select a message type.";
+    : "Katui automatically uploads selected schemas, pasted text and schema files in the import folder for parsing.";
   setSchemaBusy(!!schemaRequest);
   updateDialogHints($("schema-dialog"));
 }
@@ -171,35 +178,62 @@ function setSchemaBusy(busy) {
 function openSchema() {
   const dialog = $("schema-dialog");
   if (dialog.open) return;
+  cancelSchemaPreview();
   $("schema-form").reset();
+  $("schema-root").replaceChildren();
   $("schema-root-label").hidden = $("schema-error").hidden = true;
-  showSchemaCandidate(currentDialogSchema());
+  initSchemaSelection();
   dialog.showModal();
 }
 
-function schemaOptionsChanged() {
-  const roots = [...namedSchemaFiles().keys()].sort();
-  fillSchemaSelect($("schema-root"), roots.map(name => [name, name]));
-  $("schema-root-label").hidden = !roots.length || !!$("schema-source").value.trim();
-  $("schema-error").hidden = true;
-  showSchemaCandidate(undefined);
+function cancelSchemaPreview() {
+  clearTimeout(schemaPreviewTimer);
+  schemaPreview?.abort();
+  schemaPreview = undefined;
 }
 
-async function runSchemaAction(action) {
-  if (schemaRequest) return;
+function schemaOptionsChanged({target}) {
+  cancelSchemaPreview();
+  const picker = $("schema-files");
+  const source = $("schema-source");
+  const root = $("schema-root");
+  if (target === picker && picker.files.length) source.value = "";
+  if (target === picker || target === $("schema-folder")) {
+    const roots = [...namedSchemaFiles().keys()].sort();
+    const preferred = target === picker ? picker.files[0]?.name : root.value;
+    fillSchemaSelect(root, roots.map(name => [name, name]), preferred);
+  }
+  $("schema-root-label").hidden = !root.length || !!source.value.trim();
+  $("schema-error").hidden = true;
+  showSchemaCandidate(undefined);
+  if (!root.length && !source.value.trim()) return;
+  $("schema-state").textContent = "Reading message types…";
+  $("schema-forget").disabled = true;
+  const load = () => runSchemaAction(loadSchemaCandidate, {preview: true});
+  if (target === source) schemaPreviewTimer = setTimeout(load, 300);
+  else load();
+}
+
+async function runSchemaAction(action, {preview = false} = {}) {
+  if (schemaRequest || schemaPreview) return;
   const request = new AbortController();
-  schemaRequest = request;
-  setSchemaBusy(true);
+  // Keep editing and Cancel available while a preview is in flight.
+  if (preview) schemaPreview = request;
+  else {
+    schemaRequest = request;
+    setSchemaBusy(true);
+  }
   $("schema-error").hidden = true;
   try {
     await action(request.signal);
   } catch (error) {
     if (request.signal.aborted) return;
+    if (preview) $("schema-state").textContent = "";
     $("schema-error").textContent = error.message;
     $("schema-error").hidden = false;
   } finally {
-    if (schemaRequest === request) {
-      schemaRequest = undefined;
+    if (!request.signal.aborted) {
+      schemaRequest = schemaPreview = undefined;
       setSchemaBusy(false);
     }
   }
@@ -217,10 +251,15 @@ async function loadSchemaCandidate(signal) {
     throw new Error("Choose a root and up to 64 files totaling at most 8 MiB.");
   }
   // Detach from file handles so a later save still matches the compiled bytes.
-  for (const [path, file] of files) files.set(path, new Blob([await file.arrayBuffer()]));
+  for (const [path, file] of files) {
+    if (!schemaFileName.test(path)) throw new Error("Choose .proto, .pb, .desc or .protoset files.");
+    files.set(path, new Blob([await file.arrayBuffer()]));
+    signal.throwIfAborted();
+  }
   const schema = await uploadSchema({root, files}, signal, true);
   if (signal.aborted) return;
   showSchemaCandidate(schema);
+  if (document.activeElement.matches("#schema-files, #schema-folder")) $("schema-type").focus();
 }
 
 async function forgetSchema(signal) {
@@ -235,7 +274,7 @@ async function applySchema(signal) {
   const producer = $("produce-dialog").open;
   const schema = schemaCandidate;
   const message = $("schema-type").value;
-  if (!schema?.types.includes(message)) throw new Error("Load a schema and choose a message type.");
+  if (!schema?.types.includes(message)) throw new Error("Choose a schema and a message type.");
   const response = await fetch("./schema/apply", {method: "POST", signal,
     headers: {"Content-Type": "application/json"}, body: JSON.stringify({session, id: schema.id, producer})});
   if (!response.ok) throw new Error((await response.text()).trim());
@@ -267,23 +306,16 @@ function initSchema() {
   $("schema-dialog").oncancel = event => { if (schemaRequest) event.preventDefault(); };
   $("schema-dialog").onclose = () => {
     if ($("schema-dialog").open) return;
+    cancelSchemaPreview();
     schemaCandidate = undefined;
     $("schema-form").reset();
   };
-  $("schema-files").onchange = () => {
-    if ($("schema-files").files.length) $("schema-source").value = "";
-    schemaOptionsChanged();
-  };
-  $("schema-folder").onchange = $("schema-root").onchange = schemaOptionsChanged;
+  $("schema-files").onchange = $("schema-folder").onchange = $("schema-root").onchange = schemaOptionsChanged;
   $("schema-source").oninput = schemaOptionsChanged;
+  $("schema-type").onchange = () => { schemaPreferredType = $("schema-type").value; };
   for (const id of ["proto-fallback", "proto-override", "proto-framing"]) {
     $(id).onchange = () => drawInspector(records.get(selectedRecord));
   }
-  $("schema-form").onsubmit = async event => {
-    event.preventDefault();
-    await runSchemaAction(loadSchemaCandidate);
-    if (schemaCandidate && $("schema-error").hidden) $("schema-type").focus();
-  };
   $("schema-apply").onclick = () => runSchemaAction(applySchema);
   $("schema-forget").onclick = () => runSchemaAction(forgetSchema);
   setProducerTypes();

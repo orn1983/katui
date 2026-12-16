@@ -258,7 +258,7 @@ func (u *ui) chooseProtoSchema(topic string, profile profile, forProduce bool, u
 	var schema *loadedSchema
 	var generation uint64
 	var cancel context.CancelFunc
-	var applyButton, loadButton, folderButton *tview.Button
+	var applyButton, folderButton *tview.Button
 	// tview advances the form on SetDisabled, even if a different field has
 	// focus. The form restores this callback when the user focuses a field.
 	setDisabled := func(item tview.FormItem, disabled bool) {
@@ -280,20 +280,6 @@ func (u *ui) chooseProtoSchema(topic string, profile profile, forProduce bool, u
 			folders.SetPlaceholder("Katui searches beside the .proto file. For an import like common/types.proto elsewhere, add the folder containing common/. One folder per line.")
 		}
 	}
-	invalidate := func() {
-		generation++
-		if cancel != nil {
-			cancel()
-			cancel = nil
-		}
-		if schema != nil {
-			schema = nil
-			types.SetOptions(nil, nil).SetCurrentOption(-1)
-			setDisabled(types, true)
-		}
-		applyButton.SetDisabled(true)
-		loadButton.SetDisabled(false)
-	}
 	showSchema := func(result *loadedSchema) {
 		schema = result
 		types.SetOptions(result.names, func(message string, _ int) { current.Message = message }).
@@ -314,39 +300,52 @@ func (u *ui) chooseProtoSchema(topic string, profile profile, forProduce bool, u
 		}
 		return cfg
 	}
-	load := func() {
-		invalidate()
+	// Invalidate immediately, even while waiting for the user to finish typing.
+	load := func(delay time.Duration) {
+		generation++
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+		if schema != nil {
+			schema = nil
+			types.SetOptions(nil, nil).SetCurrentOption(-1)
+			setDisabled(types, true)
+		}
+		applyButton.SetDisabled(true)
 		request := settings()
 		if request.Path == "" {
-			d.say("Choose a schema with Alt+B, or enter its path and press Alt+L.")
+			d.say("Choose a schema with Alt+B or enter its path. Message types load automatically.")
 			return
 		}
 		sequence := generation
 		ctx, stop := context.WithTimeout(u.ctx, 20*time.Second)
-		cancel = stop
 		d.say("Loading schema…")
-		loadButton.SetDisabled(true)
-		go func() {
+		timer := time.AfterFunc(delay, func() {
 			defer stop()
 			result, err := loadSchema(ctx, request)
 			u.post(func() {
 				if d.closed || sequence != generation {
 					return
 				}
-				loadButton.SetDisabled(false)
+				cancel = nil
 				if err != nil {
 					d.say(err.Error())
 					return
 				}
 				showSchema(result)
 			})
-		}()
+		})
+		cancel = func() {
+			timer.Stop()
+			stop()
+		}
 	}
 	browse := func() {
 		u.fileBrowser(filePicker{initial: path.GetText(), title: "Choose schema file", accept: schemaExtension, preview: true}, func(name string) {
 			path.SetText(name)
 			focusForm(u, form, 0)
-			load()
+			load(0)
 		})
 	}
 	addFolder := func() {
@@ -358,12 +357,11 @@ func (u *ui) chooseProtoSchema(topic string, profile profile, forProduce bool, u
 				folders.SetText(strings.Join(f, "\n"), true)
 			}
 			focusForm(u, form, 1)
-			load()
+			load(0)
 		})
 	}
 	apply := func() {
 		if schema == nil {
-			d.say("Load the schema before applying")
 			return
 		}
 		cfg := settings()
@@ -382,7 +380,6 @@ func (u *ui) chooseProtoSchema(topic string, profile profile, forProduce bool, u
 	}
 	d.button("Browse", "Alt+B", browse)
 	folderButton = d.button("Add folder", "Alt+I", addFolder)
-	loadButton = d.button("Load", "Alt+L", load)
 	applyButton = d.button("Apply", "Alt+A", apply).SetDisabled(true)
 	d.button("Cancel", "Esc", d.cancel)
 	d.keymap(func(e *tcell.EventKey) bool {
@@ -408,20 +405,17 @@ func (u *ui) chooseProtoSchema(topic string, profile profile, forProduce bool, u
 		}
 		return true
 	})
+	const typingDelay = 250 * time.Millisecond
 	path.SetChangedFunc(func(name string) {
-		invalidate()
 		updateImports(name)
-		d.say("Alt+L to load the path, or Alt+B to browse.")
+		load(typingDelay)
 	})
-	folders.SetChangedFunc(func() {
-		invalidate()
-		d.say("Alt+L to reload using these import folders.")
-	})
+	folders.SetChangedFunc(func() { load(typingDelay) })
 	updateImports(current.Path)
 	if profile.schema != nil {
 		showSchema(profile.schema)
 	} else {
-		load()
+		load(0)
 	}
 }
 

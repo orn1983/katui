@@ -303,7 +303,7 @@ const modalKeys = {
   },
   "schema-dialog": {
     b: ["schema-files", "Browse files"], i: ["schema-folder", "Import folder"],
-    r: ["schema-root", "Root file"], p: ["schema-source", "Paste schema"], l: ["schema-load", "Load schema"],
+    r: ["schema-root", "Root file"], p: ["schema-source", "Paste schema"],
     m: ["schema-type", "Fallback or producer message type"], f: ["schema-framing", "Wire format"],
     s: ["schema-remember", "Remember for this topic"], a: ["schema-apply", "Apply schema"],
   },

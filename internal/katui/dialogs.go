@@ -442,7 +442,7 @@ func (u *ui) help() {
 		k("Alt+L") + " Load full if available  " + k("Enter") + " Confirm  " + k("Esc") + " Cancel",
 		"",
 		"Protobuf schema editor",
-		k("Alt+B") + " Browse schema  " + k("Alt+I") + " Add import folder  " + k("Alt+L") + " Load schema  " + k("Alt+A") + " Apply",
+		k("Alt+B") + " Browse schema  " + k("Alt+I") + " Add import folder  " + k("Alt+M") + " Message type  " + k("Alt+A") + " Apply",
 		"",
 		"File browser",
 		k("Alt+P") + " Path  " + k("/") + " Filter  " + k("Alt+B") + " Files",

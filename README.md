@@ -172,7 +172,7 @@ The demo uses a previously configured Protobuf schema. It sets the **Value filte
 
 - **Browse.** Use `i` to switch between records and inspector, `z` to zoom the focused pane, and `f` to follow the newest record. Space checks records in the list, `a` checks all visible records up to the selection limit, and `n` clears the selection.
 - **Compare.** Press `w` to compare checked records side by side. With three or more, `f` pins or unpins the left record while `n` / `p` page through the others. Press `i` to switch sides, `1` / `2` for payloads or metadata, `z` to view all checked records, or `/` to search them. Narrow terminals stack the two panes.
-- **Decode.** Press `m` for Raw, JSON text or tree, CSV table or pivot, or Protobuf JSON or tree. CSV supports custom delimiters (`d`) and column names (`o`). Alt+H toggles the CSV header row. In a Protobuf view, press Alt+B to browse for a local `.proto` or descriptor set, or `u` to open the schema editor. Choosing a file loads it in the schema editor. Use Alt+M to choose the fallback type and Alt+A to apply. If you type the path, press Alt+L to load it.
+- **Decode.** Press `m` for Raw, JSON text or tree, CSV table or pivot, or Protobuf JSON or tree. CSV supports custom delimiters (`d`) and column names (`o`). Alt+H toggles the CSV header row. In a Protobuf view, press Alt+B to browse for a local `.proto` or descriptor set, or `u` to open the schema editor. Selecting a file, typing a path or changing import folders reloads the message types automatically. Use Alt+M to choose the fallback type and Alt+A to apply.
 - **Colors.** Press comma (`,`) to toggle syntax colors in JSON and Protobuf text and trees. The **Toggle color** label appears in multiple colors when enabled and in gray when disabled. The setting is saved across topics and clusters.
 - **Search and copy.** In the inspector, `/` opens fullscreen search. Use `n` and `p` for matches. Use `g` to copy the complete raw text, `.` for the rendered view, or `s` to save the retained value, including binary data. In a tree, use Up/Down or `k`/`j` to select a node.
 
@@ -290,9 +290,12 @@ in the current workspace and `?` again for the keyboard reference.
 ### Protobuf in the browser
 
 Open a topic in Messages and press `u` or choose a Protobuf view and click
-**Schema**. You can do this before starting a reader. Load your schema with
-Alt+L, choose the fallback type with Alt+M and the wire format with Alt+F,
-then apply with Alt+A. In the producer, Alt+M chooses the message type to encode.
+**Schema**. You can do this before starting a reader. Katui automatically
+sends the selected files, pasted schema and any schema files in the import
+folder to the web server for parsing. Changing the root file or import folder
+refreshes the message types. Choose the fallback type with Alt+M and the wire
+format with Alt+F, then apply with Alt+A. In the producer, Alt+M chooses the
+message type to encode.
 
 **Remember for this topic** (Alt+S) saves a copy of the uploaded files,
 fallback, framing and Protobuf view in this browser for the current connection

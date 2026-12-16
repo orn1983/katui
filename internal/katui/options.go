@@ -75,7 +75,7 @@ func arguments(args []string, stderr io.Writer) (options, error) {
 	flags.StringVar(&o.view, "view", "", "initial view: topics or groups")
 	flags.StringVar(&o.config, "client-config", "", "JSON broker connection settings")
 	flags.StringVar(&o.sizeConfig, "size-client-config", "", "JSON disk query connection settings")
-	flags.StringVar(&o.inspector, "inspector-config", defaultPath("XDG_CONFIG_HOME", ".config", "inspectors.json"), "inspector preferences")
+	flags.StringVar(&o.inspector, "inspector-config", inspectorPath(), "inspector preferences")
 	flags.BoolVar(&o.noCacheFlag, "no-cache", false, "disable monitoring cache")
 	flags.BoolVar(&o.once, "once", false, "print one JSON snapshot")
 	flags.BoolVar(&o.version, "version", false, "print version")

@@ -16,7 +16,7 @@ provides a browser interface.
 
 ## Build and install
 
-With Go 1.26.11 or newer, run `make install` from the repository root. Add `$HOME/.local/bin` to your `PATH` and start `katui`. To run without installing, use `make` and `./bin/katui`. Set `PREFIX` or `BINDIR` to install elsewhere.
+With Go 1.26.11 or newer, run `make` to build both `./bin/katui` and `./bin/katui-web`. Use `make tui` or `make web` to build just one. Run `make install` to install both executables in `$HOME/.local/bin` and add that directory to your `PATH`. Set `PREFIX` or `BINDIR` to install elsewhere.
 
 Run `make portable` (alias for `make linux-portable`) to build a static Linux AMD64 executable at `bin/katui-linux-amd64`.
 
@@ -186,7 +186,9 @@ With a loaded schema, **Auto** uses a Kafka header value that exactly matches a 
 
 An import folder is optional. katui searches beside the selected `.proto` and supplies the standard Protobuf imports. If `import "common/types.proto"` points to `/schemas/common/types.proto`, use Alt+I to add `/schemas`. A descriptor set must already include its dependencies.
 
-In both clients, **Protobuf tree** uses the schema to display integers without quotes, including 64-bit values. Strings stay quoted. Enums appear by name and binary fields carry a `base64` label, each with a distinct color. **Protobuf JSON** keeps the standard quoted 64-bit values.
+In both clients, **Protobuf tree** displays integers without quotes, strings in quotes and enums by name. Binary fields default to Base64. Select a `bytes` field and press Enter or `F` to preview compatible formats including IPv4/IPv6, MAC, UUID, hexadecimal and UTF-8. Choose one for the field or press `a` to toggle matching fields on that topic. In the picker, `.` copies the preview and `g` copies the original Base64.
+
+The field picker saves your choice by cluster, topic, message type and field number. Press `s` to uncheck **Remember for this topic** for a temporary change. Both sides of a comparison use these formats. New schemas open as trees unless you chose **Protobuf JSON**, which keeps standard Base64 and quoted 64-bit integers.
 
 <details>
 <summary>Large payloads, selection, and local storage</summary>
@@ -233,6 +235,13 @@ terminal client's saved clusters from `~/.config/katui/connections.json`
 (or `$XDG_CONFIG_HOME/katui/connections.json`). One usable profile opens
 directly. With several, choose a cluster before Katui connects. Automatic
 discovery is limited to loopback without additional allowed hosts.
+
+Local Katui Web and the terminal share `inspectors.json` alongside `connections.json`.
+This includes the selected view, saved Protobuf schemas and field formats, CSV
+columns, delimiter, header row and the color toggle. Both accept
+`--inspector-config PATH`. Start a new read in the terminal or reopen the topic
+in the browser to pick up changes. On first use, open a topic in the same
+browser and at the same address to import its older browser-only settings.
 
 Use `--cluster NAME` to open just one profile, or `-b broker.example.net:9092`
 if you have no saved profiles. For a profile that prompts for a password, use
@@ -299,10 +308,11 @@ refreshes the message types. Choose the fallback type with Alt+M and the wire
 format with Alt+F, then apply with Alt+A. In the producer, Alt+M chooses the
 message type to encode.
 
-**Remember for this topic** (Alt+S) saves a copy of the uploaded files,
-fallback, framing and Protobuf view in this browser for the current connection
-and topic. Katui reloads that copy when you return. Import again to pick up
-file changes or choose **Forget saved schema** to remove the local copy.
+In the schema editor, **Remember for this topic** (Alt+S) saves the schema,
+fallback type and framing. Local uploads become a compiled descriptor with
+imports in `schemas/` beside `inspectors.json`. Reimport to pick up file changes.
+Schemas selected in the terminal keep their original file paths. **Forget**
+removes the topic's saved reference and leaves the files intact.
 
 **Auto** prefers a matching fully qualified type in the Kafka headers. Use
 `T` for a temporary override. Both Protobuf views compare records as formatted
@@ -313,13 +323,15 @@ JSON, resolving the type independently for each side.
 - **Write access.** The web app starts read-only. Pass
   `--enable-produce` for reviewed sends or `--enable-admin` for admin writes.
 - **Local connections.** Use `--profiles-file /path/to/connections.json --cluster NAME`
-  to offer a separate set of profiles and choose which one opens first.
+  to offer a separate set of profiles. Supply `--inspector-config` too if they
+  should share local inspector settings. Hosted and network listeners keep
+  saved schemas and field formats in the browser.
 - **Colors.** Use **Toggle color** in the inspector or press comma (`,`) with
   TUI shortcuts enabled. JSON and Protobuf use the same colors for each data
-  type in formatted text and trees. The browser remembers your preference.
+  type in formatted text and trees.
 - **Inspection.** The web app compares previews two at a time. Unsaved schemas
   last for the active connection. Use the terminal interface for full-payload
-  comparison, saved CSV profiles, or inline Protobuf editing.
+  comparison or inline Protobuf editing.
   The web app retains up to 64 KiB per value in memory. In local mode, set
   `--payload-storage-mib` to share a temporary disk quota across sessions
   for larger values. The default of zero disables disk storage.

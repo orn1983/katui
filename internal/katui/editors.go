@@ -21,7 +21,7 @@ func (p *payloadPane) csvEditor(topic string) {
 	form := tview.NewForm().SetItemPadding(0)
 	names := tview.NewTextArea().SetLabel(buttonLabel("Names", "Alt+C")).SetText(strings.Join(profile.Columns, "\n"), true).SetSize(5, 0)
 	form.AddFormItem(names)
-	save := check(form, buttonLabel("Save preference", "Alt+S"), false)
+	save := check(form, buttonLabel("Remember for this topic", "Alt+S"), !profile.temporaryColumns && len(u.prefs.saved(topic).Columns) > 0)
 	preview := tview.NewTextView().SetScrollable(true).SetWrap(false)
 	preview.SetBorder(true).SetTitle(" Pivot preview ")
 	body := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(form, 8, 0, true).AddItem(preview, 0, 1, false)
@@ -80,6 +80,7 @@ func (p *payloadPane) csvEditor(topic string) {
 			return
 		}
 		profile.Columns = cols
+		profile.temporaryColumns = !save.IsChecked()
 		what := ""
 		if save.IsChecked() {
 			what = "columns"
@@ -195,31 +196,49 @@ func (p *payloadPane) protoEditor(topic string) {
 
 func (p *payloadPane) protoEditorFromPath(topic, path string) {
 	u := p.u
-	profile := u.profile(topic)
+	current := u.profile(topic)
 	if path != "" {
 		config := protoProfile{Framing: "raw"}
-		if profile.Protobuf != nil {
-			config = *profile.Protobuf
+		if current.Protobuf != nil {
+			config = *current.Protobuf
 		}
 		config.Path = path
-		profile.Protobuf = &config
-		profile.schema = nil
+		current.Protobuf = &config
+		current.schema = nil
 	}
-	u.chooseProtoSchema(topic, profile, false, func(cfg protoProfile, schema *loadedSchema, save bool) {
-		profile.Protobuf = &cfg
-		profile.schema = schema
-		profile.protoOverride = ""
-		what := ""
-		if save {
-			what = "protobuf"
+	u.chooseProtoSchema(topic, current, false, func(cfg protoProfile, schema *loadedSchema, save bool) {
+		current.Protobuf = &cfg
+		current.schema = schema
+		current.temporarySchema = !save
+		current.protoOverride = ""
+		// Comparison always renders as text. Keep the preferred inspector view.
+		if !p.comparison && protoMode(p.modeName) {
+			current.Mode = p.modeName
+		} else if !protoMode(current.Mode) {
+			current.Mode = "proto-tree"
 		}
-		u.updateProfile(topic, profile, what)
+		u.updateProfile(topic, current, "")
+		if !protoMode(p.modeName) {
+			p.modeName = current.Mode
+			if p.comparison {
+				p.modeName = textMode(p.modeName)
+			}
+			p.rebuild()
+		}
 		p.refresh()
+		if save {
+			if err := u.prefs.edit(topic, func(saved *profile) {
+				saved.Protobuf = current.Protobuf
+				saved.Mode = current.Mode
+			}); err != nil {
+				p.notice("Applied for this session only. " + err.Error())
+			}
+		}
 	})
 }
 
 func (p *payloadPane) browseProtoSchema() bool {
-	if !protoMode(p.modeName) || p.metadataTab || p.previewHidden {
+	if p.metadataTab || p.previewHidden || len(p.records) == 0 {
 		return false
 	}
 	p.chooseTopic(func(topic string) {
@@ -252,7 +271,7 @@ func (u *ui) chooseProtoSchema(topic string, profile profile, forProduce bool, u
 	var save *tview.Checkbox
 	if !forProduce {
 		framing = dropdown(form, buttonLabel("Wire format", "Alt+F"), []string{"Raw", "Confluent prefix"}, indexOf([]string{"raw", "confluent"}, current.Framing), nil)
-		save = check(form, buttonLabel("Save preference", "Alt+S"), false)
+		save = check(form, buttonLabel("Remember for this topic", "Alt+S"), !profile.temporarySchema && u.prefs.saved(topic).Protobuf != nil)
 	}
 	d := u.dialog("Protobuf schema · "+topic, form, form)
 	var schema *loadedSchema
@@ -369,6 +388,14 @@ func (u *ui) chooseProtoSchema(topic string, profile profile, forProduce bool, u
 			d.say("Choose a loaded message type")
 			return
 		}
+		if save != nil && save.IsChecked() {
+			var err error
+			cfg, err = cfg.absolutePaths()
+			if err != nil {
+				d.say("Cannot save the schema path. " + err.Error())
+				return
+			}
+		}
 		d.cancel()
 		use(cfg, schema, save != nil && save.IsChecked())
 	}
@@ -381,6 +408,21 @@ func (u *ui) chooseProtoSchema(topic string, profile profile, forProduce bool, u
 	d.button("Browse", "Alt+B", browse)
 	folderButton = d.button("Add folder", "Alt+I", addFolder)
 	applyButton = d.button("Apply", "Alt+A", apply).SetDisabled(true)
+	if save != nil && u.prefs.saved(topic).Protobuf != nil {
+		var forget *tview.Button
+		forget = d.button("Forget", "Alt+D", func() {
+			active := u.profile(topic)
+			if err := u.prefs.forgetSchema(topic); err != nil {
+				d.say("Could not forget saved schema. " + err.Error())
+				return
+			}
+			active.temporarySchema = true
+			u.updateProfile(topic, active, "")
+			save.SetChecked(false)
+			forget.SetDisabled(true)
+			d.say("Forgot the saved schema. Your current session is unchanged.")
+		})
+	}
 	d.button("Cancel", "Esc", d.cancel)
 	d.keymap(func(e *tcell.EventKey) bool {
 		switch alt(e) {

@@ -391,10 +391,15 @@ func TestWebUsesSavedKatuiConnections(t *testing.T) {
 	profiles["Alpha"] = connectionProfile{Brokers: []string{"alpha:9092"}, ClientConfig: "client.json"}
 	profiles["Prompt"] = connectionProfile{Brokers: []string{"private:9092"}, PromptPassword: true}
 	save()
-	targets, err := webTargets(options{}, "", "")
+	targets, err := webTargets(options{inspector: inspectorPath()}, "", "")
 	if err != nil || len(targets) != 2 || targets[0].profileName != "Alpha" || targets[0].config != "client.json" ||
 		targets[1].profileName != "Beta" || targets[1].config != "" || targets[1].security == nil {
 		t.Fatalf("local profiles: %+v, %v", targets, err)
+	}
+	for _, target := range targets {
+		if target.inspector != inspectorPath() {
+			t.Fatalf("profile %s did not inherit inspector preferences", target.profileName)
+		}
 	}
 	if _, err := webTargets(options{config: "client.json"}, "", ""); err == nil {
 		t.Fatal("ambiguous client settings accepted")
@@ -421,6 +426,8 @@ func TestWebRequiresExplicitTargetForNonLocalListeners(t *testing.T) {
 	cancel()
 	for _, args := range [][]string{
 		{"--listen", ":0"}, {"--listen", "[::]:0"}, {"--allowed-host", "example.org"},
+		{"-b", "one", "--listen", ":0", "--inspector-config", "file.json"},
+		{"--cluster", "one", "--allowed-host", "example.org", "--inspector-config", "file.json"},
 		{"--cluster", ""}, {"-b", ""}, {"-b", "one", "--cluster", "one"},
 	} {
 		if code := RunWeb(ctx, args); code != 2 {
@@ -447,6 +454,7 @@ func TestHostedStartupIsExclusiveAndFailsClosed(t *testing.T) {
 	for _, local := range [][]string{
 		{"-b", "broker:9092"}, {"--client-config", "settings.json"}, {"--size-client-config", "size.json"},
 		{"--cluster", "local"}, {"--profiles-file", "profiles.json"}, {"--payload-storage-mib", "1"},
+		{"--inspector-config", "file.json"},
 		{"--allowed-host", "other.example.com"}, {"--allow-broker", "*"}, {"--oidc-role", ""},
 	} {
 		if code := RunWeb(t.Context(), slices.Concat(args, local)); code != 2 {

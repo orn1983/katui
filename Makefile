@@ -2,11 +2,17 @@ GO ?= go
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: build install portable linux-portable
+.PHONY: build tui web install portable linux-portable
 
-build:
+build: tui web
+
+tui:
 	mkdir -p bin
 	$(GO) build -o bin/katui .
+
+web:
+	mkdir -p bin
+	$(GO) build -o bin/katui-web ./cmd/katui-web
 
 portable: linux-portable
 
@@ -17,8 +23,4 @@ linux-portable:
 install: build
 	install -d "$(DESTDIR)$(BINDIR)"
 	install -m 0755 bin/katui "$(DESTDIR)$(BINDIR)/katui"
-
-.PHONY: web
-web:
-	mkdir -p bin
-	$(GO) build -o bin/katui-web ./cmd/katui-web
+	install -m 0755 bin/katui-web "$(DESTDIR)$(BINDIR)/katui-web"

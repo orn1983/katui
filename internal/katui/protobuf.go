@@ -22,7 +22,10 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
+const maxSchemaBytes = 8 << 20
+
 type loadedSchema struct {
+	files    []protoreflect.FileDescriptor
 	messages map[string]protoreflect.MessageDescriptor
 	names    []string
 	types    *protoregistry.Types
@@ -32,15 +35,34 @@ func schemaExtension(path string) bool {
 	return slices.Contains([]string{".proto", ".pb", ".desc", ".protoset"}, strings.ToLower(filepath.Ext(path)))
 }
 
+// A terminal and a local web server can start in different directories.
+// Resolve user-entered paths in the process that opened the file.
+func (p protoProfile) absolutePaths() (protoProfile, error) {
+	var err error
+	p.Path, err = filepath.Abs(expandHome(p.Path))
+	if err != nil {
+		return p, err
+	}
+	p.Include = slices.Clone(p.Include)
+	for i, folder := range p.Include {
+		p.Include[i], err = filepath.Abs(expandHome(folder))
+		if err != nil {
+			return p, err
+		}
+	}
+	return p, nil
+}
+
 func loadSchema(ctx context.Context, p protoProfile) (*loadedSchema, error) {
-	path, err := filepath.Abs(expandHome(p.Path))
+	p, err := p.absolutePaths()
 	if err != nil {
 		return nil, err
 	}
+	path := p.Path
 	if !schemaExtension(path) {
 		return nil, errors.New("use a .proto, .pb, .desc, or .protoset file")
 	}
-	data, err := readLimited(path, 8<<20)
+	data, err := readLimited(path, maxSchemaBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -49,10 +71,6 @@ func loadSchema(ctx context.Context, p protoProfile) (*loadedSchema, error) {
 		root := filepath.Dir(path)
 		folders := []string{root}
 		for _, dir := range p.Include {
-			dir, err = filepath.Abs(expandHome(dir))
-			if err != nil {
-				return nil, err
-			}
 			if !slices.Contains(folders, dir) {
 				folders = append(folders, dir)
 			}
@@ -65,7 +83,7 @@ func loadSchema(ctx context.Context, p protoProfile) (*loadedSchema, error) {
 			var match []byte
 			found := false
 			for _, folder := range folders {
-				candidate, err := readLimited(filepath.Join(folder, relative), 8<<20)
+				candidate, err := readLimited(filepath.Join(folder, relative), maxSchemaBytes)
 				if errors.Is(err, os.ErrNotExist) {
 					continue
 				}
@@ -152,6 +170,7 @@ func (s *loadedSchema) finish(ctx context.Context) (*loadedSchema, error) {
 }
 
 func (s *loadedSchema) addFile(f protoreflect.FileDescriptor) {
+	s.files = append(s.files, f)
 	var visit func(protoreflect.MessageDescriptors)
 	visit = func(messages protoreflect.MessageDescriptors) {
 		for i := 0; i < messages.Len(); i++ {

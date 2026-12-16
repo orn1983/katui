@@ -161,6 +161,10 @@ func (p *payloadPane) newTreeView() *tview.TreeView {
 		}
 	})
 	tree.SetSelectedFunc(func(n *tview.TreeNode) {
+		if value := p.selectedByteField(); value != nil {
+			p.chooseFieldFormat(value)
+			return
+		}
 		if n.IsExpanded() {
 			n.Collapse()
 		} else {
@@ -178,7 +182,13 @@ func (p *payloadPane) updateNavigation() {
 	}
 	schemaHint := ""
 	if protoMode(p.modeName) {
-		schemaHint = k("u") + " Schema editor   " + k("Alt+B") + " Browse files\n"
+		schemaHint = k("u") + " Schema editor   " + k("Alt+B") + " Browse files"
+		if p.modeName == "proto-tree" {
+			schemaHint += "   " + k(string(formatFieldKey)) + " Format field"
+		} else if !p.comparison && len(p.records) == 1 && len(p.u.profile(p.profileTopic).FieldFormats) > 0 {
+			schemaHint += "   " + k("m") + " Protobuf tree for field formats"
+		}
+		schemaHint += "\n"
 	}
 	if p.tree.HasFocus() {
 		p.navigation.SetText(schemaHint + colorsHint + "[::b]Tree[-:-:-]  " + k("Arrows/hjkl") + " Navigate   " +
@@ -614,6 +624,10 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 		preferences[record.id.Topic] = p.u.profile(record.id.Topic)
 	}
 	mode := p.modeName
+	// Keep the comparison's field formats in its all-records search view.
+	if mode == "proto-pretty" && (p.comparison || len(records) > 1) {
+		mode = "proto-compare"
+	}
 	limits := p.u.b.inspectionLimits(p.full, p.expanded)
 	inspector := !p.full && !p.comparison
 	var release func()
@@ -724,7 +738,7 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 					p.pair.right.setDocument(rightDoc)
 				}
 				if result.tree != nil {
-					root := result.tree.treeWidget(p.u.jsonColorsOff)
+					root := p.treeWidget(result.tree)
 					p.tree.SetRoot(root).SetCurrentNode(root)
 					root.Expand()
 					p.showNode(result.tree)
@@ -774,21 +788,20 @@ func (n *payloadNode) treeColor(off bool) tcell.Color {
 	return tview.Styles.PrimaryTextColor
 }
 
-func (n *payloadNode) treeWidget(colorsOff bool) *tview.TreeNode {
+func (p *payloadPane) treeWidget(n *payloadNode) *tview.TreeNode {
 	if n.widget == nil {
-		label := tview.Escape(shortened(safe(n.label, false), 240))
-		n.widget = tview.NewTreeNode(label).SetColor(n.treeColor(colorsOff)).SetReference(n).SetExpanded(false)
+		n.widget = tview.NewTreeNode(p.treeLabel(n)).SetColor(n.treeColor(p.u.jsonColorsOff)).SetReference(n).SetExpanded(false)
 	}
 	return n.widget
 }
 
 func (p *payloadPane) materialize(n *payloadNode) {
-	w := n.treeWidget(p.u.jsonColorsOff)
+	w := p.treeWidget(n)
 	if len(w.GetChildren()) == 0 {
 		for _, child := range n.childNodes() {
 			child.widgetDepth = n.widgetDepth + 1
 			p.deepestWidget = max(p.deepestWidget, child.widgetDepth)
-			w.AddChild(child.treeWidget(p.u.jsonColorsOff))
+			w.AddChild(p.treeWidget(child))
 		}
 	}
 }
@@ -957,6 +970,12 @@ func (p *payloadPane) scheduleSearch() {
 	ctx, cancel := context.WithCancel(p.u.ctx)
 	p.searchCancel = cancel
 	p.status.SetText("Searching…")
+	formats := make(map[string]map[string]string)
+	if tree != nil && protoMode(p.modeName) {
+		for _, topic := range p.topics() {
+			formats[topic] = p.u.profile(topic).FieldFormats
+		}
+	}
 	go func() {
 		defer cancel()
 		timer := time.NewTimer(200 * time.Millisecond)
@@ -984,6 +1003,10 @@ func (p *payloadPane) scheduleSearch() {
 				stack = stack[:len(stack)-1]
 				if pattern.MatchString(n.search) {
 					matches = append(matches, n)
+				} else if b, ok := n.value.(protoBytes); ok {
+					if id, value := b.formatted(formats[b.topic]); id != "base64" && pattern.MatchString(value) {
+						matches = append(matches, n)
+					}
 				}
 				children := n.childNodes()
 				for i := len(children) - 1; i >= 0; i-- {
@@ -1055,6 +1078,16 @@ func (p *payloadPane) shortcut(key rune) bool {
 	switch key {
 	case 'm':
 		action = p.chooseFormat
+	case formatFieldKey:
+		if !p.showingTree() || p.modeName != "proto-tree" {
+			return false
+		}
+		if node := p.selectedByteField(); node != nil {
+			p.chooseFieldFormat(node)
+		} else {
+			p.notice("Select a Protobuf bytes field to format it")
+		}
+		return true
 	case toggleColorsKey:
 		if !jsonColorMode(p.modeName) {
 			return false
@@ -1076,7 +1109,7 @@ func (p *payloadPane) shortcut(key rune) bool {
 		}
 		action = func() { p.editProfile(true) }
 	case 'u':
-		if !protoMode(p.modeName) {
+		if p.metadataTab {
 			return false
 		}
 		action = func() { p.editProfile(false) }
@@ -1154,17 +1187,17 @@ func (p *payloadPane) activeTopic(action func(string)) {
 func (p *payloadPane) toggleHeader() {
 	p.activeTopic(func(topic string) {
 		profile := p.u.profile(topic)
-		profile.header = !profile.header
-		p.u.updateProfile(topic, profile, "")
+		profile.Header = !profile.Header
+		p.u.updateProfile(topic, profile, "header")
 		p.refresh()
-		p.notice(fmt.Sprintf("CSV header row %t · %s", profile.header, topic))
+		p.notice(fmt.Sprintf("CSV header row %t · %s", profile.Header, topic))
 	})
 }
 func (p *payloadPane) delimiterDialog() {
 	p.activeTopic(func(topic string) {
 		profile := p.u.profile(topic)
 		choices := []string{"Auto", ",", ";", "Tab", "|", "Custom"}
-		current := profile.delimiter
+		current := profile.Delimiter
 		if current == "" {
 			current = "Auto"
 		}
@@ -1185,8 +1218,8 @@ func (p *payloadPane) delimiterDialog() {
 				d.say(err.Error())
 				return
 			}
-			profile.delimiter = value
-			p.u.updateProfile(topic, profile, "")
+			profile.Delimiter = value
+			p.u.updateProfile(topic, profile, "delimiter")
 			d.close()
 			p.refresh()
 		}

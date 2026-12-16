@@ -1,6 +1,7 @@
 package katui
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -234,6 +235,74 @@ message Dispatch { string destination = 1; }`), 0600); err != nil {
 			checkPair(`"summary": "Gate"`, `"summary": "Dock"`)
 		})
 	}
+}
+
+func TestCheckedProtobufFieldFormats(t *testing.T) {
+	schema, wire := protoTreeFixture(t, `syntax = "proto3"; package demo;
+		message Event { bytes src_ip = 1; bytes dst_ip = 2; string label = 3; }`,
+		`{"srcIp":"wAACBw==","dstIp":"wAACCw==","label":"wAACBw=="}`)
+	// The same wire value belongs to different topics, each with its own rules.
+	left, right := retainedRecord(t, nil, wire), retainedRecord(t, nil, wire)
+	right.id.Topic = "other"
+	short := retainedRecord(t, nil, protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), []byte{0xff}))
+	short.id.offset = 1
+	u, screen, _ := startClusterUI(t, nil, "-b", "127.0.0.1:1")
+	u.post(func() {
+		u.changeWorkspace(2)
+		pref := profile{
+			Mode:         "proto-pretty",
+			schema:       schema.loadedSchema,
+			Protobuf:     &protoProfile{Path: "event.proto", Message: "demo.Event", Framing: "raw"},
+			FieldFormats: map[string]string{"@ip": "ip", "demo.Event#2": "base64"},
+		}
+		u.updateProfile("events", pref, "field_formats")
+		pref.FieldFormats = map[string]string{"demo.Event#2": "ip"}
+		u.updateProfile("other", pref, "field_formats")
+		for _, record := range []*storedRecord{left, right, short} {
+			u.buffer(record)
+		}
+		u.refreshView()
+	})
+	waitKeyboardState(t, u, "ordinary ProtoJSON lost its Base64 values", func() bool {
+		return !u.inspector.rendering && strings.Contains(u.inspector.viewer.doc.text, `"srcIp": "wAACBw=="`) &&
+			strings.Contains(u.inspector.viewer.doc.text, `"dstIp": "wAACCw=="`)
+	})
+	press := func(key rune) { clusterKey(t, screen, tcell.KeyRune, key, 0) }
+	press('a')
+	press('w')
+	var pane *payloadPane
+	waitKeyboardState(t, u, "comparison did not finish", func() bool {
+		pane = u.activePayloadPane()
+		return pane != nil && pane.pair != nil && !pane.rendering
+	})
+	u.post(func() {
+		l, r := pane.viewer.doc.text, pane.pair.right.doc.text
+		if !strings.Contains(l, `"srcIp": "192.0.2.7"`) || !strings.Contains(l, `"dstIp": "wAACCw=="`) ||
+			!strings.Contains(r, `"srcIp": "wAACBw=="`) || !strings.Contains(r, `"dstIp": "192.0.2.11"`) ||
+			!strings.Contains(l, `"label": "wAACBw=="`) {
+			t.Errorf("comparison did not respect each topic's field rules:\nleft %s\nright %s", l, r)
+		}
+	})
+	press('f')
+	press('n')
+	waitKeyboardState(t, u, "comparison did not page", func() bool {
+		return !pane.rendering && pane.pair.rightIndex == 2
+	})
+	u.post(func() {
+		if !strings.Contains(pane.viewer.doc.text, `"srcIp": "192.0.2.7"`) || !strings.Contains(pane.pair.right.doc.text, `"srcIp": "/w=="`) {
+			t.Error("pinning lost the reference format or incompatible bytes did not fall back to Base64")
+		}
+		if !bytes.Equal(left.value, wire) || !bytes.Equal(right.value, wire) {
+			t.Error("comparison modified the retained Protobuf bytes")
+		}
+	})
+	press('/')
+	waitKeyboardState(t, u, "checked-record search lost the per-topic formats", func() bool {
+		full := u.activePayloadPane()
+		return full != nil && full.full && !full.rendering && full.search.HasFocus() &&
+			strings.Contains(full.viewer.doc.text, `"srcIp": "192.0.2.7"`) &&
+			strings.Contains(full.viewer.doc.text, `"dstIp": "192.0.2.11"`)
+	})
 }
 
 func TestComparisonDecodesRetainedProtobufWithinPreviewBudget(t *testing.T) {

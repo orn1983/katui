@@ -113,7 +113,7 @@ func TestDeepFullTreeVisibleAfterResize(t *testing.T) {
 	pane := &payloadPane{u: &ui{}}
 	tree := pane.newTreeView()
 	tree.SetChangedFunc(nil) // Isolate rendering from the asynchronous node text view.
-	tree.SetRoot(root.treeWidget(false))
+	tree.SetRoot(pane.treeWidget(root))
 	n := root
 	for {
 		pane.materialize(n)

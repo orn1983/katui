@@ -213,7 +213,7 @@
             <label class="inspector-control">View
               <select id="payload-view"><option value="auto">Auto</option><option value="raw">Raw</option>
                 <option value="tree">JSON tree</option><option value="csv">CSV table</option><option value="pivot">CSV pivot</option>
-                <option value="proto">Protobuf JSON</option><option value="proto-tree">Protobuf tree</option>
+                <option value="proto-tree">Protobuf tree</option><option value="proto">Protobuf JSON</option>
               </select>
             </label>
             <div class="inspector-actions">
@@ -238,11 +238,15 @@
             <label>Type <select id="proto-override" aria-label="Protobuf message type"></select></label>
             <label>Framing <select id="proto-framing"><option value="raw">Raw</option><option value="confluent">Confluent</option></select></label>
             <span class="katui-legend"><kbd>Alt+B</kbd> Browse <kbd>Alt+M</kbd> Fallback <kbd>T</kbd> Type</span>
+            <span id="field-hint" hidden>Click a bytes field to format <kbd class="tui-hint">F</kbd></span>
+            <span id="field-tree-hint" hidden>Choose Protobuf tree to see custom field formats.</span>
           </div>
           <div id="csv-options" class="inspector-control" hidden>
-            <label>Delimiter <select id="csv-delimiter"><option value="">Auto</option><option value=",">Comma</option><option value=";">Semicolon</option><option value="Tab">Tab</option><option value="|">Pipe</option></select></label>
+            <label>Delimiter <select id="csv-delimiter"><option value="">Auto</option><option value=",">Comma</option><option value=";">Semicolon</option><option value="Tab">Tab</option><option value="|">Pipe</option><option value="custom">Custom</option></select></label>
+            <input id="csv-custom" aria-label="Custom delimiter" size="3" placeholder="\t" hidden>
             <label><input id="csv-header" type="checkbox" checked> Header row</label>
-            <span class="katui-legend"><kbd>d</kbd> Delimiter <kbd>Alt+H</kbd> Header</span>
+            <button id="csv-columns-open" type="button">Columns</button>
+            <span class="katui-legend"><kbd>d</kbd> Delimiter <kbd>Alt+H</kbd> Header <kbd>o</kbd> Columns</span>
           </div>
           <p id="record-meta" class="muted" role="status">Select a record to inspect its payload.</p>
           <pre id="payload" tabindex="0" aria-label="Payload preview"></pre>
@@ -362,6 +366,37 @@
         <button id="produce-send" type="button">Send one record</button>
       </div>
     </section>
+  </dialog>
+  <dialog id="csv-columns-dialog" aria-labelledby="csv-columns-title">
+    <div class="pane-head"><h2 id="csv-columns-title">CSV columns</h2></div>
+    <form id="csv-columns-form" class="consume-form">
+      <label>Column names, one per line<textarea id="csv-columns" rows="10" spellcheck="false"></textarea></label>
+      <p id="csv-columns-note" class="muted"></p>
+      <div class="form-actions">
+        <button id="csv-columns-cancel" type="button">Cancel</button>
+        <button id="csv-columns-apply" type="submit">Apply</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="field-dialog" aria-labelledby="field-title">
+    <div class="pane-head">
+      <h2 id="field-title">Format field</h2>
+      <form method="dialog"><button type="submit">Close <kbd>Esc</kbd></button></form>
+    </div>
+    <div class="consume-form">
+      <p id="field-scope" class="muted"></p>
+      <div>
+        <label class="inline-control"><input id="field-remember" type="checkbox" checked aria-describedby="field-storage-note"> Remember for this topic <kbd class="tui-hint">s</kbd></label>
+        <p id="field-storage-note" class="muted"></p>
+      </div>
+      <div id="field-choices"></div>
+      <button id="field-matching" type="button"><span></span> <kbd class="tui-hint">a</kbd></button>
+      <div class="form-actions">
+        <button id="field-base64" type="button">Copy Base64 <kbd class="tui-hint">g</kbd></button>
+        <button id="field-copy" type="button">Copy preview <kbd class="tui-hint">.</kbd></button>
+      </div>
+      <p id="field-status" role="status"></p>
+    </div>
   </dialog>
   <dialog id="schema-dialog" aria-labelledby="schema-title">
     <div class="pane-head"><h2 id="schema-title">Protobuf schema</h2></div>

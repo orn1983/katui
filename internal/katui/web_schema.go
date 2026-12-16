@@ -17,7 +17,10 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
-type webSchema struct{ *loadedSchema }
+type webSchema struct {
+	*loadedSchema
+	source *protoProfile // Set only for a schema opened from local preferences.
+}
 
 func (b *webBroker) LoadSchema(ctx context.Context, root string, files map[string][]byte) (webui.Schema, error) {
 	valid := func(name string) bool {
@@ -66,7 +69,7 @@ func (b *webBroker) LoadSchema(ctx context.Context, root string, files map[strin
 	if err != nil {
 		return nil, err
 	}
-	return webSchema{loaded}, nil
+	return webSchema{loadedSchema: loaded}, nil
 }
 
 func (s webSchema) MessageTypes() []string { return s.names }
@@ -85,7 +88,8 @@ func (s webSchema) Decode(ctx context.Context, data []byte, hints []string, opts
 	if err != nil {
 		return webui.Inspection{}, err
 	}
-	if len(value) > 1<<20 {
+	const displayLimit = 1 << 20
+	if len(value) > displayLimit {
 		return webui.Inspection{}, errors.New("decoded Protobuf exceeded the 1 MiB display limit")
 	}
 	notices := []string{selected, warning}
@@ -99,6 +103,11 @@ func (s webSchema) Decode(ctx context.Context, data []byte, hints []string, opts
 			return out, err
 		}
 		notices = append(notices, out.Notice)
+	} else if opts.Mode == "proto-compare" && len(opts.FieldFormats) > 0 {
+		out.Text, err = s.comparisonJSON(ctx, value, selected, opts.FieldFormats, displayLimit)
+		if err != nil {
+			return out, err
+		}
 	} else {
 		out.Text = string(value)
 	}

@@ -4,6 +4,8 @@ let inspection;
 let lastInspection;
 let matchedRanges = [];
 let matchIndex = -1;
+let csvColumns = [];
+let csvDelimiter = "";
 
 // Color only the visible, already formatted JSON. Keep a single text node so
 // searches and selections can span tokens without changing the copied text.
@@ -40,17 +42,19 @@ function payloadQuery(record, reader = readerID) {
 }
 
 function inspectionOptions(mode) {
-  return {mode, delimiter: $("csv-delimiter").value, header: $("csv-header").checked, reader: readerID,
+  const csv = mode === "csv" || mode === "pivot";
+  return {mode, reader: readerID, columns: csv ? csvColumns : undefined,
+    delimiter: csv ? csvDelimiter : undefined, header: csv ? $("csv-header").checked : undefined,
     type: $("proto-override").value, fallback: $("proto-fallback").value, framing: $("proto-framing").value,
     schemaVersion, schema_id: mode.startsWith("proto") ? activeSchema?.id : undefined};
 }
 
 async function fetchInspection(options, signal) {
-  const {record, reader, mode, delimiter, header, type, fallback, framing, schema_id} = options;
+  const {record, reader, mode, delimiter, header, columns, type, fallback, framing, schema_id, field_formats} = options;
   if (mode.startsWith("proto") && !schema_id) throw new Error("Load a Protobuf schema in the inspector first.");
   const response = await fetch("./payload/inspect", {method: "POST", signal,
     headers: {"Content-Type": "application/json"}, body: JSON.stringify({
-      ...payloadQuery(record, reader), mode, delimiter, header, type, fallback, framing, schema_id,
+      ...payloadQuery(record, reader), mode, delimiter, header, columns, type, fallback, framing, schema_id, field_formats,
     })});
   if (response.status === 404) throw new Error("This record is no longer retained. Read it again to inspect its value.");
   if (!response.ok) throw new Error((await response.text()).trim());
@@ -101,6 +105,8 @@ function showInspection({record, mode}, content, notice) {
   container.hidden = !structured;
   if (content) container.replaceChildren(content);
   else container.replaceChildren();
+  $("field-hint").hidden = !container.querySelector("button.tree-leaf");
+  $("field-tree-hint").hidden = mode !== "proto" || !content || !fieldFormats.size;
   const pane = payloadPane();
   pane.scrollTo(0, 0);
   if (focused) pane.focus({preventScroll: true});
@@ -145,6 +151,17 @@ async function inspectRecord(options) {
 }
 
 function treeElement(node, root = false) {
+  if (node.format) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "tree-leaf json-bytes";
+    row.title = "Format field";
+    row.setAttribute("aria-haspopup", "dialog");
+    row.textContent = displayedFormat(node.format).text;
+    byteFields.set(row, node.format);
+    row.onclick = openFieldDialog;
+    return row;
+  }
   const label = span(node.label, "json-" + node.kind);
   if (!node.children?.length) {
     label.classList.add("tree-leaf");
@@ -158,6 +175,181 @@ function treeElement(node, root = false) {
   branch.append(summary);
   for (const child of node.children) branch.append(treeElement(child));
   return branch;
+}
+
+// The server supplies compatible representations. Only the chosen IDs are
+// saved. A WeakMap keeps payloads tied to the lifetime of their tree rows.
+const byteFields = new WeakMap();
+const fieldSessions = new Map();
+let fieldFormatKey;
+let fieldFormats = new Map();
+
+function savedFieldFormats(scope) {
+  return new Map(JSON.parse(localStorage.getItem(scope)));
+}
+
+function loadFieldFormats(key, formats) {
+  $("field-dialog").close();
+  fieldFormatKey = "katui-field-formats:" + JSON.stringify([hostedSession?.scope, ...key]);
+  fieldFormats = new Map(Object.entries(formats || {}));
+  if (!sharedInspectors()) {
+    try { fieldFormats = savedFieldFormats(fieldFormatKey); } catch {}
+  }
+  // Re-read saved settings when returning to a topic, then overlay tab-only edits.
+  for (const [name, id] of fieldSessions.get(fieldFormatKey)?.overrides || []) {
+    if (id) fieldFormats.set(name, id);
+    else fieldFormats.delete(name);
+  }
+}
+
+function displayedFormat({key, suggested, options}) {
+  const id = fieldFormats.get(key) || (suggested && fieldFormats.get("@" + suggested));
+  return options.find(option => option.id === id) || options.find(option => option.id === "base64");
+}
+
+function setFieldFormat(formats, {key, suggested}, id, matching) {
+  const group = "@" + suggested;
+  if (matching) {
+    if (id === "base64") formats.delete(group);
+    else {
+      formats.delete(key);
+      formats.set(group, id);
+    }
+  } else if (id === "base64" && !formats.has(group)) {
+    formats.delete(key);
+  } else {
+    formats.set(key, id);
+  }
+}
+
+function applyFieldFormat(field, id, matching = false) {
+  const remember = $("field-remember").checked;
+  setFieldFormat(fieldFormats, field, id, matching);
+  const overrides = fieldSessions.get(fieldFormatKey)?.overrides ?? new Map();
+  const track = name => {
+    if (remember) overrides.delete(name);
+    else overrides.set(name, fieldFormats.get(name));
+  };
+  if (matching) track("@" + field.suggested);
+  if (!matching || id !== "base64") track(field.key);
+  if (remember && !overrides.size) fieldSessions.delete(fieldFormatKey);
+  else fieldSessions.set(fieldFormatKey, {overrides, remember});
+  $("field-dialog").close();
+  // Preserve open branches, keyboard focus and scroll position.
+  for (const row of $("structured-payload").querySelectorAll("button.tree-leaf")) {
+    const label = displayedFormat(byteFields.get(row)).text;
+    if (label !== row.textContent) row.textContent = label;
+  }
+  refreshPayloadSearch();
+  if (!remember) return;
+  if (sharedInspectors()) {
+    saveInspector("field", {key: field.key, suggested: field.suggested, id, matching});
+    return;
+  }
+  try {
+    // Save only this choice. Other fields can have temporary overrides.
+    const saved = savedFieldFormats(fieldFormatKey);
+    setFieldFormat(saved, field, id, matching);
+    if (saved.size) localStorage.setItem(fieldFormatKey, JSON.stringify([...saved]));
+    else localStorage.removeItem(fieldFormatKey);
+  } catch {
+    inspectStatus("Applied for this tab only. Browser storage is unavailable.");
+  }
+}
+
+function openFieldDialog(event) {
+  const row = event.currentTarget;
+  const selection = window.getSelection();
+  if (event.detail && !selection.isCollapsed && selection.containsNode(row, true)) return;
+  // A live reader can already be decoding the next record when a row is clicked.
+  if ($("follow-records").checked) {
+    $("follow-records").checked = false;
+    selectedRecord = recordKey(inspectorRecord);
+    scheduleDraw();
+  }
+  const field = byteFields.get(row);
+  const dialog = $("field-dialog");
+  const current = displayedFormat(field);
+  const original = field.options.find(option => option.id === "base64");
+  const suggested = field.options.find(option => option.id === field.suggested);
+  $("field-title").textContent = "Format field · " + field.name;
+  $("field-scope").textContent = field.key + " · " + topic;
+  const remember = $("field-remember");
+  remember.checked = fieldSessions.get(fieldFormatKey)?.remember ?? true;
+  remember.onchange = () => {
+    const note = $("field-storage-note");
+    note.textContent = !remember.checked
+      ? "Your next choice applies to this tab only. Saved formats stay unchanged."
+      : sharedInspectors() ? "Your next choice will be shared with the Katui terminal."
+      : "Your next choice will be saved in this browser.";
+    if (remember.checked && !activeSchemaSaved) note.textContent += " To reopen this schema automatically, also select Remember for this topic in Schema.";
+  };
+  remember.onchange();
+  const status = $("field-status");
+  status.textContent = "";
+  let preview = current;
+  const choices = field.options.map(option => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.format = option.id;
+    button.tabIndex = option === current ? 0 : -1;
+    if (option === current) button.setAttribute("aria-current", "true");
+    const text = option.value.length > 120 ? option.value.slice(0, 120) + "…" : option.value;
+    button.append(span(option.label), span(option.id === "utf8" ? JSON.stringify(text) : text, "ellipsis"));
+    if (option === suggested) button.append(span("Suggested", "badge"));
+    button.onfocus = () => {
+      preview = option;
+      if (button.tabIndex !== 0) focusRow(button, choices);
+    };
+    button.onclick = () => applyFieldFormat(field, option.id);
+    return button;
+  });
+  $("field-choices").replaceChildren(...choices);
+  const matching = $("field-matching");
+  matching.hidden = !suggested;
+  if (suggested) {
+    const reset = fieldFormats.has("@" + field.suggested);
+    const name = suggested.id.toUpperCase();
+    matching.firstElementChild.textContent = reset ? "Stop matching " + name + " fields" : "Use " + name + " for matching fields";
+    matching.onclick = () => applyFieldFormat(field, reset ? "base64" : field.suggested, true);
+  }
+  async function copy(option) {
+    if (!option.value) {
+      status.textContent = "This field is empty.";
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(option.value);
+      status.textContent = "Copied " + option.label;
+    } catch {
+      status.textContent = "Clipboard unavailable. Check browser permissions.";
+    }
+  }
+  $("field-base64").onclick = () => copy(original);
+  $("field-copy").onclick = () => copy(preview);
+  dialog.onkeydown = event => {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const tui = $("tui-shortcuts").checked;
+    if (Object.hasOwn(rowMovement, event.key) && (tui || !/^[jk]$/.test(event.key))) {
+      event.preventDefault();
+      const next = field.options.indexOf(preview) + rowMovement[event.key];
+      focusRow(choices[Math.max(0, Math.min(choices.length - 1, next))], choices);
+    } else if (tui) {
+      const action = {s: remember, a: matching, g: $("field-base64"), ".": $("field-copy")}[event.key];
+      if (!action || action.hidden) return;
+      event.preventDefault();
+      if (!event.repeat) action.click();
+    }
+  };
+  dialog.onclose = () => {
+    if (dialog.open) return;
+    $("field-choices").replaceChildren();
+    dialog.onkeydown = dialog.onclose = null;
+    remember.onchange = null;
+    matching.onclick = $("field-base64").onclick = $("field-copy").onclick = null;
+  };
+  dialog.showModal();
+  choices[field.options.indexOf(current)].focus();
 }
 
 function csvElement(view) {
@@ -209,7 +401,8 @@ async function decodeComparisonRecord(record, options, signal) {
 function showComparison(rows) {
   if (!rows.length) return;
   const dialog = $("comparison");
-  const options = $("payload-view").value.startsWith("proto") ? inspectionOptions("proto") : null;
+  const options = $("payload-view").value.startsWith("proto")
+    ? {...inspectionOptions("proto-compare"), field_formats: Object.fromEntries(fieldFormats)} : null;
   let decoded = new Map();
   let pending;
   const pin = $("compare-pin");
@@ -461,20 +654,95 @@ async function copyRawPayload() {
   }
 }
 
+function showColors(enabled) {
+  document.documentElement.classList.toggle("json-colors", enabled);
+  $("toggle-color").setAttribute("aria-pressed", String(enabled));
+  refreshJSONColors();
+}
+
+function setCSVOptions({delimiter, header, columns}) {
+  csvColumns = columns || [];
+  csvDelimiter = delimiter === "Auto" ? "" : delimiter || "";
+  const select = $("csv-delimiter");
+  const custom = $("csv-custom");
+  select.value = csvDelimiter;
+  if (select.selectedIndex === -1) select.value = "custom";
+  custom.hidden = select.value !== "custom";
+  custom.value = custom.hidden ? "" : csvDelimiter;
+  custom.setCustomValidity("");
+  $("csv-header").checked = !!header;
+}
+
+function initCSV() {
+  const select = $("csv-delimiter");
+  const custom = $("csv-custom");
+  function applyDelimiter(value) {
+    csvDelimiter = value;
+    saveInspector("delimiter", {delimiter: value || "Auto"});
+    drawInspector(records.get(selectedRecord));
+  }
+  select.onchange = () => {
+    custom.hidden = select.value !== "custom";
+    if (custom.hidden) applyDelimiter(select.value);
+    else {
+      if (custom.value && custom.validity.valid) applyDelimiter(custom.value);
+      custom.focus();
+      custom.select();
+    }
+  };
+  custom.oninput = () => custom.setCustomValidity("");
+  custom.onkeydown = event => { if (event.key === "Enter") custom.blur(); };
+  custom.onchange = () => {
+    const value = custom.value;
+    if (value !== "\\t" && ([...value].length !== 1 || /["\p{C}]/u.test(value))) {
+      custom.setCustomValidity("Enter a single printable separator or \\t.");
+      custom.reportValidity();
+      return;
+    }
+    applyDelimiter(value);
+  };
+  $("csv-header").onchange = () => {
+    saveInspector("header", {header: $("csv-header").checked});
+    drawInspector(records.get(selectedRecord));
+  };
+  const dialog = $("csv-columns-dialog");
+  const names = $("csv-columns");
+  $("csv-columns-open").onclick = () => {
+    names.value = csvColumns.join("\n");
+    names.setCustomValidity("");
+    $("csv-columns-note").textContent = sharedInspectors()
+      ? "Apply saves names for this topic in Katui web and terminal. Clear all to reset."
+      : "Names apply in this tab. Clear all to reset.";
+    dialog.showModal();
+  };
+  $("csv-columns-cancel").onclick = () => dialog.close();
+  names.oninput = () => names.setCustomValidity("");
+  $("csv-columns-form").onsubmit = event => {
+    event.preventDefault();
+    const columns = names.value.split("\n");
+    while (columns.at(-1) === "") columns.pop();
+    if (columns.length > 64 || columns.some(name => [...name].length > 256)) {
+      names.setCustomValidity("Use up to 64 columns with at most 256 characters each.");
+      names.reportValidity();
+      return;
+    }
+    csvColumns = columns;
+    saveInspector("columns", {columns});
+    dialog.close();
+    drawInspector(records.get(selectedRecord));
+  };
+}
+
 function initPayload() {
   $("download-payload").onclick = flushRecordDraw;
-  const toggle = $("toggle-color");
-  const showColors = enabled => {
-    document.documentElement.classList.toggle("json-colors", enabled);
-    toggle.setAttribute("aria-pressed", String(enabled));
-    refreshJSONColors();
-  };
+  initCSV();
   let enabled = true;
   try { enabled = localStorage.getItem("katui-json-colors") !== "off"; } catch {}
   showColors(enabled);
-  toggle.onclick = () => {
-    enabled = !enabled;
+  $("toggle-color").onclick = () => {
+    const enabled = !document.documentElement.classList.contains("json-colors");
     showColors(enabled);
+    if (sharedInspectors()) return saveInspector("colors", {json_colors_off: !enabled});
     try { localStorage.setItem("katui-json-colors", enabled ? "on" : "off"); } catch {}
   };
   $("find-payload").onclick = openPayloadSearch;
@@ -498,9 +766,6 @@ function initPayload() {
       closePayloadSearch();
     }
   };
-  for (const id of ["csv-delimiter", "csv-header"]) {
-    $(id).onchange = () => drawInspector(records.get(selectedRecord));
-  }
   $("compare-record").onclick = () => {
     flushRecordDraw();
     showComparison([...checkedRecords].map(id => records.get(id)).filter(Boolean));

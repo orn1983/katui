@@ -51,7 +51,7 @@ func TestLargePayloadOverrideAcrossFormats(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := newUI(t.Context(), &broker{options: options{structuredInput: 1 << 20, renderedOutput: 2 << 20}})
-	profiles := map[string]profile{"events": {delimiter: ",", header: true, Protobuf: &protoProfile{Path: schema, Message: "Record", Framing: "raw"}}}
+	profiles := map[string]profile{"events": {Delimiter: ",", Header: true, Protobuf: &protoProfile{Path: schema, Message: "Record", Framing: "raw"}}}
 	for _, mode := range []string{"pretty", "tree", "csv-pivot", "csv-table", "proto-pretty", "proto-tree"} {
 		t.Run(mode, func(t *testing.T) {
 			size := u.b.structuredInput + 1024

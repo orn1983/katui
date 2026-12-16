@@ -117,6 +117,10 @@ func jsonValueContext(ctx context.Context, data []byte) (any, error) {
 // marshalJSONNode encodes a selected subtree using the same ordering and
 // escaping as json.Marshal, without recursing through nested maps and slices.
 func marshalJSONNode(ctx context.Context, value any, limit int) ([]byte, error) {
+	return marshalJSONFields(ctx, value, limit, nil)
+}
+
+func marshalJSONFields(ctx context.Context, value any, limit int, formats map[string]string) ([]byte, error) {
 	type frame struct {
 		object map[string]any
 		keys   []string
@@ -126,8 +130,15 @@ func marshalJSONNode(ctx context.Context, value any, limit int) ([]byte, error) 
 	var stack []frame
 	var out []byte
 	appendScalar := func(v any) error {
-		if scalar, ok := v.(protoTreeScalar); ok {
+		switch scalar := v.(type) {
+		case protoTreeScalar:
 			v = scalar.raw
+		case protoBytes:
+			id, text := scalar.formatted(formats)
+			if id == "hex" {
+				text = "0x" + text
+			}
+			v = text
 		}
 		if s, ok := v.(string); ok && len(s) > limit-len(out) {
 			return errRenderLimit

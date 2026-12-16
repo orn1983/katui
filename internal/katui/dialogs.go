@@ -427,6 +427,9 @@ func (u *ui) help() {
 		"In comparison, " + k("i") + " switches sides. Copy and Save use the active side. " + k("z") + " opens all checked records.",
 		k("o") + " CSV columns  " + k("d") + " Delimiter  " + k("Alt+H") + " Header",
 		k("u") + " Protobuf schema editor  " + k("Alt+B") + " Browse schema files  " + k("T") + " Protobuf type  ·  Choose Auto to match a Kafka header",
+		"In the schema editor, " + k("Alt+S") + " toggles Remember for this topic and " + k("Alt+D") + " forgets a saved schema.",
+		k(string(formatFieldKey)) + " or " + k("Enter") + " Format a Protobuf bytes field in the tree. Choose Base64 to restore its original display.",
+		"In the field picker, " + k("s") + " toggles saving in shared settings. Turn it off for a session-only choice.",
 		k(string(toggleColorsKey)) + " " + toggleColorLabel + " in JSON and Protobuf text and trees",
 		k(string(copyValueKey)) + " Copy Raw Value  " + k(string(copyViewKey)) + " Copy View  " + k("s") + " Save value to file",
 		"In Scroll mode, " + k("←/→") + " Pan 8 columns  " + k("↑/↓") + " Scroll 4 lines",
@@ -492,6 +495,9 @@ func (p *payloadPane) commands() {
 func (d *dialog) addPayloadCommands(list *tview.List, p *payloadPane) {
 	list.AddItem("Copy Raw Value", "", copyValueKey, func() { d.close(); p.copyValue() })
 	list.AddItem("Copy View", "", copyViewKey, func() { d.close(); p.copyView() })
+	if p.selectedByteField() != nil {
+		list.AddItem("Format field", "", formatFieldKey, func() { d.close(); p.shortcut(formatFieldKey) })
+	}
 	if jsonColorMode(p.modeName) {
 		list.AddItem(toggleColorLabel, "", toggleColorsKey, func() { d.close(); p.toggleJSONColors() })
 	}

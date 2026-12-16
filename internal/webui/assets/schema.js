@@ -10,7 +10,57 @@ let schemaPreviewTimer;
 let schemaPreferredType;
 let schemaKey;
 let schemaRemembered = false;
+let activeSchemaSaved = false;
+let inspectorQueue = Promise.resolve();
 const schemaFileName = /\.(proto|pb|desc|protoset)$/i;
+
+function sharedInspectors() {
+  return !hostedSession && overview.shared_inspectors === true;
+}
+
+// Bind writes to the topic at the time of the edit. Reading a new topic waits
+// for preceding writes, including if the user quickly switches away and back.
+function inspectorRequest(action, changes = {}, signal) {
+  const body = JSON.stringify({session, topic, action, ...changes});
+  const result = inspectorQueue.then(async () => {
+    signal?.throwIfAborted();
+    const response = await fetch("./inspector", {method: "POST", signal,
+      headers: {"Content-Type": "application/json"}, body});
+    if (!response.ok) throw new Error((await response.text()).trim());
+    return response.json();
+  });
+  inspectorQueue = result.catch(() => {});
+  return result;
+}
+
+function inspectorNotice(text) {
+  $("schema-notice").textContent = text;
+  $("schema-notice").hidden = !text;
+}
+
+function saveInspector(action, changes) {
+  if (!sharedInspectors() || (!schemaKey && action !== "colors")) return;
+  const key = schemaKey;
+  inspectorRequest(action, changes).catch(error => {
+    if (schemaKey === key) inspectorNotice("Could not save inspector settings. " + error.message);
+  });
+}
+
+function protoView(value) {
+  return value === "proto" ? "proto" : "proto-tree";
+}
+
+function currentSchemaSettings() {
+  return {schema_id: activeSchema.id, fallback: $("proto-fallback").value,
+    framing: $("proto-framing").value, mode: $("payload-view").value};
+}
+
+function setInspectorBusy(busy) {
+  for (const id of ["payload-view", "toggle-color", "csv-delimiter", "csv-custom", "csv-header", "csv-columns-open",
+                    "proto-fallback", "proto-override", "proto-framing"]) {
+    $(id).disabled = busy;
+  }
+}
 
 // Store a snapshot of just the selected uploads, never credentials or records.
 // IndexedDB can store binary descriptor sets and imported files without base64.
@@ -80,7 +130,8 @@ function setInspectorSchema(schema, settings = {}) {
   fillSchemaSelect($("proto-override"), [["", "Auto"], ...types], "");
   $("proto-framing").value = settings.framing || "raw";
   const view = $("payload-view");
-  if (schema) view.value = settings.view;
+  if (settings.mode) view.value = settings.mode;
+  else if (schema) view.value = protoView(settings.view);
   else if (view.value.startsWith("proto")) view.value = "auto";
   schemaVersion++;
   drawInspector(records.get(selectedRecord));
@@ -100,12 +151,71 @@ async function uploadSchema({root, files}, signal, preview) {
 
 function resetStreamSchema() {
   cancelSchemaPreview();
+  $("field-dialog").close();
   schemaRequest?.abort();
   schemaRequest = schemaKey = schemaCandidate = undefined;
-  schemaRemembered = false;
+  schemaRemembered = activeSchemaSaved = false;
+  setInspectorBusy(false);
   setInspectorSchema();
   setProducerTypes();
   if ($("schema-dialog").open) $("schema-dialog").close();
+}
+
+// Migrate earlier browser choices without overwriting settings from the
+// terminal. Remove each old copy only after Katui has saved its replacement.
+async function migrateInspector(key, prefs, signal) {
+  const scope = fieldFormatKey;
+  let formats, colors;
+  try {
+    formats = savedFieldFormats(scope);
+    colors = localStorage.getItem("katui-json-colors");
+  } catch {}
+  if (!prefs.has_preferences && colors === "off") {
+    await inspectorRequest("colors", {json_colors_off: true}, signal);
+    signal.throwIfAborted();
+    prefs.json_colors_off = true;
+    localStorage.removeItem("katui-json-colors");
+  }
+  if (formats?.size) {
+    const imported = await inspectorRequest("import", {field_formats: Object.fromEntries(formats)}, signal);
+    signal.throwIfAborted();
+    prefs.field_formats = imported.field_formats;
+    localStorage.removeItem(scope);
+  }
+  if (prefs.remembered || prefs.skip_schema_import || activeSchema) return;
+  const saved = await schemaPreference(key, "get");
+  signal.throwIfAborted();
+  if (!saved) return;
+  const schema = await uploadSchema(saved, signal, false);
+  signal.throwIfAborted();
+  const fallback = saved.fallback || schema.types[0], framing = saved.framing || "raw";
+  prefs.schema = {...schema, fallback, framing};
+  prefs.mode ||= protoView(saved.view);
+  await inspectorRequest("schema", {schema_id: schema.id, fallback, framing, mode: prefs.mode, migration: true}, signal);
+  signal.throwIfAborted();
+  prefs.remembered = true;
+  await schemaPreference(key, "delete");
+}
+
+async function restoreSharedInspector(key, signal) {
+  const prefs = await inspectorRequest("get", {}, signal);
+  signal.throwIfAborted();
+  try {
+    await migrateInspector(key, prefs, signal);
+  } catch (error) {
+    prefs.warning ||= "Could not import previous browser settings. " + error.message;
+  }
+  signal.throwIfAborted();
+  setCSVOptions(prefs);
+  showColors(!prefs.json_colors_off);
+  loadFieldFormats(key, prefs.field_formats);
+  schemaRemembered = !!prefs.remembered;
+  activeSchemaSaved = schemaRemembered && !!prefs.schema;
+  if (prefs.schema || !activeSchema) {
+    const mode = prefs.mode || (prefs.schema ? "proto-tree" : "auto");
+    setInspectorSchema(prefs.schema, {...prefs.schema, mode});
+  }
+  if (prefs.warning) inspectorNotice(prefs.warning);
 }
 
 // The server owns compiled schemas only for the current event stream. Re-load
@@ -117,30 +227,47 @@ async function restoreTopicSchema() {
   cancelSchemaPreview();
   schemaRequest?.abort();
   // A schema chosen in an empty Messages workspace belongs to the first topic.
-  if (schemaKey) setInspectorSchema();
+  if (schemaKey) {
+    if (sharedInspectors()) setCSVOptions({});
+    setInspectorSchema(undefined, sharedInspectors() ? {mode: "auto"} : {});
+  }
   schemaKey = key;
-  schemaRemembered = false;
+  loadFieldFormats(key);
+  schemaRemembered = activeSchemaSaved = false;
   $("schema-notice").hidden = true;
   const request = new AbortController();
   schemaRequest = request;
   try {
+    if (sharedInspectors()) {
+      setInspectorBusy(true);
+      return await restoreSharedInspector(key, request.signal);
+    }
     const saved = await schemaPreference(key, "get");
     if (!saved || request.signal.aborted) return;
     schemaRemembered = true;
     const schema = await uploadSchema(saved, request.signal, false);
-    if (!request.signal.aborted) setInspectorSchema(schema, saved);
+    if (request.signal.aborted) return;
+    activeSchemaSaved = true;
+    setInspectorSchema(schema, saved);
   } catch (error) {
     if (request.signal.aborted) return;
-    $("schema-notice").textContent = schemaRemembered
+    inspectorNotice(sharedInspectors() ? "Could not load all inspector settings. " + error.message : schemaRemembered
       ? "Could not reload the saved schema. Open Protobuf schema to replace or forget it. " + error.message
-      : "Browser storage is unavailable. Protobuf settings will only last for this tab.";
-    $("schema-notice").hidden = false;
+      : "Browser storage is unavailable. Protobuf settings will only last for this tab.");
   } finally {
     if (schemaRequest === request) {
       schemaRequest = undefined;
+      setInspectorBusy(false);
       if ($("schema-dialog").open) initSchemaSelection();
     }
   }
+}
+
+function updateSchemaStorageNote() {
+  const destination = sharedInspectors() ? "Katui web and terminal" : "this browser";
+  $("schema-storage-note").textContent = $("schema-remember").checked
+    ? "Save the schema and decoding settings for " + topic + " in " + destination + "."
+    : "Apply in this tab only." + (schemaRemembered ? " Use Forget to remove the saved schema." : "");
 }
 
 function initSchemaSelection() {
@@ -151,8 +278,8 @@ function initSchemaSelection() {
   $("schema-framing").value = $("proto-framing").value;
   $("schema-framing-label").hidden = $("schema-auto").hidden = producer;
   $("schema-storage").hidden = producer || !schemaKey;
-  $("schema-remember").checked = schemaRemembered;
-  $("schema-storage-note").textContent = "Save a copy of the uploaded files in this browser and reload them for " + topic + " on " + (schemaKey?.[0] || "") + ".";
+  $("schema-remember").checked = activeSchemaSaved;
+  updateSchemaStorageNote();
   $("schema-forget").hidden = producer || !schemaRemembered;
   showSchemaCandidate(producer ? producerSchema || activeSchema : activeSchema);
 }
@@ -263,11 +390,19 @@ async function loadSchemaCandidate(signal) {
 }
 
 async function forgetSchema(signal) {
-  await schemaPreference(schemaKey, "delete");
+  const key = schemaKey;
+  if (sharedInspectors()) {
+    await inspectorRequest("forget", {}, signal);
+    // Katui now skips legacy imports, even when browser storage is unavailable.
+    try { await schemaPreference(key, "delete"); } catch {}
+  } else {
+    await schemaPreference(key, "delete");
+  }
   if (signal.aborted) return;
-  schemaRemembered = $("schema-remember").checked = false;
+  schemaRemembered = activeSchemaSaved = $("schema-remember").checked = false;
+  updateSchemaStorageNote();
   $("schema-forget").hidden = $("schema-notice").hidden = true;
-  $("schema-state").textContent = "Removed the saved copy from this browser.";
+  $("schema-state").textContent = "Removed the saved schema." + (activeSchema ? " The current tab can still use it." : "");
 }
 
 async function applySchema(signal) {
@@ -282,24 +417,23 @@ async function applySchema(signal) {
   if (producer) {
     setProducerTypes(schema, message);
   } else {
-    const view = $("payload-view").value === "proto-tree" ? "proto-tree" : "proto";
+    const view = protoView($("payload-view").value);
     const settings = {fallback: message, framing: $("schema-framing").value, view};
     setInspectorSchema(schema, settings);
+    activeSchemaSaved = false;
     $("schema-notice").hidden = true;
     if (schemaKey && $("schema-remember").checked) {
-      try {
-        await schemaPreference(schemaKey, "put", {...settings, root: schema.root, files: schema.files});
-        if (signal.aborted) return;
-        schemaRemembered = true;
-      } catch {
-        throw new Error("Applied for this tab, but the browser could not save the schema. Check storage permissions or space.");
-      }
-    } else if (schemaRemembered) await forgetSchema(signal);
+      if (sharedInspectors()) await inspectorRequest("schema", currentSchemaSettings(), signal);
+      else await schemaPreference(schemaKey, "put", {...settings, root: schema.root, files: schema.files});
+      if (signal.aborted) return;
+      schemaRemembered = activeSchemaSaved = true;
+    }
   }
   if (!signal.aborted) $("schema-dialog").close();
 }
 
 function initSchema() {
+  $("schema-remember").onchange = updateSchemaStorageNote;
   $("inspect-schema").onclick = openSchema;
   $("produce-schema").onclick = openSchema;
   $("schema-close").onclick = () => { if (!schemaRequest) $("schema-dialog").close(); };
@@ -313,8 +447,11 @@ function initSchema() {
   $("schema-files").onchange = $("schema-folder").onchange = $("schema-root").onchange = schemaOptionsChanged;
   $("schema-source").oninput = schemaOptionsChanged;
   $("schema-type").onchange = () => { schemaPreferredType = $("schema-type").value; };
-  for (const id of ["proto-fallback", "proto-override", "proto-framing"]) {
-    $(id).onchange = () => drawInspector(records.get(selectedRecord));
+  for (const field of ["fallback", "override", "framing"]) {
+    $("proto-" + field).onchange = () => {
+      drawInspector(records.get(selectedRecord));
+      if (activeSchemaSaved && field !== "override") saveInspector(field, currentSchemaSettings());
+    };
   }
   $("schema-apply").onclick = () => runSchemaAction(applySchema);
   $("schema-forget").onclick = () => runSchemaAction(forgetSchema);

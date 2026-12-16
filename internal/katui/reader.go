@@ -523,6 +523,7 @@ func (u *ui) beginReader(topic string, opts consumeOptions) error {
 	}
 	u.stopReader()
 	u.resetMessages()
+	u.reloadInspectorPreferences()
 	u.readTopic = topic
 	// Apply Live to this read only. Preserve the user's setting for other starts.
 	if opts.start == startEnd {

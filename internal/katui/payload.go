@@ -20,8 +20,8 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-var modes = []string{"raw", "pretty", "tree", "csv-table", "csv-pivot", "proto-pretty", "proto-tree"}
-var modeLabels = []string{"Raw", "JSON formatted text", "JSON tree", "CSV table", "CSV pivot", "Protobuf JSON", "Protobuf tree"}
+var modes = []string{"raw", "pretty", "tree", "csv-table", "csv-pivot", "proto-tree", "proto-pretty"}
+var modeLabels = []string{"Raw", "JSON formatted text", "JSON tree", "CSV table", "CSV pivot", "Protobuf tree", "Protobuf JSON"}
 
 const (
 	defaultRenderedOutput  = 32 << 20
@@ -75,6 +75,8 @@ func (n *payloadNode) treeKind() string {
 	switch v := n.value.(type) {
 	case protoTreeScalar:
 		return v.kind
+	case protoBytes:
+		return "bytes"
 	case map[string]any, objectRange:
 		return "object"
 	case []any:
@@ -223,17 +225,18 @@ func newTreeNode(label string, value any, parent *payloadNode) *payloadNode {
 		n.label += fmt.Sprintf(" {%d}", len(v))
 	case []any:
 		n.label += fmt.Sprintf(" [%d]", len(v))
+	case protoBytes:
+		v.row = n.label
+		n.value = v
+		n.label = v.label("base64", v.raw)
+		n.search += " " + v.raw
 	case protoTreeScalar:
 		text, ok := v.raw.(string)
 		if !ok {
 			text = fmt.Sprint(v.raw) // Unknown enum numbers stay numeric.
 		}
 		n.search += " " + text
-		text = shortened(text, 240)
-		if v.kind == "bytes" {
-			text = "base64 " + prettyValue(text)
-		}
-		n.label += " = " + text
+		n.label += " = " + shortened(text, 240)
 	case string:
 		n.search += " " + v
 		n.label += " = " + prettyValue(shortened(v, 240))
@@ -402,7 +405,7 @@ type csvData struct {
 }
 
 func parseCSV(ctx context.Context, raw string, p profile, full bool, rowLimit, cellBudget int) (csvData, []string, error) {
-	sep, err := delimiter(p.delimiter, raw)
+	sep, err := delimiter(p.Delimiter, raw)
 	if err != nil {
 		return csvData{}, nil, err
 	}
@@ -438,7 +441,7 @@ func parseCSV(ctx context.Context, raw string, p profile, full bool, rowLimit, c
 		n = max(n, len(row))
 		return row
 	}
-	if p.header {
+	if p.Header {
 		header, err := reader.Read()
 		if err != nil && err != io.EOF {
 			return data, nil, err
@@ -477,7 +480,7 @@ func parseCSV(ctx context.Context, raw string, p profile, full bool, rowLimit, c
 		data.names = append(data.names, name)
 	}
 	var notices []string
-	if p.header && len(data.rows) == 0 && !rowCap {
+	if p.Header && len(data.rows) == 0 && !rowCap {
 		notices = append(notices, "Header row only. No data rows remain.")
 	}
 	if rowCap {
@@ -865,7 +868,7 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 		}
 		if err == nil && treeMode(mode) && ctx.Err() == nil {
 			var obj any
-			obj, err = decodeTreeValue(ctx, value, schema, message)
+			obj, err = decodeTreeValue(ctx, value, schema, message, r.id.Topic)
 			if err == nil {
 				node, limited := buildTree(ctx, id, obj, full)
 				nodes = append(nodes, node)
@@ -875,7 +878,9 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 			}
 		}
 		var formatted string
-		if err == nil {
+		if err == nil && mode == "proto-compare" && len(p.FieldFormats) > 0 {
+			formatted, err = schema.comparisonJSON(ctx, value, message, p.FieldFormats, outputLimit)
+		} else if err == nil {
 			formatted, err = prettyJSON(ctx, value, outputLimit)
 		}
 		if err != nil {

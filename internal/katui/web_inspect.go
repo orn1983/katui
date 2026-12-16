@@ -16,7 +16,10 @@ func (b *webBroker) Inspect(ctx context.Context, value []byte, opts webui.Inspec
 	if opts.Mode == "tree" {
 		return inspectWebTree(ctx, "Root", value, nil)
 	}
-	data, notices, err := parseCSV(ctx, string(value), profile{header: opts.Header, delimiter: opts.Delimiter}, false, 200, 256<<10)
+	if err := validateColumns(opts.Columns); err != nil {
+		return webui.Inspection{}, err
+	}
+	data, notices, err := parseCSV(ctx, string(value), profile{Header: opts.Header, Delimiter: opts.Delimiter, Columns: opts.Columns}, false, 200, 256<<10)
 	if err != nil {
 		return webui.Inspection{}, err
 	}
@@ -39,7 +42,7 @@ func (b *webBroker) Inspect(ctx context.Context, value []byte, opts webui.Inspec
 }
 
 func inspectWebTree(ctx context.Context, label string, value []byte, schema *loadedSchema) (webui.Inspection, error) {
-	decoded, err := decodeTreeValue(ctx, value, schema, label)
+	decoded, err := decodeTreeValue(ctx, value, schema, label, "")
 	if err != nil {
 		return webui.Inspection{}, err
 	}
@@ -52,7 +55,7 @@ func inspectWebTree(ctx context.Context, label string, value []byte, schema *loa
 }
 
 func webTree(node *payloadNode) webui.TreeNode {
-	out := webui.TreeNode{Label: node.label, Kind: node.treeKind()}
+	out := webui.TreeNode{Label: node.label, Kind: node.treeKind(), Format: node.fieldFormat()}
 	for _, child := range node.children {
 		out.Children = append(out.Children, webTree(child))
 	}

@@ -145,6 +145,7 @@ func RunWeb(ctx context.Context, args []string) int {
 	}
 	profile := flags.String("cluster", "", "use one saved profile (default on loopback: choose from Katui's saved profiles)")
 	clusterFile := flags.String("profiles-file", "", "server-side connection profile catalog to make available in the browser")
+	inspector := flags.String("inspector-config", "", "local inspector preferences (defaults to Katui's inspectors.json on loopback)")
 	config := flags.String("client-config", "", "server-side JSON broker connection settings")
 	sizeConfig := flags.String("size-client-config", "", "optional server-side JSON disk-query connection settings")
 	allowProduce := flags.Bool("enable-produce", false, "allow reviewed message production using the configured Kafka identity")
@@ -173,7 +174,7 @@ func RunWeb(ctx context.Context, args []string) int {
 	emptyTarget, localFlag := false, false
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "b", "bootstrap-server", "profiles-file", "cluster":
+		case "b", "bootstrap-server", "profiles-file", "cluster", "inspector-config":
 			emptyTarget = emptyTarget || strings.TrimSpace(f.Value.String()) == ""
 			localFlag = true
 		case "allowed-host", "client-config", "size-client-config", "payload-storage-mib":
@@ -211,15 +212,22 @@ func RunWeb(ctx context.Context, args []string) int {
 		return 0
 	}
 	automatic := seeds == "" && *profile == "" && *clusterFile == ""
-	if automatic && (!webui.LocalAddress(*address) || len(hosts) != 0) {
-		fmt.Fprintln(os.Stderr, "katui-web: automatic profile selection requires a loopback listener without --allowed-host. Specify -b or --cluster instead.")
+	local := webui.LocalAddress(*address) && len(hosts) == 0
+	if !local && (automatic || *inspector != "") {
+		fmt.Fprintln(os.Stderr, "katui-web: automatic profile selection and --inspector-config require a loopback listener without --allowed-host.")
 		return 2
+	}
+	// An explicit profile catalog can belong to a different user. Don't
+	// implicitly mix their settings with the personal inspector file.
+	features.SharedInspectors = local && (*clusterFile == "" || *inspector != "")
+	if features.SharedInspectors && *inspector == "" {
+		*inspector = inspectorPath()
 	}
 	if *payloadMiB < 0 || *payloadMiB > 1<<20 {
 		fmt.Fprintln(os.Stderr, "katui-web: invalid payload storage quota")
 		return 2
 	}
-	o := options{config: *config, sizeConfig: *sizeConfig, timeout: 10 * time.Second, profileName: *profile}
+	o := options{config: *config, sizeConfig: *sizeConfig, timeout: 10 * time.Second, profileName: *profile, inspector: expandHome(*inspector)}
 	targets, err := webTargets(o, seeds, *clusterFile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "katui-web:", err)
@@ -340,7 +348,7 @@ func webTargets(o options, seeds, file string) ([]options, error) {
 		if name == o.profileName {
 			continue
 		}
-		other := options{timeout: o.timeout, profileName: name}
+		other := options{timeout: o.timeout, profileName: name, inspector: o.inspector}
 		if err := other.selectConnection(profiles[name]); err != nil {
 			if automatic {
 				log.Printf("katui-web: skipping profile %q: %v", name, err)

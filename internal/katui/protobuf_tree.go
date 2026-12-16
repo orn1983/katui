@@ -2,8 +2,10 @@ package katui
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
+	"github.com/orn1983/katui/internal/fieldformat"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -15,16 +17,36 @@ type protoTreeScalar struct {
 	raw  any
 }
 
-func decodeTreeValue(ctx context.Context, data []byte, schema *loadedSchema, message string) (any, error) {
+type protoTreeDecoder struct {
+	*loadedSchema
+	topic string
+}
+
+// Comparisons need complete, searchable text. Use the same schema annotations
+// as the tree without building widgets or imposing the tree preview limits.
+func (s *loadedSchema) comparisonJSON(ctx context.Context, data []byte, message string, formats map[string]string, limit int) (string, error) {
+	value, err := decodeTreeValue(ctx, data, s, message, "")
+	if err != nil {
+		return "", err
+	}
+	raw, err := marshalJSONFields(ctx, value, limit, formats)
+	if err != nil {
+		return "", err
+	}
+	return prettyJSON(ctx, raw, limit)
+}
+
+func decodeTreeValue(ctx context.Context, data []byte, schema *loadedSchema, message, topic string) (any, error) {
 	value, err := jsonValueContext(ctx, data)
 	if err != nil || schema == nil {
 		return value, err
 	}
-	value = schema.treeMessage(ctx, schema.messages[message], value)
+	decoder := protoTreeDecoder{schema, topic}
+	value = decoder.treeMessage(ctx, schema.messages[message], value)
 	return value, ctx.Err()
 }
 
-func (s *loadedSchema) treeMessage(ctx context.Context, msg protoreflect.MessageDescriptor, value any) any {
+func (s protoTreeDecoder) treeMessage(ctx context.Context, msg protoreflect.MessageDescriptor, value any) any {
 	if msg == nil || ctx.Err() != nil {
 		return value
 	}
@@ -75,7 +97,7 @@ func (s *loadedSchema) treeMessage(ctx context.Context, msg protoreflect.Message
 				if ctx.Err() != nil {
 					break
 				}
-				entries[k] = s.treeScalar(ctx, field.MapValue(), v)
+				entries[k] = s.treeScalar(ctx, field, v)
 			}
 		case field.IsList():
 			items, _ := item.([]any)
@@ -92,13 +114,25 @@ func (s *loadedSchema) treeMessage(ctx context.Context, msg protoreflect.Message
 	return value
 }
 
-func (s *loadedSchema) treeScalar(ctx context.Context, field protoreflect.FieldDescriptor, value any) any {
+func (s protoTreeDecoder) treeScalar(ctx context.Context, field protoreflect.FieldDescriptor, value any) any {
 	if value == nil || field == nil {
 		return value
 	}
-	switch field.Kind() {
+	// A rule belongs to the declared field, including for map values and
+	// wrapped bytes. Synthetic entry descriptors and map keys are unstable.
+	elem := field
+	if field.IsMap() {
+		elem = field.MapValue()
+	}
+	if elem.Kind() == protoreflect.BytesKind || elem.Message() != nil && elem.Message().FullName() == "google.protobuf.BytesValue" {
+		if raw, ok := value.(string); ok {
+			key := string(field.ContainingMessage().FullName()) + "#" + strconv.Itoa(int(field.Number()))
+			return protoBytes{key: key, name: field.JSONName(), topic: s.topic, raw: raw, suggested: fieldformat.Suggest(field.JSONName(), raw)}
+		}
+	}
+	switch elem.Kind() {
 	case protoreflect.MessageKind, protoreflect.GroupKind:
-		return s.treeMessage(ctx, field.Message(), value)
+		return s.treeMessage(ctx, elem.Message(), value)
 	case protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind,
 		protoreflect.Uint64Kind, protoreflect.Fixed64Kind, protoreflect.FloatKind, protoreflect.DoubleKind:
 		// Finite floats are already numbers. NaN and infinities are quoted.
@@ -107,8 +141,6 @@ func (s *loadedSchema) treeScalar(ctx context.Context, field protoreflect.FieldD
 		}
 	case protoreflect.EnumKind:
 		return protoTreeScalar{"enum", value}
-	case protoreflect.BytesKind:
-		return protoTreeScalar{"bytes", value}
 	}
 	return value
 }

@@ -105,6 +105,7 @@ func newHostedApp(ctx context.Context, login *oidcLogin, origin, deviceKey strin
 	}
 	// As with local profiles, suspend polling when the last tab goes away.
 	features.OnDemand = true
+	features.SharedInspectors = false
 	return &hostedApp{
 		ctx: ctx, login: login, origin: origin, deviceKey: []byte(deviceKey), cookie: cookie,
 		features: features, connect: connect, sessions: make(map[string]*browserSession),

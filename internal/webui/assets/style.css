@@ -269,8 +269,8 @@ dialog::backdrop { background: #040910b5; }
 #schema-form :is(#schema-root-label, label:has(textarea), #schema-storage, #schema-auto) { grid-column: 1 / -1; }
 #schema-form #schema-options { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); border-top: 1px solid var(--line); padding-top: .6rem; }
 #schema-options:has(#schema-framing-label[hidden]) label:first-child { grid-column: 1 / -1; }
-#schema-storage .inline-control { color: var(--text); }
-#schema-form #schema-storage-note { margin-top: .25rem; }
+:is(#schema-storage, #field-dialog) .inline-control { color: var(--text); }
+#schema-form #schema-storage-note, #field-dialog #field-storage-note { margin-top: .25rem; }
 #schema-forget { margin-right: auto; }
 @media (max-width: 600px) {
   #schema-form fieldset, #schema-form #schema-options { grid-template-columns: minmax(0, 1fr); }
@@ -339,7 +339,27 @@ dialog::backdrop { background: #040910b5; }
 .structured-payload summary { cursor: pointer; overflow-wrap: anywhere; }
 .structured-payload details > :not(summary) { margin-left: 1rem; }
 .tree-leaf { display: block; font: .85rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+#structured-payload button.tree-leaf {
+  text-align: left; background: transparent; border: 0; border-radius: 0; padding: 0; outline-offset: -1px;
+  user-select: text; -webkit-user-select: text;
+}
+#structured-payload button.tree-leaf:is(:hover, :focus) { background: var(--hover); text-decoration: underline dotted; }
+#field-dialog { width: min(41rem, calc(100% - 1.5rem)); }
+#field-dialog :is(h2, p) { margin: 0; overflow-wrap: anywhere; }
+#field-dialog .consume-form { grid-template-columns: minmax(0, 1fr); }
+#field-choices { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
+#field-choices button {
+  display: grid; grid-template-columns: minmax(6rem, 28%) minmax(0, 1fr) auto;
+  align-items: center; gap: .5rem; text-align: left;
+}
+#field-choices button[tabindex="0"] { background: var(--selected); color: var(--accent); }
+#field-choices button[aria-current] > :first-child::before { content: "✓ "; }
+#field-choices button:hover { background: var(--hover); }
+#field-choices .ellipsis { font-family: ui-monospace, monospace; }
+#field-status { color: var(--muted); text-align: right; min-height: 1.4em; }
 .csv-view th, .csv-view td { text-align: left; }
+#csv-columns-form textarea { width: 100%; resize: vertical; }
+#csv-columns-note { margin: 0; }
 #comparison { width: min(66rem, calc(100% - 1.5rem)); }
 .comparison-controls { padding: .5rem .8rem; }
 .comparison-controls [aria-pressed="true"] { color: var(--accent); background: var(--selected); }

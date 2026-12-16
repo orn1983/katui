@@ -66,9 +66,10 @@ type Backend interface {
 }
 
 type Features struct {
-	Produce  bool
-	Admin    bool
-	OnDemand bool // Connect on selection and suspend polling without viewers.
+	Produce          bool
+	Admin            bool
+	OnDemand         bool // Connect on selection and suspend polling without viewers.
+	SharedInspectors bool // Personal loopback servers only.
 }
 
 type server struct {
@@ -131,6 +132,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /payload/inspect", s.inspectPayload)
 	mux.HandleFunc("POST /schema", s.uploadSchema)
 	mux.HandleFunc("POST /schema/apply", s.applySchema)
+	if s.features.SharedInspectors {
+		mux.HandleFunc("POST /inspector", s.inspectorPreferences)
+	}
 	if s.features.Produce {
 		mux.HandleFunc("POST /produce/review", s.reviewProduce)
 		mux.HandleFunc("POST /produce/send", s.sendProduce)
@@ -287,6 +291,9 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 }
 
 func Serve(ctx context.Context, address string, hosts AllowedHosts, features Features, clusters []Cluster) error {
+	if features.SharedInspectors && (!LocalAddress(address) || len(hosts) != 0) {
+		return fmt.Errorf("shared inspector preferences require a private loopback listener")
+	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	return serveHTTP(ctx, address, hosts.protect(clusterRoutes(ctx, features, clusters)))

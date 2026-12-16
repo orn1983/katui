@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/orn1983/katui/internal/fieldformat"
 )
 
 const retainedRecords = 200
@@ -19,18 +21,21 @@ type Payload struct {
 }
 
 type InspectOptions struct {
-	Mode      string `json:"mode"`
-	Delimiter string `json:"delimiter"`
-	Header    bool   `json:"header"`
-	Type      string `json:"type"`
-	Fallback  string `json:"fallback"`
-	Framing   string `json:"framing"`
+	Mode         string            `json:"mode"`
+	Delimiter    string            `json:"delimiter"`
+	Columns      []string          `json:"columns,omitempty"`
+	Header       bool              `json:"header"`
+	Type         string            `json:"type"`
+	Fallback     string            `json:"fallback"`
+	Framing      string            `json:"framing"`
+	FieldFormats map[string]string `json:"field_formats,omitempty"`
 }
 
 type TreeNode struct {
-	Label    string     `json:"label"`
-	Kind     string     `json:"kind"`
-	Children []TreeNode `json:"children,omitempty"`
+	Label    string               `json:"label"`
+	Kind     string               `json:"kind"`
+	Children []TreeNode           `json:"children,omitempty"`
+	Format   *fieldformat.Choices `json:"format,omitempty"`
 }
 
 type Inspection struct {
@@ -134,10 +139,11 @@ func (s *server) inspectPayload(w http.ResponseWriter, r *http.Request) {
 		Offset    string `json:"offset"`
 		InspectOptions
 	}
-	if !decodeCommand(w, r, &req, 4096) {
+	// Comparisons carry the topic's field IDs and selected format names.
+	if !decodeCommand(w, r, &req, 128<<10) {
 		return
 	}
-	isProto := req.Mode == "proto" || req.Mode == "proto-tree"
+	isProto := req.Mode == "proto" || req.Mode == "proto-tree" || req.Mode == "proto-compare"
 	if !validSession(req.Session) || req.Partition < 0 || len(req.Delimiter) > 8 ||
 		(!isProto && req.Mode != "tree" && req.Mode != "csv" && req.Mode != "pivot") {
 		http.Error(w, "invalid inspection options", http.StatusBadRequest)

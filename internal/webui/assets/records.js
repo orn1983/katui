@@ -344,6 +344,7 @@ function initRecords() {
   $("record-filter").oninput = scheduleDraw;
   $("follow-records").onchange = scheduleDraw;
   $("payload-view").onchange = () => {
+    saveInspector("mode", {mode: $("payload-view").value});
     drawInspector(records.get(selectedRecord));
     drawShortcutGuide();
   };

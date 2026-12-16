@@ -57,8 +57,9 @@ function shortcutCommands(origin = document.activeElement) {
       action("u", "Protobuf schema", openSchema),
       action("T", "Protobuf type", () => {
         const view = $("payload-view");
+        if (view.disabled) return;
         if (!view.value.startsWith("proto")) {
-          view.value = "proto";
+          view.value = "proto-tree";
           view.dispatchEvent(new Event("change"));
         }
         if ($("proto-override").length <= 1) openSchema();
@@ -70,7 +71,10 @@ function shortcutCommands(origin = document.activeElement) {
       action("w", "Compare checked", () => { flushRecordDraw(); $("compare-record").click(); }),
       action("Escape", "Back", backFromMessages),
     );
-    if (!$("csv-options").hidden) commands.push(action("d", "Delimiter", () => $("csv-delimiter").focus()));
+    if (!$("csv-options").hidden) commands.push(
+      action("d", "Delimiter", () => $("csv-delimiter").focus()),
+      action("o", "CSV columns", () => $("csv-columns-open").click()),
+    );
   } else if (inventories.has(workspace)) {
     commands.push(action("r", "Reload", () => loadInventory(workspace, true)));
     if (canAdmin && (workspace === "acls" || workspace === "scram")) commands.push(
@@ -134,6 +138,7 @@ function actOnCatalogRow(catalogRow, run) {
 }
 
 function cycleSelect(control) {
+  if (control.disabled) return;
   control.selectedIndex = (control.selectedIndex + 1) % control.options.length;
   control.dispatchEvent(new Event("change"));
 }
@@ -301,6 +306,7 @@ const modalKeys = {
     r: ["admin-review", "Review"], a: ["admin-apply", "Apply reviewed change"],
     p: ["admin-password", "Password"], c: ["admin-repeat", "Repeat password"],
   },
+  "csv-columns-dialog": {a: ["csv-columns-apply", "Apply columns"]},
   "schema-dialog": {
     b: ["schema-files", "Browse files"], i: ["schema-folder", "Import folder"],
     r: ["schema-root", "Root file"], p: ["schema-source", "Paste schema"],
@@ -483,6 +489,11 @@ function handleWorkspaceKey(event) {
     }
     return;
   }
+  if (useTuiKeys && event.key === "F" && target.matches("button.tree-leaf")) {
+    event.preventDefault();
+    if (!event.repeat) target.click();
+    return;
+  }
   if (event.shiftKey && event.key !== "T" && event.key !== "N") return;
   if (useTuiKeys && event.key === " " && target.matches("#records button")) {
     event.preventDefault();
@@ -602,6 +613,8 @@ function showKeyboardReference() {
       ["Arrows / hjkl", "Scroll text or navigate the tree"], ["Enter", "Inspect record or return from Find"],
       ["n / N", "Next / previous match"], ["Alt+B", "Browse Protobuf files in Protobuf view"],
       ["Alt+M / T", "Protobuf fallback / override"],
+      ["F / Enter", "Format the selected Protobuf bytes field"],
+      ["s", "Toggle Remember in the field picker"],
       ["Ctrl+A / y", "Select the payload / copy the selection"],
       ["Alt+← → / Ctrl+← →", "Pan eight columns / half a pane"],
       ["d / Alt+H", "CSV delimiter / toggle header"],
@@ -610,7 +623,7 @@ function showKeyboardReference() {
       ["Tab", "Open the selected row's partitions"], ["↑ ↓ / j k", "Select partition and chart"],
       ["c", "Consume selected partition"], ["Enter / z", "Zoom or restore partition details"],
     ]]);
-    const forms = [["consume", "Consume"], ["schema-dialog", "Protobuf schema"]];
+    const forms = [["consume", "Consume"], ["schema-dialog", "Protobuf schema"], ["csv-columns-dialog", "CSV columns"]];
     if (canProduce) forms.push(["produce-dialog", "Produce"]);
     if (canAdmin) forms.push(["admin-dialog", "Administration"]);
     for (const [id, name] of forms) {
@@ -717,7 +730,7 @@ function initKeyboard() {
     !el.closest("dialog") && !["/", "Shift+/"].includes(el.getAttribute("aria-keyshortcuts")));
   const bindings = keyed.map(el => [el, el.getAttribute("aria-keyshortcuts")]);
   bindings.push([$("toggle-color"), ","], [$("topic-consumers"), "g"], [$("copy"), "."],
-    [$("download-payload"), "s"], [$("csv-delimiter"), "d"], [$("csv-header"), "Alt+h"]);
+    [$("download-payload"), "s"], [$("csv-delimiter"), "d"], [$("csv-header"), "Alt+h"], [$("csv-columns-open"), "o"]);
   const updateShortcuts = () => {
     document.documentElement.dataset.tuiShortcuts = shortcuts.checked ? "on" : "off";
     for (const id of Object.keys(modalKeys)) updateDialogHints($(id));

@@ -12,6 +12,7 @@ const shortcutBackground = "#3c321c"
 const (
 	copyValueKey    = 'g'
 	copyViewKey     = '.'
+	formatFieldKey  = 'F'
 	toggleColorsKey = ','
 	aclBrowserKey   = '5'
 	scramBrowserKey = '6'

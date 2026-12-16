@@ -126,6 +126,9 @@ func marshalJSONNode(ctx context.Context, value any, limit int) ([]byte, error) 
 	var stack []frame
 	var out []byte
 	appendScalar := func(v any) error {
+		if scalar, ok := v.(protoTreeScalar); ok {
+			v = scalar.raw
+		}
 		if s, ok := v.(string); ok && len(s) > limit-len(out) {
 			return errRenderLimit
 		}

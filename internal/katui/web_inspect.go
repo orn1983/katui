@@ -14,7 +14,7 @@ func (b *webBroker) Inspect(ctx context.Context, value []byte, opts webui.Inspec
 		return webui.Inspection{}, errors.New("this payload is not UTF-8 text")
 	}
 	if opts.Mode == "tree" {
-		return inspectWebTree(ctx, "Root", value)
+		return inspectWebTree(ctx, "Root", value, nil)
 	}
 	data, notices, err := parseCSV(ctx, string(value), profile{header: opts.Header, delimiter: opts.Delimiter}, false, 200, 256<<10)
 	if err != nil {
@@ -38,8 +38,8 @@ func (b *webBroker) Inspect(ctx context.Context, value []byte, opts webui.Inspec
 	return webui.Inspection{Columns: columns, Rows: rows, Notice: strings.Join(notices, " ")}, ctx.Err()
 }
 
-func inspectWebTree(ctx context.Context, label string, value []byte) (webui.Inspection, error) {
-	decoded, err := jsonValueContext(ctx, value)
+func inspectWebTree(ctx context.Context, label string, value []byte, schema *loadedSchema) (webui.Inspection, error) {
+	decoded, err := decodeTreeValue(ctx, value, schema, label)
 	if err != nil {
 		return webui.Inspection{}, err
 	}
@@ -52,7 +52,7 @@ func inspectWebTree(ctx context.Context, label string, value []byte) (webui.Insp
 }
 
 func webTree(node *payloadNode) webui.TreeNode {
-	out := webui.TreeNode{Label: node.label, Kind: node.jsonKind()}
+	out := webui.TreeNode{Label: node.label, Kind: node.treeKind()}
 	for _, child := range node.children {
 		out.Children = append(out.Children, webTree(child))
 	}

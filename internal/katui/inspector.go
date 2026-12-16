@@ -752,7 +752,7 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 }
 func (n *payloadNode) treeColor(off bool) tcell.Color {
 	if !off {
-		switch n.jsonKind() {
+		switch n.treeKind() {
 		case "object":
 			return jsonObjectColor
 		case "array":
@@ -761,6 +761,10 @@ func (n *payloadNode) treeColor(off bool) tcell.Color {
 			return jsonStringColor
 		case "number":
 			return jsonNumberColor
+		case "enum":
+			return tcell.ColorGold
+		case "bytes":
+			return tcell.ColorTurquoise
 		case "boolean":
 			return jsonBoolColor
 		case "null":

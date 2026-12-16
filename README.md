@@ -186,6 +186,8 @@ With a loaded schema, **Auto** uses a Kafka header value that exactly matches a 
 
 An import folder is optional. katui searches beside the selected `.proto` and supplies the standard Protobuf imports. If `import "common/types.proto"` points to `/schemas/common/types.proto`, use Alt+I to add `/schemas`. A descriptor set must already include its dependencies.
 
+In both clients, **Protobuf tree** uses the schema to display integers without quotes, including 64-bit values. Strings stay quoted. Enums appear by name and binary fields carry a `base64` label, each with a distinct color. **Protobuf JSON** keeps the standard quoted 64-bit values.
+
 <details>
 <summary>Large payloads, selection, and local storage</summary>
 

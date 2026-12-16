@@ -21,6 +21,8 @@
   --json-array: #733799;
   --json-string: #146238;
   --json-number: #795000;
+  --proto-enum: #9a2469;
+  --proto-bytes: #006666;
   --json-boolean: #aa361c;
   --json-null: #536374;
 }

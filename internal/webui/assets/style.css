@@ -17,6 +17,8 @@
   --json-array: thistle;
   --json-string: palegreen;
   --json-number: wheat;
+  --proto-enum: gold;
+  --proto-bytes: turquoise;
   --json-boolean: lightsalmon;
   --json-null: silver;
 }
@@ -317,6 +319,8 @@ dialog::backdrop { background: #040910b5; }
 .json-colors .json-array, .json-colors pre::highlight(json-array) { color: var(--json-array); }
 .json-colors .json-string, .json-colors pre::highlight(json-string) { color: var(--json-string); }
 .json-colors .json-number, .json-colors pre::highlight(json-number) { color: var(--json-number); }
+.json-colors .json-enum { color: var(--proto-enum); }
+.json-colors .json-bytes { color: var(--proto-bytes); }
 .json-colors .json-boolean, .json-colors pre::highlight(json-boolean) { color: var(--json-boolean); }
 .json-colors .json-null, .json-colors pre::highlight(json-null) { color: var(--json-null); }
 #toggle-color { color: var(--muted); }

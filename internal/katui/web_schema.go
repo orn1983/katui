@@ -94,7 +94,7 @@ func (s webSchema) Decode(ctx context.Context, data []byte, hints []string, opts
 	}
 	var out webui.Inspection
 	if opts.Mode == "proto-tree" {
-		out, err = inspectWebTree(ctx, selected, value)
+		out, err = inspectWebTree(ctx, selected, value, s.loadedSchema)
 		if err != nil {
 			return out, err
 		}

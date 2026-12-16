@@ -71,8 +71,10 @@ type payloadNode struct {
 }
 
 // Both inspectors use the decoded type, even for empty or truncated branches.
-func (n *payloadNode) jsonKind() string {
-	switch n.value.(type) {
+func (n *payloadNode) treeKind() string {
+	switch v := n.value.(type) {
+	case protoTreeScalar:
+		return v.kind
 	case map[string]any, objectRange:
 		return "object"
 	case []any:
@@ -221,6 +223,17 @@ func newTreeNode(label string, value any, parent *payloadNode) *payloadNode {
 		n.label += fmt.Sprintf(" {%d}", len(v))
 	case []any:
 		n.label += fmt.Sprintf(" [%d]", len(v))
+	case protoTreeScalar:
+		text, ok := v.raw.(string)
+		if !ok {
+			text = fmt.Sprint(v.raw) // Unknown enum numbers stay numeric.
+		}
+		n.search += " " + text
+		text = shortened(text, 240)
+		if v.kind == "bytes" {
+			text = "base64 " + prettyValue(text)
+		}
+		n.label += " = " + text
 	case string:
 		n.search += " " + v
 		n.label += " = " + prettyValue(shortened(v, 240))
@@ -823,8 +836,10 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 		}
 		raw := value
 		var err error
+		var schema *loadedSchema
+		var message string
 		if protoMode(mode) {
-			schema := schemas[r.id.Topic]
+			schema = schemas[r.id.Topic]
 			if schema == nil {
 				load, cancel := context.WithTimeout(ctx, 20*time.Second)
 				schema, err = u.getSchema(load, p)
@@ -835,7 +850,8 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 			}
 			if err == nil && ctx.Err() == nil {
 				config := *p.Protobuf
-				message, conflict := schema.recordType(p, r.protoTypeHints)
+				var conflict bool
+				message, conflict = schema.recordType(p, r.protoTypeHints)
 				config.Message = message
 				if conflict {
 					notices = append(notices, id+": Conflicting Protobuf type headers. Using "+message+".")
@@ -849,7 +865,7 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 		}
 		if err == nil && treeMode(mode) && ctx.Err() == nil {
 			var obj any
-			obj, err = jsonValueContext(ctx, value)
+			obj, err = decodeTreeValue(ctx, value, schema, message)
 			if err == nil {
 				node, limited := buildTree(ctx, id, obj, full)
 				nodes = append(nodes, node)

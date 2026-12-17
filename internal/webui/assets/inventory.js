@@ -65,7 +65,12 @@ async function loadProfileLinks() {
         button.setAttribute("aria-current", "true");
         button.append(" · Connected");
       }
-      button.onclick = () => { if (!link.active) window.location.assign(link.url); };
+      if (link.active && link.url.startsWith("/workspace/")) {
+        button.append(" · Switch cluster…");
+        button.onclick = () => document.getElementById("switch-cluster").click();
+      } else if (!link.active) {
+        button.onclick = () => window.location.assign(link.url);
+      }
       rows.append(button);
     }
     if (!rows.childElementCount) throw new Error("No Kafka connections available.");

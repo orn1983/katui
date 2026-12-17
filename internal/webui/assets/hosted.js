@@ -31,7 +31,7 @@ async function request(path, data) {
     leave("/signed-out");
     throw new Error("Session expired.");
   }
-  if (response.status === 409 && data) await checkSession();
+  if (response.status === 409 && data) await checkSession(true);
   if (!response.ok) throw new Error((await response.text()).trim() || "Request failed.");
   if (response.status !== 204) return response.json();
 }
@@ -41,8 +41,8 @@ function workspaceURL(url) {
   return url;
 }
 
-async function checkSession() {
-  if (leaving || form?.inert) return;
+async function checkSession(force = false) {
+  if (leaving || (form?.inert && !force)) return;
   const previous = login.connection?.url;
   try {
     const current = await request("/session");
@@ -101,6 +101,11 @@ async function startSession() {
 export async function startWorkspace() {
   const current = await startSession();
   if (!current) return;
+  el("switch-cluster").onclick = () => {
+    if ((readerBusy || activeReaderStates.has(readerState) || records.size) &&
+        !confirm("Opening the cluster picker stops this tab’s reader and clears its buffered records. Continue?")) return;
+    leave("/");
+  };
   el("account-actions").hidden = false;
   return {scope: login.connection.schemaScope, checkSession};
 }
@@ -217,22 +222,24 @@ async function formData() {
 }
 
 function showCurrent({name, url}) {
-  form.hidden = el("saved").hidden = true;
   el("current-profile").hidden = el("disconnect").hidden = false;
   el("current-name").textContent = name;
   el("resume").onclick = () => leave(workspaceURL(url));
+  el("connect-title").textContent = "Switch cluster";
+  el("session-status").textContent = "Switching affects all tabs. If the new connection fails, you stay connected here.";
 }
 
 async function connect(load, save) {
   if (form.inert) return;
   const status = el("connect-status");
-  form.inert = el("saved").inert = true;
+  form.inert = el("saved").inert = el("current-profile").inert = true;
   status.textContent = "Connecting…";
   try {
     const data = await load();
-    const {url} = await request("/connect", data);
+    // Scope replacement to the workspace we saw. Never save its URL with a profile.
+    const {url} = await request("/connect", {...data, replace: login.connection?.url});
     if (login.kafkaOnly) {
-      // The picker cookie has been replaced with a private workspace session.
+      // The first Kafka-only login issues a private workspace cookie.
       login = await request("/session");
       if (login.connection?.url !== url) return leave("/");
     } else {
@@ -243,6 +250,8 @@ async function connect(load, save) {
         await save(data);
       } catch {
         form.reset();
+        connectionFields();
+        status.textContent = "";
         showCurrent(login.connection);
         updates?.postMessage(null);
         el("session-status").textContent = "Connected, but this browser could not save the profile.";
@@ -255,7 +264,7 @@ async function connect(load, save) {
     status.textContent = error.message;
     status.scrollIntoView({block: "nearest"});
   } finally {
-    form.inert = el("saved").inert = false;
+    form.inert = el("saved").inert = el("current-profile").inert = false;
   }
 }
 
@@ -310,7 +319,7 @@ async function startPicker() {
   document.documentElement.dataset.theme = preferences.theme;
   if (!await startSession()) return;
   el("session-status").textContent = "";
-  if (login.connection) return showCurrent(login.connection);
+  if (login.connection) showCurrent(login.connection);
   let store;
   let scope;
   form.onsubmit = event => {

@@ -23,8 +23,12 @@ your local Katui profiles.
    On a private device, check **Save credentials on this device** before
    connecting to reuse the profile after signing in again.
 
-One login has one active Kafka connection. Open another tab to **Resume** it.
-**Disconnect** closes that connection in all tabs and returns to the picker.
+Choose **Switch cluster** in the header or press **4**, then **c** with TUI
+shortcuts enabled. Opening the picker stops this tab’s reader and clears
+its buffered records. Pick another connection or use **Resume** to return.
+The current cluster stays connected until the new login succeeds. Switching
+closes the old workspace in every tab, including running readers.
+**Disconnect** closes the active connection in all tabs and returns to the picker.
 **Forget** removes a saved profile. **Sign out** closes the Katui session.
 Your identity provider may still have an active single sign-on session.
 

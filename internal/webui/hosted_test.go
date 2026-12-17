@@ -280,6 +280,80 @@ func TestKafkaOnlyPicker(t *testing.T) {
 	})
 }
 
+func TestHostedSwitchCluster(t *testing.T) {
+	for _, kafkaOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("kafkaOnly=%t", kafkaOnly), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var closed atomic.Int32
+				app := newHostedApp(t.Context(), nil, hostedOrigin, "key", Features{Admin: true, Produce: true, AllowPlaintext: true}, func(_ context.Context, cfg Connection) (*KafkaSession, error) {
+					if cfg.Name == "unavailable" {
+						return nil, errors.New("unavailable")
+					}
+					return &KafkaSession{Backend: &fixture{}, Cluster: cfg.Name, Close: func() { closed.Add(1) }}, nil
+				})
+				app.kafkaOnly = kafkaOnly
+				h := app.routes()
+				b := sessionLogin(t, app, "alice", time.Now().Add(time.Hour))
+				old := connectBrowser(t, h, b)
+				switchTo := func(name string, want int) *httptest.ResponseRecorder {
+					body := fmt.Sprintf(`{"replace":%q,"name":%q,"plaintext":true}`, old, name)
+					return checkResponse(t, h, b.request("POST", "/connect", body), want)
+				}
+				switchTo("unavailable", 502)
+				checkResponse(t, h, b.request("GET", old+"connections", ""), 200)
+				synctest.Wait()
+				if closed.Load() != 0 {
+					t.Fatal("failed switch closed the current client")
+				}
+				w := switchTo("second", 200)
+				var next workspace
+				if json.Unmarshal(w.Body.Bytes(), &next) != nil || next.Name != "second" || next.URL == old || len(w.Result().Cookies()) != 0 {
+					t.Fatal("switch did not replace just the workspace")
+				}
+				synctest.Wait()
+				if closed.Load() != 1 {
+					t.Fatal("old client was not closed exactly once")
+				}
+				checkResponse(t, h, b.request("GET", old+"connections", ""), 401)
+				switchTo("stale", 409)
+				checkResponse(t, h, b.request("POST", "/disconnect", fmt.Sprintf(`{"url":%q}`, old)), 409)
+				checkResponse(t, h, b.request("GET", next.URL+"connections", ""), 200)
+				checkResponse(t, h, b.request("POST", next.URL+"admin/apply", "{}"), 404)
+				checkResponse(t, h, b.request("POST", next.URL+"produce/send", "{}"), 404)
+			})
+		})
+	}
+}
+
+func TestDisconnectDuringClusterSwitch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := make(chan struct{})
+		var closed atomic.Int32
+		app := newHostedApp(t.Context(), nil, hostedOrigin, "key", Features{}, func(ctx context.Context, cfg Connection) (*KafkaSession, error) {
+			if cfg.Name == "slow" {
+				close(started)
+				<-ctx.Done()
+			}
+			return &KafkaSession{Backend: &fixture{}, Close: func() { closed.Add(1) }}, nil
+		})
+		h := app.routes()
+		b := sessionLogin(t, app, "alice", time.Now().Add(time.Hour))
+		old := connectBrowser(t, h, b)
+		body := fmt.Sprintf(`{"replace":%q,"name":"slow"}`, old)
+		w := httptest.NewRecorder()
+		go h.ServeHTTP(w, b.request("POST", "/connect", body))
+		<-started
+		checkResponse(t, h, b.request("GET", old+"connections", ""), 200)
+		checkResponse(t, h, b.request("POST", "/connect", body), 409)
+		checkResponse(t, h, b.request("POST", "/disconnect", fmt.Sprintf(`{"url":%q}`, old)), 204)
+		synctest.Wait()
+		if w.Code != 401 || closed.Load() != 2 {
+			t.Fatalf("late handshake after disconnect: status %d, closed %d", w.Code, closed.Load())
+		}
+		checkResponse(t, h, b.request("POST", "/connect", body), 409)
+	})
+}
+
 func TestHostedWorkspaceIsolation(t *testing.T) {
 	var opened atomic.Int32
 	a := newHostedApp(t.Context(), nil, hostedOrigin, "key", Features{}, func(ctx context.Context, c Connection) (*KafkaSession, error) {

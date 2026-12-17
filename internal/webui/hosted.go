@@ -360,6 +360,14 @@ func (a *hostedApp) logout(w http.ResponseWriter, _ *http.Request, s *browserSes
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Caller holds s.mu.
+func (s *browserSession) activeURL() string {
+	if s.active == nil {
+		return ""
+	}
+	return s.active.URL
+}
+
 func (a *hostedApp) disconnect(w http.ResponseWriter, r *http.Request, s *browserSession) {
 	var target struct {
 		URL string `json:"url"`
@@ -368,15 +376,16 @@ func (a *hostedApp) disconnect(w http.ResponseWriter, r *http.Request, s *browse
 		return
 	}
 	s.mu.Lock()
+	if target.URL != s.activeURL() {
+		s.mu.Unlock()
+		http.Error(w, "The connection changed in another tab. Reload Katui.", http.StatusConflict)
+		return
+	}
 	if s.active != nil {
-		if target.URL != s.active.URL {
-			s.mu.Unlock()
-			http.Error(w, "The connection changed in another tab. Reload Katui.", http.StatusConflict)
-			return
-		}
 		s.active.cancel()
 		s.active = nil
-	} else if s.pending != nil && target.URL == "" {
+	}
+	if s.pending != nil {
 		s.pending()
 	}
 	s.mu.Unlock()
@@ -399,7 +408,10 @@ func until(r *http.Request, lifetime context.Context) (*http.Request, func()) {
 }
 
 func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSession) {
-	var cfg Connection
+	var cfg struct {
+		Connection
+		Replace string `json:"replace"`
+	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&cfg) != nil || decoder.Decode(new(any)) != io.EOF {
@@ -416,9 +428,11 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 		return
 	}
 	s.mu.Lock()
-	if s.pending != nil || s.active != nil {
+	// A switch must name the exact workspace displayed by the picker. A
+	// stale tab cannot replace a newer connection or undo a disconnect.
+	if s.pending != nil || cfg.Replace != s.activeURL() {
 		s.mu.Unlock()
-		http.Error(w, "A connection is already open or connecting. Disconnect it first.", http.StatusConflict)
+		http.Error(w, "Another tab is connecting or changed the connection. Reload Katui.", http.StatusConflict)
 		return
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
@@ -430,7 +444,7 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 	var client *KafkaSession
 	var err error
 	if r.Context().Err() == nil {
-		client, err = a.connect(r.Context(), cfg)
+		client, err = a.connect(r.Context(), cfg.Connection)
 	}
 	s.mu.Lock()
 	s.pending = nil
@@ -470,9 +484,13 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 		Name: cfg.Name, URL: path, SchemaScope: base64.RawURLEncoding.EncodeToString(scope[:]),
 		ctx: ctx, cancel: cancel, handler: http.StripPrefix(strings.TrimSuffix(path, "/"), server.routes()),
 	}
+	// Only retire the previous workspace after the new handshake succeeds.
+	if s.active != nil {
+		s.active.cancel()
+	}
 	s.active = active
 	s.mu.Unlock()
-	if a.kafkaOnly {
+	if a.kafkaOnly && cfg.Replace == "" {
 		http.SetCookie(w, &s.cookie)
 	}
 	w.Header().Set("Content-Type", "application/json")

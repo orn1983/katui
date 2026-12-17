@@ -93,13 +93,16 @@ function shortcutCommands(origin = document.activeElement) {
     );
   }
   if (workspace !== "messages") commands.push(action("b", "Focus list", focusWorkspaceRows));
-  if (workspace === "clusters") commands.push(action("Escape", "Back", () => showWorkspace(backTo.clusters, groupTopic)),
-    action("c", "Connect", () => {
-    const row = origin?.matches("#cluster-picker button") ? origin :
-      $("cluster-picker").querySelector('button[data-row][tabindex="0"]');
-    if (row?.hasAttribute("aria-current")) row.focus();
-    else row?.click();
-  }));
+  if (workspace === "clusters") commands.push(
+    action("Escape", "Back", () => showWorkspace(backTo.clusters, groupTopic)),
+    action("c", hostedSession ? "Switch cluster" : "Connect", () => {
+      if (hostedSession) return $("switch-cluster").click();
+      const row = origin?.matches("#cluster-picker button") ? origin :
+        $("cluster-picker").querySelector('button[data-row][tabindex="0"]');
+      if (row?.hasAttribute("aria-current")) row.focus();
+      else row?.click();
+    }),
+  );
   return commands;
 }
 

@@ -18,7 +18,7 @@
     </header>
     <p id="session-status" role="status" class="muted">Checking your session…</p>
     <section id="current-profile" class="profile-row" hidden>
-      <h1 id="current-name"></h1>
+      <h1>Connected to <span id="current-name"></span></h1>
       <button id="disconnect" type="button">Disconnect</button>
       <button id="resume" type="button" class="primary-action">Resume</button>
     </section>
@@ -28,7 +28,7 @@
     </section>
     <form id="connect-form" class="consume-form" autocomplete="off" method="post" hidden>
       <div class="profile-row">
-        <h1>Connect to Kafka</h1><span id="transport" class="badge">TLS required</span>
+        <h1 id="connect-title">Connect to Kafka</h1><span id="transport" class="badge">TLS required</span>
       </div>
       <div class="profile-row">
         <button id="import-config" type="button" aria-describedby="import-status">Import Katui config</button>

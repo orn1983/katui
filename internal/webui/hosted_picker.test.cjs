@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {chromium} = require("playwright");
 
-async function openPicker(t) {
+async function openPicker(t, session = {}) {
   const browser = await chromium.launch({channel: process.env.CHANNEL});
   const context = await browser.newContext();
   context.setDefaultTimeout(5000);
@@ -15,12 +15,14 @@ async function openPicker(t) {
     assert.deepEqual(errors, []);
   });
   context.on("weberror", error => errors.push(error.error().message));
-  let user = "alice";
+  let user = session.kafkaOnly ? "" : "alice";
   await context.route("**/*", route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === "https://katui.test" && request.method() === "GET") {
-      if (url.pathname === "/session") return route.fulfill({json: {user, name: user, session: "test", kafkaOnly: !user}});
+      if (url.pathname === "/session") {
+        return route.fulfill({json: {user, name: user, session: "test", kafkaOnly: !user, connection: session.connection}});
+      }
       const file = url.pathname === "/" ? "hosted.html" : path.basename(url.pathname);
       if (/\.(html|js|css)$/.test(file)) return route.fulfill({path: path.join(__dirname, "assets", file)});
     }
@@ -64,6 +66,52 @@ async function openPicker(t) {
   await write(catalog("Original"));
   return {page, profiles, write, manual, catalog, login: name => { user = name; return page.reload(); }};
 }
+
+test("a failed switch keeps the current cluster resumable and the imported profile ready to retry", async t => {
+  const session = {kafkaOnly: true, connection: {name: "Original", url: "/workspace/old/"}};
+  const {page, manual, profiles} = await openPicker(t, session);
+  const attempts = [];
+  await page.route("https://katui.test/connect", route => {
+    const {name, brokers, replace} = route.request().postDataJSON();
+    attempts.push({name, brokers, replace});
+    if (attempts.length === 1) return route.fulfill({status: 502, body: "Broker unavailable"});
+    session.connection = {name, url: "/workspace/new/"};
+    return route.fulfill({json: session.connection});
+  });
+  await page.route("https://katui.test/workspace/new/", route => route.fulfill({contentType: "text/html", body: "New workspace"}));
+  await page.waitForSelector("#connect-form");
+  assert.equal(await page.innerText("#connect-title"), "Switch cluster");
+  await manual();
+  await profiles.selectOption("Manual");
+  await page.click("#connect-submit");
+  await page.getByText("Broker unavailable").waitFor();
+  assert.match(await page.innerText("#current-name"), /Original/);
+  await page.click("#resume", {trial: true});
+  await page.click("#disconnect", {trial: true});
+  assert.equal(await profiles.inputValue(), "Manual");
+  await page.click("#connect-submit");
+  await page.waitForURL("https://katui.test/workspace/new/");
+  const expected = {name: "Manual", brokers: "broker.test:9093", replace: "/workspace/old/"};
+  assert.deepEqual(attempts, [expected, expected]);
+});
+
+test("a stale switch reloads the other tab's cluster without retrying", async t => {
+  const session = {connection: {name: "Original", url: "/workspace/old/"}};
+  const {page, manual, profiles} = await openPicker(t, session);
+  const attempts = [];
+  await page.route("https://katui.test/connect", route => {
+    attempts.push(route.request().postDataJSON().replace);
+    session.connection = {name: "Other cluster", url: "/workspace/other/"};
+    return route.fulfill({status: 409, body: "Connection changed"});
+  });
+  await page.waitForSelector("#connect-form");
+  await manual();
+  await profiles.selectOption("Manual");
+  await page.click("#connect-submit");
+  await page.locator("#current-name").filter({hasText: "Other cluster"}).waitFor();
+  assert.deepEqual(attempts, ["/workspace/old/"]);
+  assert.equal(await page.inputValue("#password"), "");
+});
 
 test("linking is scoped by account, refreshes the file and only prompts on click", async t => {
   const {page, profiles, login, write, catalog} = await openPicker(t);

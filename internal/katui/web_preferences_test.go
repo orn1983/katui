@@ -57,6 +57,14 @@ func TestShareInspectorSettingsAcrossClients(t *testing.T) {
 	if err != nil || !slices.Contains(compiled.names, "demo.Flow") {
 		t.Fatalf("TUI could not open browser schema: %v", err)
 	}
+	for mode, terminal := range map[string]string{"auto": "auto", "json": "pretty", "xml": "xml", "xml-tree": "xml-tree"} {
+		send(webui.InspectorCommand{Action: "mode", InspectOptions: webui.InspectOptions{Mode: mode}}, nil)
+		u.reloadInspectorPreferences()
+		got := send(webui.InspectorCommand{Action: "get"}, nil)
+		if u.profile(topic).Mode != terminal || got.Mode != mode || got.Schema == nil {
+			t.Fatalf("mode %s did not round-trip with schema: %s, %+v", mode, u.profile(topic).Mode, got)
+		}
+	}
 	// Browser-only migration adds missing choices without overwriting an existing one.
 	imported := send(webui.InspectorCommand{Action: "import", InspectOptions: webui.InspectOptions{
 		FieldFormats: map[string]string{"demo.Flow#1": "hex", "@uuid": "uuid"},

@@ -47,7 +47,7 @@ function saveInspector(action, changes) {
 }
 
 function protoView(value) {
-  return value === "proto" ? "proto" : "proto-tree";
+  return value === "auto" || value === "proto" ? value : "proto-tree";
 }
 
 function currentSchemaSettings() {
@@ -277,6 +277,9 @@ function initSchemaSelection() {
   $("schema-type-label").textContent = producer ? "Message type" : "Fallback type";
   $("schema-framing").value = $("proto-framing").value;
   $("schema-framing-label").hidden = $("schema-auto").hidden = producer;
+  $("schema-auto").textContent = $("payload-view").value === "auto"
+    ? "Auto checks for a matching message type in Kafka headers, then JSON and XML, then the fallback type."
+    : "With Type set to Auto, a matching Kafka header selects the message type. The fallback applies when no type matches or headers disagree.";
   $("schema-storage").hidden = producer || !schemaKey;
   $("schema-remember").checked = activeSchemaSaved;
   updateSchemaStorageNote();

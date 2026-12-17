@@ -39,6 +39,7 @@ type TreeNode struct {
 }
 
 type Inspection struct {
+	Format  string     `json:"format,omitempty"`
 	Tree    *TreeNode  `json:"tree,omitempty"`
 	Columns []string   `json:"columns,omitempty"`
 	Rows    [][]string `json:"rows,omitempty"`
@@ -143,9 +144,18 @@ func (s *server) inspectPayload(w http.ResponseWriter, r *http.Request) {
 	if !decodeCommand(w, r, &req, 128<<10) {
 		return
 	}
-	isProto := req.Mode == "proto" || req.Mode == "proto-tree" || req.Mode == "proto-compare"
-	if !validSession(req.Session) || req.Partition < 0 || len(req.Delimiter) > 8 ||
-		(!isProto && req.Mode != "tree" && req.Mode != "csv" && req.Mode != "pivot") {
+	if !validSession(req.Session) || req.Partition < 0 || len(req.Delimiter) > 8 {
+		http.Error(w, "invalid inspection options", http.StatusBadRequest)
+		return
+	}
+	var useSchema bool
+	switch req.Mode {
+	case "proto", "proto-tree", "proto-compare":
+		useSchema = true
+	case "auto", "auto-compare":
+		useSchema = req.SchemaID != ""
+	case "json", "tree", "xml", "xml-tree", "csv", "pivot":
+	default:
 		http.Error(w, "invalid inspection options", http.StatusBadRequest)
 		return
 	}
@@ -167,7 +177,7 @@ func (s *server) inspectPayload(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	var out Inspection
-	if isProto {
+	if useSchema {
 		s.mu.Lock()
 		active := s.watches[req.Session]
 		var schema Schema

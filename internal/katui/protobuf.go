@@ -238,43 +238,59 @@ func (s *loadedSchema) recordType(p profile, hints []string) (name string, confl
 	if p.protoOverride != "" {
 		return p.protoOverride, false
 	}
+	name, conflicting = s.headerType(hints)
+	if name == "" {
+		name = p.Protobuf.Message
+	}
+	return name, conflicting
+}
+
+func (s *loadedSchema) headerType(hints []string) (name string, conflicting bool) {
 	for _, hint := range hints {
 		if s.messages[hint] == nil {
 			continue
 		}
 		if name != "" && name != hint {
-			return p.Protobuf.Message, true
+			return "", true
 		}
 		name = hint
-	}
-	if name == "" {
-		name = p.Protobuf.Message
 	}
 	return name, false
 }
 
 func (s *loadedSchema) decode(profile *protoProfile, value []byte) ([]byte, string, error) {
+	decoded, err := s.decodeWire(profile, value)
+	warning := ""
+	if err == nil && !decoded.empty && !decoded.recognized {
+		warning = "No recognized fields; check the message type and framing."
+	}
+	return decoded.data, warning, err
+}
+
+type decodedProto struct {
+	data              []byte
+	empty, recognized bool
+}
+
+func (s *loadedSchema) decodeWire(profile *protoProfile, value []byte) (decodedProto, error) {
 	d := s.messages[profile.Message]
 	if d == nil {
-		return nil, "", fmt.Errorf("message %q is unavailable in the selected schema", profile.Message)
+		return decodedProto{}, fmt.Errorf("message %q is unavailable in the selected schema", profile.Message)
 	}
 	var err error
 	if profile.Framing == "confluent" {
 		value, err = confluentPayload(value, d)
 		if err != nil {
-			return nil, "", err
+			return decodedProto{}, err
 		}
 	}
 	m := dynamicpb.NewMessage(d)
 	if err = (proto.UnmarshalOptions{Resolver: s.types}).Unmarshal(value, m); err != nil {
-		return nil, "", err
+		return decodedProto{}, err
 	}
-	recognized := false
-	m.Range(func(protoreflect.FieldDescriptor, protoreflect.Value) bool { recognized = true; return false })
-	warning := ""
-	if len(value) > 0 && !recognized {
-		warning = "No recognized fields; check the message type and framing."
-	}
+	// Proto3's Range omits implicit defaults, even when zero or false was
+	// explicitly encoded. Unknown fields are retained as their wire bytes.
+	recognized := len(m.GetUnknown()) < len(value)
 	data, err := (protojson.MarshalOptions{Indent: "  ", Resolver: s.types}).Marshal(m)
-	return data, warning, err
+	return decodedProto{data: data, empty: len(value) == 0, recognized: recognized}, err
 }

@@ -457,7 +457,7 @@ function handleWorkspaceKey(event) {
     } else if (letter === "b" && !$("proto-options").hidden) {
       event.preventDefault();
       if (!event.repeat) { openSchema(); $("schema-files").click(); }
-    } else if (letter === "m" && !$("proto-options").hidden) {
+    } else if (letter === "m" && !$("proto-options").hidden && activeSchema) {
       event.preventDefault();
       $("proto-fallback").focus();
     }

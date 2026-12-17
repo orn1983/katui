@@ -28,8 +28,7 @@ func toggleColorText(off bool) string {
 }
 
 func jsonColorMode(mode string) bool {
-	mode = textMode(mode)
-	return mode == "pretty" || mode == "proto-pretty"
+	return treeMode(mode) || mode == "pretty" || mode == "proto-pretty" || mode == "auto"
 }
 
 // The ranges identify successfully formatted JSON within the displayed text.

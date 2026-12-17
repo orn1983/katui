@@ -3,6 +3,7 @@ package katui
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -20,8 +21,8 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-var modes = []string{"raw", "pretty", "tree", "csv-table", "csv-pivot", "proto-tree", "proto-pretty"}
-var modeLabels = []string{"Raw", "JSON formatted text", "JSON tree", "CSV table", "CSV pivot", "Protobuf tree", "Protobuf JSON"}
+var modes = []string{"raw", "pretty", "tree", "csv-table", "csv-pivot", "proto-tree", "proto-pretty", "auto", "xml", "xml-tree"}
+var modeLabels = []string{"Raw", "JSON formatted text", "JSON tree", "CSV table", "CSV pivot", "Protobuf tree", "Protobuf JSON", "Auto", "XML formatted text", "XML tree"}
 
 const (
 	defaultRenderedOutput  = 32 << 20
@@ -46,12 +47,14 @@ func textMode(mode string) string {
 		return "pretty"
 	case "proto-tree":
 		return "proto-pretty"
+	case "xml-tree":
+		return "xml"
 	}
 	return mode
 }
 func csvMode(mode string) bool   { return strings.HasPrefix(mode, "csv-") }
 func protoMode(mode string) bool { return strings.HasPrefix(mode, "proto-") }
-func treeMode(mode string) bool  { return mode == "tree" || mode == "proto-tree" }
+func treeMode(mode string) bool  { return mode == "tree" || mode == "proto-tree" || mode == "xml-tree" }
 
 type payloadResult struct {
 	text, warning         string
@@ -77,9 +80,9 @@ func (n *payloadNode) treeKind() string {
 		return v.kind
 	case protoBytes:
 		return "bytes"
-	case map[string]any, objectRange:
+	case map[string]any, objectRange, xmlElement:
 		return "object"
-	case []any:
+	case []any, xmlRange:
 		return "array"
 	case string:
 		return "string"
@@ -106,12 +109,13 @@ func prettyValue(value any) string {
 	return strings.TrimSuffix(buffer.String(), "\n")
 }
 
-var errRenderLimit = errors.New("formatted JSON exceeds the display limit")
+var errRenderLimit = errors.New("formatted payload exceeds the display limit")
 
 func prettyJSON(ctx context.Context, value []byte, limit int) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	value = withoutUTF8BOM(value)
 	// The standard validator is fast on ordinary documents; its scanner also
 	// rejects very deep valid JSON, which the token walker can validate.
 	if !json.Valid(value) {
@@ -696,8 +700,16 @@ func renderValue(ctx context.Context, r *storedRecord, limit int) ([]byte, bool,
 	if len(value) <= limit {
 		return value, false, nil
 	}
-	for limit > 0 && !utf8.RuneStart(value[limit]) {
-		limit--
+	// Only trim a split character. Binary continuation bytes may extend
+	// all the way to the start of the preview.
+	if limit > 0 && !utf8.RuneStart(value[limit]) {
+		start := limit - 1
+		for start > 0 && limit-start < utf8.UTFMax && !utf8.RuneStart(value[start]) {
+			start--
+		}
+		if !utf8.FullRune(value[start:limit]) && utf8.Valid(value[:start]) {
+			limit = start
+		}
 	}
 	return value[:limit], true, nil
 }
@@ -720,7 +732,7 @@ func (out *renderText) writeSafeMode(ctx context.Context, text string, multiline
 	}
 }
 
-func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profiles map[string]profile, mode string, full, combined bool, limits payloadLimits) payloadResult {
+func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profiles map[string]profile, requested string, full, combined bool, limits payloadLimits) payloadResult {
 	outputLimit := limits.rendered
 	if !full && combined {
 		outputLimit = min(outputLimit, 1_000_000)
@@ -749,7 +761,17 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 			out.WriteString("\n\n")
 		}
 	}
+	auto := requested == "auto" || requested == "auto-compare"
+	writeFallback := func(id string, data []byte) {
+		if auto && !utf8.Valid(data) {
+			notices = append(notices, id+": Base64")
+			write(id, base64.StdEncoding.EncodeToString(data), false)
+			return
+		}
+		write(id, string(data), false)
+	}
 	for _, r := range records {
+		mode := requested
 		if ctx.Err() != nil {
 			return payloadResult{}
 		}
@@ -763,21 +785,21 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 		structured := mode != "raw"
 		if !r.fullAvailable() {
 			result.incomplete = true
+			writeFallback(id, value)
 			notices = append(notices, id+": "+errPayloadQuota.Error())
-			write(id, string(value), false)
 			continue
 		}
 		if !full && r.truncated() {
 			result.incomplete = true
+			writeFallback(id, value)
 			notices = append(notices, id+" preview truncated. Press z in the payload pane for Fullscreen.")
-			write(id, string(value), false)
 			continue
 		}
 		if full {
 			structuredBytes := min(limits.structured, remainingBytes)
 			if structured && r.valueSize > structuredBytes {
 				result.incomplete, result.canExpand = true, true
-				notices = append(notices, fmt.Sprintf("%s: structured input exceeds %s. Showing raw text.", id, binarySize(ptr(int64(structuredBytes)))))
+				notices = append(notices, fmt.Sprintf("%s: structured input exceeds %s. Showing a preview.", id, binarySize(ptr(int64(structuredBytes)))))
 				structured = false
 			}
 			readLimit := remainingBytes
@@ -803,7 +825,7 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 			continue
 		}
 		if !structured {
-			write(id, string(value), false)
+			writeFallback(id, value)
 			continue
 		}
 		if csvMode(mode) {
@@ -841,7 +863,7 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 		var err error
 		var schema *loadedSchema
 		var message string
-		if protoMode(mode) {
+		if protoMode(mode) || auto && p.Protobuf != nil {
 			schema = schemas[r.id.Topic]
 			if schema == nil {
 				load, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -851,45 +873,79 @@ func (u *ui) preparePayload(ctx context.Context, records []*storedRecord, profil
 					schemas[r.id.Topic] = schema
 				}
 			}
-			if err == nil && ctx.Err() == nil {
-				config := *p.Protobuf
-				var conflict bool
-				message, conflict = schema.recordType(p, r.protoTypeHints)
-				config.Message = message
-				if conflict {
-					notices = append(notices, id+": Conflicting Protobuf type headers. Using "+message+".")
-				}
-				var warning string
-				value, warning, err = schema.decode(&config, value)
-				if warning != "" {
-					notices = append(notices, id+": "+warning)
+		}
+		var formatted string
+		if auto {
+			if err != nil {
+				notices = append(notices, "Protobuf unavailable: "+err.Error())
+			}
+			var detected autoPayload
+			detected, err = inspectAuto(ctx, raw, r.protoTypeHints, schema, p.Protobuf, outputLimit)
+			if err == nil {
+				switch detected.format {
+				case "proto":
+					message, value = detected.message, detected.protoJSON
+					if mode == "auto-compare" || combined {
+						mode = "proto-compare"
+					} else {
+						mode = "proto-tree"
+						notices = append(notices, "Protobuf · "+message)
+					}
+				case "json", "xml":
+					write(id, detected.text, detected.format == "json")
+					continue
+				default:
+					writeFallback(id, raw)
+					continue
 				}
 			}
+		} else if protoMode(mode) && err == nil && ctx.Err() == nil {
+			config := *p.Protobuf
+			var conflict bool
+			message, conflict = schema.recordType(p, r.protoTypeHints)
+			config.Message = message
+			if conflict {
+				notices = append(notices, id+": Conflicting Protobuf type headers. Using "+message+".")
+			}
+			var warning string
+			value, warning, err = schema.decode(&config, value)
+			if warning != "" {
+				notices = append(notices, id+": "+warning)
+			}
 		}
-		if err == nil && treeMode(mode) && ctx.Err() == nil {
+		var node *payloadNode
+		var limited bool
+		if mode == "xml" || mode == "xml-tree" {
+			formatted, node, limited, err = inspectXML(ctx, value, outputLimit, mode == "xml-tree", full)
+			if node != nil && combined {
+				node.label, node.search = id+" "+node.label, id+" "+node.search
+			}
+		} else if err == nil && treeMode(mode) && ctx.Err() == nil {
 			var obj any
 			obj, err = decodeTreeValue(ctx, value, schema, message, r.id.Topic)
 			if err == nil {
-				node, limited := buildTree(ctx, id, obj, full)
-				nodes = append(nodes, node)
-				if limited {
-					notices = append(notices, "Tree preview limited to 2,000 nodes and 30 levels. Press z in the payload pane for Fullscreen.")
-				}
+				node, limited = buildTree(ctx, id, obj, full)
 			}
 		}
-		var formatted string
+		if node != nil {
+			nodes = append(nodes, node)
+			if limited {
+				notices = append(notices, "Tree preview limited to 2,000 nodes and 30 levels. Press z in the payload pane for Fullscreen.")
+			}
+		}
+		xmlMode := mode == "xml" || mode == "xml-tree"
 		if err == nil && mode == "proto-compare" && len(p.FieldFormats) > 0 {
 			formatted, err = schema.comparisonJSON(ctx, value, message, p.FieldFormats, outputLimit)
-		} else if err == nil {
+		} else if err == nil && !xmlMode {
 			formatted, err = prettyJSON(ctx, value, outputLimit)
 		}
 		if err != nil {
 			result.incomplete = true
 			result.canExpand = result.canExpand || errors.Is(err, errRenderLimit)
 			notices = append(notices, id+": "+err.Error())
-			write(id, string(raw), false)
+			writeFallback(id, raw)
 		} else {
-			write(id, formatted, true)
+			write(id, formatted, !xmlMode)
 		}
 	}
 	if len(tableSets) > 0 && ctx.Err() == nil {

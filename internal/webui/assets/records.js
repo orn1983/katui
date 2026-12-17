@@ -148,6 +148,7 @@ function drawRecordMetadata(record, view) {
     entries.append(key, value);
   }
   $("record-headers").replaceChildren(entries);
+  $("record-headers").scrollTop = 0;
 }
 
 function updateReaderControls() {

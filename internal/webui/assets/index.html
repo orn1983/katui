@@ -212,7 +212,9 @@
             <h2>Inspector</h2>
             <label class="inspector-control">View
               <select id="payload-view"><option value="auto">Auto</option><option value="raw">Raw</option>
-                <option value="tree">JSON tree</option><option value="csv">CSV table</option><option value="pivot">CSV pivot</option>
+                <option value="json">JSON formatted</option><option value="tree">JSON tree</option>
+                <option value="xml">XML formatted</option><option value="xml-tree">XML tree</option>
+                <option value="csv">CSV table</option><option value="pivot">CSV pivot</option>
                 <option value="proto-tree">Protobuf tree</option><option value="proto">Protobuf JSON</option>
               </select>
             </label>
@@ -233,11 +235,12 @@
           </div>
           <p id="schema-notice" class="muted" role="status" hidden></p>
           <div id="proto-options" class="inspector-control" hidden>
-            <button id="inspect-schema" type="button" aria-keyshortcuts="u">Schema…</button>
+            <button id="inspect-schema" type="button" aria-keyshortcuts="u">Protobuf schema…</button>
+            <span id="auto-hint">Auto detects JSON and XML. Load a schema to detect Protobuf.</span>
             <label>Fallback type <select id="proto-fallback" aria-label="Fallback type"></select></label>
             <label>Type <select id="proto-override" aria-label="Protobuf message type"></select></label>
             <label>Framing <select id="proto-framing"><option value="raw">Raw</option><option value="confluent">Confluent</option></select></label>
-            <span class="katui-legend"><kbd>Alt+B</kbd> Browse <kbd>Alt+M</kbd> Fallback <kbd>T</kbd> Type</span>
+            <span class="katui-legend"><kbd>Alt+B</kbd> Browse <span id="fallback-hint"><kbd>Alt+M</kbd> Fallback</span> <span id="type-hint"><kbd>T</kbd> Type</span></span>
             <span id="field-hint" hidden>Click a bytes field to format <kbd class="tui-hint">F</kbd></span>
             <span id="field-tree-hint" hidden>Choose Protobuf tree to see custom field formats.</span>
           </div>
@@ -249,6 +252,10 @@
             <span class="katui-legend"><kbd>d</kbd> Delimiter <kbd>Alt+H</kbd> Header <kbd>o</kbd> Columns</span>
           </div>
           <p id="record-meta" class="muted" role="status">Select a record to inspect its payload.</p>
+          <details id="headers" class="header-list" open hidden>
+            <summary id="headers-label">Headers</summary>
+            <dl id="record-headers" tabindex="0" aria-labelledby="headers-label"></dl>
+          </details>
           <pre id="payload" tabindex="0" aria-label="Payload preview"></pre>
           <div id="structured-payload" class="structured-payload" tabindex="0" aria-label="Structured payload" hidden></div>
           <p id="inspection-state" class="muted" role="status" hidden></p>
@@ -259,10 +266,6 @@
             <span><kbd>.</kbd> Copy view</span> <span><kbd>s</kbd> Download</span>
             <span><kbd>Ctrl+A</kbd> Select text</span> <span><kbd>y</kbd> Copy selection</span>
           </div>
-          <details id="headers" class="header-list" hidden>
-            <summary id="headers-label">Headers</summary>
-            <dl id="record-headers"></dl>
-          </details>
         </section>
       </div>
     </section>
@@ -317,7 +320,7 @@
     </div>
     <div class="comparison-controls">
       <button id="compare-values" type="button">Payloads <kbd class="tui-hint">1</kbd></button>
-      <button id="compare-metadata" type="button">Metadata <kbd class="tui-hint">2</kbd></button>
+      <button id="compare-metadata" type="button">Headers &amp; metadata <kbd class="tui-hint">2</kbd></button>
       <button id="compare-pin" type="button" aria-keyshortcuts="f" aria-pressed="false" hidden>Pin left <kbd class="tui-hint">f</kbd></button>
       <button id="compare-prev" type="button" hidden>Previous <kbd class="tui-hint">←</kbd></button>
       <span id="compare-position" role="status"></span>
@@ -411,7 +414,7 @@
       <fieldset id="schema-options" hidden>
         <label><span id="schema-type-label">Fallback type</span><select id="schema-type"></select></label>
         <label id="schema-framing-label">Wire format <select id="schema-framing"><option value="raw">Raw</option><option value="confluent">Confluent prefix</option></select></label>
-        <p id="schema-auto" class="muted">Auto uses the type in the record headers. The fallback applies when no type matches or headers disagree.</p>
+        <p id="schema-auto" class="muted"></p>
         <div id="schema-storage">
           <label class="inline-control"><input id="schema-remember" type="checkbox"> Remember for this topic</label>
           <p class="muted" id="schema-storage-note"></p>

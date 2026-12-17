@@ -79,32 +79,49 @@ func (s webSchema) Decode(ctx context.Context, data []byte, hints []string, opts
 		return webui.Inspection{}, errors.New("choose raw or Confluent framing")
 	}
 	config := protoProfile{Message: opts.Fallback, Framing: opts.Framing}
-	selected, conflict := s.recordType(profile{Protobuf: &config, protoOverride: opts.Type}, hints)
-	config.Message = selected
-	if selected == "" {
-		return webui.Inspection{}, errors.New("choose a fallback or explicit message type")
+	var value []byte
+	var warning string
+	var conflict bool
+	var err error
+	if opts.Mode == "auto" || opts.Mode == "auto-compare" {
+		detected, err := inspectAuto(ctx, data, hints, s.loadedSchema, &config, webDisplayLimit)
+		if err != nil || detected.format != "proto" {
+			return webui.Inspection{Format: detected.format, Text: detected.text}, err
+		}
+		config.Message, value = detected.message, detected.protoJSON
+		if opts.Mode == "auto" {
+			opts.Mode = "proto-tree"
+		} else {
+			opts.Mode = "proto-compare"
+		}
+	} else {
+		config.Message, conflict = s.recordType(profile{Protobuf: &config, protoOverride: opts.Type}, hints)
+		if config.Message == "" {
+			return webui.Inspection{}, errors.New("choose a fallback or explicit message type")
+		}
+		value, warning, err = s.decode(&config, data)
+		if err != nil {
+			return webui.Inspection{}, err
+		}
 	}
-	value, warning, err := s.decode(&config, data)
-	if err != nil {
-		return webui.Inspection{}, err
-	}
-	const displayLimit = 1 << 20
-	if len(value) > displayLimit {
+	selected := config.Message
+	if len(value) > webDisplayLimit {
 		return webui.Inspection{}, errors.New("decoded Protobuf exceeded the 1 MiB display limit")
 	}
 	notices := []string{selected, warning}
 	if conflict {
 		notices = append(notices, "Conflicting type headers; showing the fallback type.")
 	}
-	var out webui.Inspection
+	out := webui.Inspection{Format: "proto"}
 	if opts.Mode == "proto-tree" {
 		out, err = inspectWebTree(ctx, selected, value, s.loadedSchema)
+		out.Format = "proto-tree"
 		if err != nil {
 			return out, err
 		}
 		notices = append(notices, out.Notice)
 	} else if opts.Mode == "proto-compare" && len(opts.FieldFormats) > 0 {
-		out.Text, err = s.comparisonJSON(ctx, value, selected, opts.FieldFormats, displayLimit)
+		out.Text, err = s.comparisonJSON(ctx, value, selected, opts.FieldFormats, webDisplayLimit)
 		if err != nil {
 			return out, err
 		}

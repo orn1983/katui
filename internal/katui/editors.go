@@ -211,14 +211,15 @@ func (p *payloadPane) protoEditorFromPath(topic, path string) {
 		current.schema = schema
 		current.temporarySchema = !save
 		current.protoOverride = ""
-		// Comparison always renders as text. Keep the preferred inspector view.
+		// Auto can be comparing records from several topics. Applying a schema
+		// there must not copy one topic's display mode over another's.
 		if !p.comparison && protoMode(p.modeName) {
 			current.Mode = p.modeName
-		} else if !protoMode(current.Mode) {
+		} else if p.modeName != "auto" && !protoMode(current.Mode) {
 			current.Mode = "proto-tree"
 		}
 		u.updateProfile(topic, current, "")
-		if !protoMode(p.modeName) {
+		if p.modeName != "auto" && !protoMode(p.modeName) {
 			p.modeName = current.Mode
 			if p.comparison {
 				p.modeName = textMode(p.modeName)
@@ -229,7 +230,9 @@ func (p *payloadPane) protoEditorFromPath(topic, path string) {
 		if save {
 			if err := u.prefs.edit(topic, func(saved *profile) {
 				saved.Protobuf = current.Protobuf
-				saved.Mode = current.Mode
+				if p.modeName != "auto" || len(p.topics()) <= 1 {
+					saved.Mode = current.Mode
+				}
 			}); err != nil {
 				p.notice("Applied for this session only. " + err.Error())
 			}

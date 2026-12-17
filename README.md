@@ -9,7 +9,7 @@ provides a browser interface.
 - **Monitor topics and groups.** Check replica health, disk usage, per-partition lag, throughput history, and catch-up estimates.
 - **Read records.** Follow live messages or start at a timestamp or offset. Search, compare, copy, and export records.
 - **Produce records.** Send text or Protobuf with an optional key and headers. Choose a partition or let the producer route it.
-- **Inspect payloads.** Read syntax-colored JSON or explore it as a tree. View CSV as a table or pivot, and decode Protobuf using local schemas.
+- **Inspect payloads.** Explore JSON, XML and Protobuf as formatted text or trees. View CSV as a table or pivot.
 - **Administer Kafka.** Manage topics, ACLs, and SCRAM credentials, set retention in human-readable units, reset group offsets, and request rebalances. Review changes before applying them.
 
 ![katui’s Topics view shows partition counts, message rates, and disk usage. The yellow row flags a partition missing one in-sync replica.](docs/screenshots/topics.png)
@@ -172,8 +172,9 @@ The demo uses a previously configured Protobuf schema. It sets the **Value filte
 
 - **Browse.** Use `i` to switch between records and inspector, `z` to zoom the focused pane, and `f` to follow the newest record. Space checks records in the list, `a` checks all visible records up to the selection limit, and `n` clears the selection.
 - **Compare.** Press `w` to compare checked records side by side. With three or more, `f` pins or unpins the left record while `n` / `p` page through the others. Press `i` to switch sides, `1` / `2` for payloads or metadata, `z` to view all checked records, or `/` to search them. Narrow terminals stack the two panes.
-- **Decode.** Press `m` for Raw, JSON text or tree, CSV table or pivot, or Protobuf JSON or tree. CSV supports custom delimiters (`d`) and column names (`o`). Alt+H toggles the CSV header row. In a Protobuf view, press Alt+B to browse for a local `.proto` or descriptor set, or `u` to open the schema editor. Selecting a file, typing a path or changing import folders reloads the message types automatically. Use Alt+M to choose the fallback type and Alt+A to apply.
-- **Colors.** Press comma (`,`) to toggle syntax colors in JSON and Protobuf text and trees. The **Toggle color** label appears in multiple colors when enabled and in gray when disabled. The setting is saved across topics and clusters.
+- **Decode.** Press `m` for Auto, Raw, JSON, XML, CSV or Protobuf. XML supports UTF-8 documents without DTDs or custom entities. For CSV, use `d` for delimiters, `o` for columns and Alt+H for the header row.
+- **Auto.** Both clients check each record for a matching Protobuf type header, then JSON or XML, then the configured Protobuf fallback. Protobuf detection needs a loaded schema. The fallback must decode a known field. Other records show as text or Base64.
+- **Colors.** Press comma (`,`) to toggle colors in trees and formatted JSON or Protobuf. The **Toggle color** label appears in multiple colors when enabled and in gray when disabled. The setting is saved across topics and clusters.
 - **Search and copy.** In the inspector, `/` opens fullscreen search. Use `n` and `p` for matches. Use `g` to copy the complete raw text, `.` for the rendered view, or `s` to save the retained value, including binary data. In a tree, use Up/Down or `k`/`j` to select a node.
 
 ![The terminal compares the same parcel at acceptance and delivery, with the earlier record pinned on the left.](docs/screenshots/record-comparison.png)
@@ -182,18 +183,20 @@ The demo uses a previously configured Protobuf schema. It sets the **Value filte
 
 ![katui browses to parcel-events.proto, sets the fallback type, and displays the nested route and stops as JSON.](docs/screenshots/protobuf-schema.gif)
 
-With a loaded schema, **Auto** uses a Kafka header value that exactly matches a fully qualified message name. katui uses the configured fallback type if no header matches or if headers name different types. Press uppercase `T` or click **Type**, use the arrows or type a name prefix, then press Enter to override the type for this topic for the session. Choose **Auto** to resume per-record detection. Use the schema editor (`u`) to save a fallback type or browse for a different schema file.
+Press Alt+B to browse for a local `.proto` or descriptor set, or `u` to open the schema editor. Selecting a file or changing import folders reloads the message types. Use Alt+M to choose the fallback type and Alt+A to apply.
+
+In an explicit Protobuf view, **Type → Auto** uses a header value that exactly matches a fully qualified message name. Missing or conflicting matches use the fallback type. Press `T` to override the type for this session.
 
 An import folder is optional. katui searches beside the selected `.proto` and supplies the standard Protobuf imports. If `import "common/types.proto"` points to `/schemas/common/types.proto`, use Alt+I to add `/schemas`. A descriptor set must already include its dependencies.
 
 In both clients, **Protobuf tree** displays integers without quotes, strings in quotes and enums by name. Binary fields default to Base64. Select a `bytes` field and press Enter or `F` to preview compatible formats including IPv4/IPv6, MAC, UUID, hexadecimal and UTF-8. Choose one for the field or press `a` to toggle matching fields on that topic. In the picker, `.` copies the preview and `g` copies the original Base64.
 
-The field picker saves your choice by cluster, topic, message type and field number. Press `s` to uncheck **Remember for this topic** for a temporary change. Both sides of a comparison use these formats. New schemas open as trees unless you chose **Protobuf JSON**, which keeps standard Base64 and quoted 64-bit integers.
+The field picker saves your choice by cluster, topic, message type and field number. Press `s` to uncheck **Remember for this topic** for a temporary change. Both sides of a comparison use these formats. Loading a schema keeps **Auto** active if selected. **Protobuf JSON** keeps standard Base64 and quoted 64-bit integers.
 
 <details>
 <summary>Large payloads, selection, and local storage</summary>
 
-The split inspector previews the first 64 KiB. Press `z` for Fullscreen, where you can expand and search the entire JSON tree, including collapsed branches. Fullscreen starts with an 8 MiB structured-input budget and a 32 MiB rendered-output budget. If the payload exceeds either, press Alt+L and Enter to load the retained value using available memory. Use `--structured-input-mib` and `--rendered-output-mib` to change the initial budgets. CSV displays up to 50,000 rows and 256 columns.
+The split inspector previews the first 64 KiB. Press `z` for Fullscreen, where you can expand and search the entire tree, including collapsed branches. Fullscreen starts with an 8 MiB structured-input budget and a 32 MiB rendered-output budget. If the payload exceeds either, press Alt+L and Enter to load the retained value using available memory. Use `--structured-input-mib` and `--rendered-output-mib` to change the initial budgets. CSV displays up to 50,000 rows and 256 columns.
 
 Use `--payload-storage-mib` to change the 128 MiB temporary storage quota. **Preview only** identifies a record whose complete value could not be retained. For text selection, drag with the mouse or press Space for Cursor mode, then `v` and the arrows to extend a selection. Press `y` to copy the selected text. When using the terminal clipboard over SSH, use `s` to save values larger than 64 KiB.
 
@@ -314,9 +317,8 @@ imports in `schemas/` beside `inspectors.json`. Reimport to pick up file changes
 Schemas selected in the terminal keep their original file paths. **Forget**
 removes the topic's saved reference and leaves the files intact.
 
-**Auto** prefers a matching fully qualified type in the Kafka headers. Use
-`T` for a temporary override. Both Protobuf views compare records as formatted
-JSON, resolving the type independently for each side.
+Use **Auto** for mixed formats. In a Protobuf view, press `T` to override the
+message type. Comparisons decode each side independently.
 
 ### Differences from the terminal client
 

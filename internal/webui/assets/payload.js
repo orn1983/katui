@@ -7,22 +7,30 @@ let matchIndex = -1;
 let csvColumns = [];
 let csvDelimiter = "";
 
-// Color only the visible, already formatted JSON. Keep a single text node so
+// Color the visible, already formatted text. Keep a single text node so
 // searches and selections can span tokens without changing the copied text.
-function refreshJSONColors() {
+function refreshPayloadColors() {
   if (!CSS.highlights || typeof Highlight === "undefined") return;
   for (const kind of ["object", "array", "string", "number", "boolean", "null"]) CSS.highlights.delete("json-" + kind);
   if (!document.documentElement.classList.contains("json-colors")) return;
   const colors = {};
   const target = $("comparison").open ? "#comparison" : ".inspector";
-  for (const pane of document.querySelectorAll(target + " pre.json")) {
+  for (const pane of document.querySelectorAll(target + " pre:is(.json, .xml)")) {
     const node = pane.firstChild;
     if (!node) continue;
-    const tokens = /"(?:[^"\\]|\\.)*"|[{}\[\]]|-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?|true|false|null/g;
+    const xml = pane.classList.contains("xml");
+    const tokens = xml
+      ? /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(?:[^<>"']|"[^"]*"|'[^']*')*>/g
+      : /"(?:[^"\\]|\\.)*"|[{}\[\]]|-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?|true|false|null/g;
+    // Bound only the browser's paint work for dense documents. Selection,
+    // copy and search still operate on the complete text node.
+    let highlightsLeft = 25000;
     for (const match of node.data.matchAll(tokens)) {
+      if (highlightsLeft-- === 0) break;
       const token = match[0], end = match.index + token.length;
       let kind;
       switch (token[0]) {
+        case "<": kind = token.startsWith("<!--") ? "null" : token.startsWith("<![CDATA[") ? "string" : "object"; break;
         case '"': kind = node.data[end] === ":" ? "object" : "string"; break;
         case "{": case "}": kind = "object"; break;
         case "[": case "]": kind = "array"; break;
@@ -43,10 +51,29 @@ function payloadQuery(record, reader = readerID) {
 
 function inspectionOptions(mode) {
   const csv = mode === "csv" || mode === "pivot";
+  const proto = mode.startsWith("proto");
   return {mode, reader: readerID, columns: csv ? csvColumns : undefined,
     delimiter: csv ? csvDelimiter : undefined, header: csv ? $("csv-header").checked : undefined,
-    type: $("proto-override").value, fallback: $("proto-fallback").value, framing: $("proto-framing").value,
-    schemaVersion, schema_id: mode.startsWith("proto") ? activeSchema?.id : undefined};
+    type: proto ? $("proto-override").value : undefined, fallback: $("proto-fallback").value, framing: $("proto-framing").value,
+    schemaVersion, schema_id: proto || mode.startsWith("auto") ? activeSchema?.id : undefined};
+}
+
+// Short JSON, text and binary previews arrive ready to display. Only ask
+// the server to inspect a full value if a decoder might add information.
+function autoCandidate(record, options) {
+  if (!record?.can_download || record.value_missing || record.value_bytes > (1 << 20)) return false;
+  if (options.schema_id) return true;
+  const value = record.value;
+  if (value.encoding !== "text") return false;
+  const prefix = value.text.trimStart();
+  // Truncation can hide the first token or cut a JSON scalar short.
+  return /^[<{\["]/.test(prefix) || (!!value.truncated && (!prefix || /^[-\dtfn]/.test(prefix)));
+}
+
+function previewNotice(mode, error) {
+  if (mode === "auto" || mode === "auto-compare" || mode === "json" || mode === "xml") {
+    return "Showing preview · " + error.message;
+  }
 }
 
 async function fetchInspection(options, signal) {
@@ -66,7 +93,11 @@ function drawInspector(record) {
   const protobuf = mode.startsWith("proto");
   const structured = mode !== "auto" && mode !== "raw";
   $("csv-options").hidden = mode !== "csv" && mode !== "pivot";
-  $("proto-options").hidden = !protobuf;
+  $("proto-options").hidden = !protobuf && mode !== "auto";
+  $("auto-hint").hidden = protobuf || !!activeSchema;
+  $("proto-override").parentElement.hidden = $("type-hint").hidden = !protobuf;
+  $("proto-fallback").parentElement.hidden = $("proto-framing").parentElement.hidden = !protobuf && !activeSchema;
+  $("fallback-hint").hidden = !activeSchema;
   const options = inspectionOptions(mode);
   // A busy live stream can outpace the decoder. Let the current sample finish
   // and skip straight to the newest row. Manual navigation still cancels it.
@@ -76,7 +107,7 @@ function drawInspector(record) {
   }
   lastInspection = {...options, record};
   inspection?.abort();
-  if (structured && record?.can_download) {
+  if ((structured && record?.can_download) || (mode === "auto" && autoCandidate(record, options))) {
     inspectRecord(lastInspection);
     return;
   }
@@ -87,20 +118,21 @@ function drawInspector(record) {
 
 // Commit metadata, actions and payload together. The last complete frame stays
 // visible during decoding, including its scroll position and search matches.
-function showInspection({record, mode}, content, notice) {
+function showInspection({record, mode}, content, notice, format) {
   inspection = undefined;
   $("inspector").removeAttribute("aria-busy");
   const download = $("download-payload");
   download.hidden = !record?.can_download;
   if (!download.hidden) download.href = "./payload?" + new URLSearchParams(payloadQuery(record));
   else download.removeAttribute("href");
-  const structured = mode !== "auto" && mode !== "raw";
+  const structured = !!content || (mode !== "auto" && mode !== "raw" && format !== "preview");
   const view = mode === "raw" ? record?.raw || record?.value : record?.value;
-  drawRecordMetadata(record, view);
+  const encoding = {json: "JSON", tree: "JSON", xml: "XML", "xml-tree": "XML", proto: "Protobuf", "proto-tree": "Protobuf"}[format];
+  drawRecordMetadata(record, content && encoding ? {encoding} : view);
   const focused = payloadPane().contains(document.activeElement);
   $("payload").hidden = structured;
   $("payload").textContent = !structured && view && !record.value_missing ? view.text : "";
-  $("payload").classList.toggle("json", mode === "auto" && view?.encoding === "json");
+  $("payload").classList.toggle("json", !structured && mode !== "raw" && view?.encoding === "json");
   const container = $("structured-payload");
   container.hidden = !structured;
   if (content) container.replaceChildren(content);
@@ -111,7 +143,7 @@ function showInspection({record, mode}, content, notice) {
   pane.scrollTo(0, 0);
   if (focused) pane.focus({preventScroll: true});
   inspectStatus(notice || "");
-  if (!$("comparison").open) refreshJSONColors();
+  if (!$("comparison").open) refreshPayloadColors();
   $("copy").disabled = $("find-payload").disabled = !record || !!record.value_missing || (structured && !content);
   refreshPayloadSearch();
 }
@@ -127,25 +159,28 @@ async function inspectRecord(options) {
   $("inspector").setAttribute("aria-busy", "true");
   $("download-payload").removeAttribute("href");
   $("copy").disabled = $("find-payload").disabled = true;
-  let content, notice;
+  let content, notice, format;
   try {
     const view = await fetchInspection(options, request.signal);
     if (request.signal.aborted) return;
+    format = view.format || options.mode;
     if (view.tree) content = treeElement(view.tree, true);
     else if (view.columns) content = csvElement(view);
     else if (view.text) {
       content = document.createElement("pre");
       content.textContent = view.text;
-      content.className = "json";
+      content.className = format === "xml" ? "xml" : "json";
     }
-    notice = view.notice || (content ? "" : "No structured data to show.");
+    notice = view.notice || (content || options.mode === "auto" ? "" : "No structured data to show.");
   } catch (error) {
     if (request.signal.aborted) return;
-    notice = error.message;
+    notice = previewNotice(options.mode, error);
+    if (notice) format = "preview";
+    else notice = error.message;
   }
   flushRecordDraw();
   if (request.signal.aborted) return;
-  showInspection(options, content, notice);
+  showInspection(options, content, notice, format);
   const latest = records.get(selectedRecord);
   if (latest !== options.record) drawInspector(latest);
 }
@@ -385,24 +420,36 @@ function previewMetadata(row) {
   return lines.join("\n");
 }
 
+function comparisonPreview(record, mode, notice) {
+  const preview = mode === "raw" ? record.raw || record.value : record.value;
+  return {text: record.value_missing ? "Null value" : preview.text, format: preview.encoding,
+    notice: [preview.truncated && "truncated", notice].filter(Boolean).join(" · ")};
+}
+
 async function decodeComparisonRecord(record, options, signal) {
+  if (options.mode === "auto-compare" && !autoCandidate(record, options)) return;
   if (record.value_missing) return {text: "Null value"};
   if (!record.can_download) return {text: "The full value was unavailable to decode."};
   try {
     const view = await fetchInspection({...options, record}, signal);
-    return {text: view.text, notice: view.notice, json: true};
+    if (options.mode === "auto-compare" && !view.format) return;
+    return {text: view.text, notice: view.notice, format: view.format === "xml" ? "xml" : "json"};
   } catch (error) {
-    return {text: error.message};
+    const notice = previewNotice(options.mode, error);
+    return notice ? comparisonPreview(record, options.mode, notice) : {text: error.message};
   }
 }
 
-// Compare both Protobuf modes as formatted text. The server resolves type
-// headers per record. Retain just the last pair for paging and metadata toggles.
+// Compare trees as formatted text. Resolve Auto and type hints independently
+// for each record. Retain just the last pair for paging and metadata toggles.
 function showComparison(rows) {
   if (!rows.length) return;
   const dialog = $("comparison");
-  const options = $("payload-view").value.startsWith("proto")
-    ? {...inspectionOptions("proto-compare"), field_formats: Object.fromEntries(fieldFormats)} : null;
+  const mode = $("payload-view").value;
+  const compareMode = {auto: "auto-compare", proto: "proto-compare", "proto-tree": "proto-compare",
+    json: "json", tree: "json", xml: "xml", "xml-tree": "xml"}[mode];
+  const options = compareMode && inspectionOptions(compareMode);
+  if (options?.schema_id) options.field_formats = Object.fromEntries(fieldFormats);
   let decoded = new Map();
   let pending;
   const pin = $("compare-pin");
@@ -433,7 +480,7 @@ function showComparison(rows) {
       const request = new AbortController();
       pending = request;
       dialog.setAttribute("aria-busy", "true");
-      const views = await Promise.all(pair.map(row => decoded.get(row) ?? decodeComparisonRecord(row, options, request.signal)));
+      const views = await Promise.all(pair.map(row => decoded.has(row) ? decoded.get(row) : decodeComparisonRecord(row, options, request.signal)));
       if (request.signal.aborted || !dialog.open || dialog.onclose !== close) return;
       if (options.reader !== readerID || options.schemaVersion !== schemaVersion) {
         views.fill({text: "The reader or schema changed. Reopen the comparison."});
@@ -448,20 +495,18 @@ function showComparison(rows) {
       const pre = $("compare-" + side);
       pre.parentElement.hidden = !row;
       if (!row) continue;
-      const view = metadata ? {text: previewMetadata(row)} : decoded.get(row) ?? {
-        text: row.value_missing ? "Null value" : row.value.text,
-        json: row.value.encoding === "json", notice: row.value.truncated ? "truncated" : "",
-      };
+      const view = metadata ? {text: previewMetadata(row)} : decoded.get(row) ?? comparisonPreview(row, mode);
       const fixed = side === "left" && pinned !== null;
       $("compare-" + side + "-title").textContent = [fixed && "Pinned", describeRecord(row), view.notice].filter(Boolean).join(" · ");
+      pre.classList.toggle("json", view.format === "json");
+      pre.classList.toggle("xml", view.format === "xml");
       // Preserve the reference pane's scroll position and text selection.
       if (side === "left" && lastLeft === row && pre.textContent === view.text) continue;
       pre.textContent = view.text;
-      pre.classList.toggle("json", !!view.json);
       pre.scrollTo(0, 0);
     }
     lastLeft = pair[0];
-    refreshJSONColors();
+    refreshPayloadColors();
   }
   const commands = {"1": "compare-values", "2": "compare-metadata", f: "compare-pin", ArrowLeft: "compare-prev", ArrowRight: "compare-next"};
   $("compare-values").onclick = () => { metadata = false; draw(); };
@@ -487,7 +532,7 @@ function showComparison(rows) {
     dialog.onkeydown = dialog.onclose = null;
     for (const id of Object.values(commands)) $(id).onclick = null;
     for (const pre of dialog.querySelectorAll("pre")) pre.replaceChildren();
-    refreshJSONColors();
+    refreshPayloadColors();
   }
   dialog.onclose = close;
   $("compare-position").textContent = "";
@@ -657,7 +702,7 @@ async function copyRawPayload() {
 function showColors(enabled) {
   document.documentElement.classList.toggle("json-colors", enabled);
   $("toggle-color").setAttribute("aria-pressed", String(enabled));
-  refreshJSONColors();
+  refreshPayloadColors();
 }
 
 function setCSVOptions({delimiter, header, columns}) {

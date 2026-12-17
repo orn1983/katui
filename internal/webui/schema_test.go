@@ -98,7 +98,15 @@ func TestSchemaPreviewAndApply(t *testing.T) {
 	}
 	inspect := func(id string, code int, want string) {
 		t.Helper()
-		post("/payload/inspect", fmt.Sprintf(`{"session":%q,"reader":1,"offset":"0","mode":"proto","schema_id":%q}`, schemaTab, id), code, want)
+		for _, mode := range []string{"proto", "auto", "auto-compare"} {
+			expected := want
+			if id == "" && mode != "proto" {
+				// Without an explicit schema ID, Auto must not silently pick
+				// the previous topic's schema, even if it is still in this tab.
+				expected = "{}"
+			}
+			post("/payload/inspect", fmt.Sprintf(`{"session":%q,"reader":1,"offset":"0","mode":%q,"schema_id":%q}`, schemaTab, mode, id), code, expected)
+		}
 	}
 	review := func(id string, code int, want string) {
 		t.Helper()

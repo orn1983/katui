@@ -9,12 +9,31 @@ import (
 	"github.com/orn1983/katui/internal/webui"
 )
 
+const webDisplayLimit = 1 << 20
+
 func (b *webBroker) Inspect(ctx context.Context, value []byte, opts webui.InspectOptions) (webui.Inspection, error) {
+	if opts.Mode == "auto" || opts.Mode == "auto-compare" {
+		detected, err := inspectAuto(ctx, value, nil, nil, nil, webDisplayLimit)
+		return webui.Inspection{Format: detected.format, Text: detected.text}, err
+	}
 	if !utf8.Valid(value) {
 		return webui.Inspection{}, errors.New("this payload is not UTF-8 text")
 	}
-	if opts.Mode == "tree" {
+	switch opts.Mode {
+	case "tree":
 		return inspectWebTree(ctx, "Root", value, nil)
+	case "json":
+		text, err := prettyJSON(ctx, value, webDisplayLimit)
+		return webui.Inspection{Format: "json", Text: text}, err
+	case "xml", "xml-tree":
+		text, root, limited, err := inspectXML(ctx, value, webDisplayLimit, opts.Mode == "xml-tree", false)
+		if err != nil {
+			return webui.Inspection{}, err
+		}
+		if root != nil {
+			return webTreeResult(root, limited, "xml-tree"), ctx.Err()
+		}
+		return webui.Inspection{Format: "xml", Text: text}, ctx.Err()
 	}
 	if err := validateColumns(opts.Columns); err != nil {
 		return webui.Inspection{}, err
@@ -47,11 +66,15 @@ func inspectWebTree(ctx context.Context, label string, value []byte, schema *loa
 		return webui.Inspection{}, err
 	}
 	tree, limited := buildTree(ctx, label, decoded, false)
-	out := webui.Inspection{Tree: ptr(webTree(tree))}
+	return webTreeResult(tree, limited, "tree"), ctx.Err()
+}
+
+func webTreeResult(tree *payloadNode, limited bool, format string) webui.Inspection {
+	out := webui.Inspection{Format: format, Tree: ptr(webTree(tree))}
 	if limited {
 		out.Notice = "The tree was limited to 2,000 nodes and 30 levels."
 	}
-	return out, ctx.Err()
+	return out
 }
 
 func webTree(node *payloadNode) webui.TreeNode {

@@ -181,11 +181,11 @@ func (p *payloadPane) updateNavigation() {
 		colorsHint = k(string(toggleColorsKey)) + " " + toggleColorText(p.u.jsonColorsOff) + "   "
 	}
 	schemaHint := ""
-	if protoMode(p.modeName) {
+	if protoMode(p.modeName) || p.modeName == "auto" {
 		schemaHint = k("u") + " Schema editor   " + k("Alt+B") + " Browse files"
-		if p.modeName == "proto-tree" {
+		if p.modeName == "proto-tree" || p.modeName == "auto" && p.showingTree() {
 			schemaHint += "   " + k(string(formatFieldKey)) + " Format field"
-		} else if !p.comparison && len(p.records) == 1 && len(p.u.profile(p.profileTopic).FieldFormats) > 0 {
+		} else if p.modeName == "proto-pretty" && !p.comparison && len(p.records) == 1 && len(p.u.profile(p.profileTopic).FieldFormats) > 0 {
 			schemaHint += "   " + k("m") + " Protobuf tree for field formats"
 		}
 		schemaHint += "\n"
@@ -289,9 +289,11 @@ func (p *payloadPane) rebuildFormatBar() {
 		p.bar.AddItem(p.delimButton, 13, 0, false).AddItem(p.headerButton, 14, 0, false)
 		p.profileButton.SetLabel(buttonLabel("Columns", "o"))
 		p.bar.AddItem(p.profileButton, 11, 0, false)
-	} else if protoMode(p.modeName) {
+	} else if protoMode(p.modeName) || p.modeName == "auto" {
 		schemaLabel := "Choose schema"
-		if p.protoSchema != nil {
+		if p.modeName == "auto" {
+			schemaLabel = "Protobuf schema"
+		} else if p.protoSchema != nil {
 			schemaLabel = "Schema"
 			p.bar.ResizeItem(p.mode, 0, 4)
 			p.bar.AddItem(p.protoType, 0, 5, false).AddItem(nil, 1, 0, false)
@@ -336,7 +338,7 @@ func (p *payloadPane) rebuild() {
 	}
 }
 func (p *payloadPane) showingTree() bool {
-	return !p.metadataTab && p.result.tree != nil && treeMode(p.modeName)
+	return !p.metadataTab && p.result.tree != nil && (treeMode(p.modeName) || p.modeName == "auto")
 }
 
 func (p *payloadPane) layout() {
@@ -370,7 +372,7 @@ func (p *payloadPane) focusables() []tview.Primitive {
 	controls = append(controls, p.mode)
 	if csvMode(p.modeName) {
 		controls = append(controls, p.delimButton, p.headerButton, p.profileButton)
-	} else if protoMode(p.modeName) {
+	} else if protoMode(p.modeName) || p.modeName == "auto" {
 		if p.protoSchema != nil {
 			controls = append(controls, p.protoType)
 		}
@@ -627,6 +629,8 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 	// Keep the comparison's field formats in its all-records search view.
 	if mode == "proto-pretty" && (p.comparison || len(records) > 1) {
 		mode = "proto-compare"
+	} else if mode == "auto" && (p.comparison || len(records) > 1) {
+		mode = "auto-compare"
 	}
 	limits := p.u.b.inspectionLimits(p.full, p.expanded)
 	inspector := !p.full && !p.comparison
@@ -654,7 +658,9 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 			if p.comparison && protoMode(mode) {
 				result = p.u.prepareProtobufColumn(ctx, batch[0], preferences, mode, combined, limits)
 			} else {
-				result = p.u.preparePayload(ctx, batch, preferences, mode, p.full, combined, limits)
+				// A comparison can read retained values within the preview budget.
+				full := p.full || p.comparison && (mode == "auto-compare" || mode == "xml")
+				result = p.u.preparePayload(ctx, batch, preferences, mode, full, combined, limits)
 			}
 			// Reuse a schema loaded for the first column in the second column.
 			for topic, schema := range result.schemas {
@@ -720,6 +726,9 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 			}
 			p.result = result
 			p.document = doc
+			if p.modeName == "auto" {
+				p.updateNavigation()
+			}
 			p.updateLoadButton()
 			if split {
 				p.pair.result, p.pair.document = right, rightDoc
@@ -821,21 +830,25 @@ func (p *payloadPane) showNode(n *payloadNode) {
 	ctx, cancel := context.WithCancel(p.u.ctx)
 	p.nodeCancel = cancel
 	limit := p.u.b.inspectionLimits(p.full, p.expanded).rendered
+	isXML := p.modeName == "xml-tree"
 	go func() {
 		defer cancel()
-		raw, err := marshalJSONNode(ctx, n.value, limit)
-		var text string
-		if err == nil {
-			text, err = prettyJSON(ctx, raw, limit)
-		}
-		if err != nil {
-			text = "Node cannot be formatted within the display limits. Select a smaller branch."
-		}
 		out := renderText{limit: limit}
-		out.writeSafe(ctx, text)
 		var jsonRanges []payloadJSONRange
-		if err == nil {
-			jsonRanges = []payloadJSONRange{{0, out.builder.Len()}}
+		if isXML {
+			out.writeXMLPreview(ctx, n)
+		} else {
+			raw, err := marshalJSONNode(ctx, n.value, limit)
+			var text string
+			if err == nil {
+				text, err = prettyJSON(ctx, raw, limit)
+			}
+			if err != nil {
+				out.WriteString("Node cannot be formatted within the display limits. Select a smaller branch.")
+			} else {
+				out.writeSafe(ctx, text)
+				jsonRanges = []payloadJSONRange{{0, out.builder.Len()}}
+			}
 		}
 		doc := indexPayloadText(ctx, out.String(), jsonRanges...)
 		p.u.post(func() {
@@ -971,7 +984,7 @@ func (p *payloadPane) scheduleSearch() {
 	p.searchCancel = cancel
 	p.status.SetText("Searching…")
 	formats := make(map[string]map[string]string)
-	if tree != nil && protoMode(p.modeName) {
+	if tree != nil && (protoMode(p.modeName) || p.modeName == "auto") {
 		for _, topic := range p.topics() {
 			formats[topic] = p.u.profile(topic).FieldFormats
 		}
@@ -1079,7 +1092,7 @@ func (p *payloadPane) shortcut(key rune) bool {
 	case 'm':
 		action = p.chooseFormat
 	case formatFieldKey:
-		if !p.showingTree() || p.modeName != "proto-tree" {
+		if !p.showingTree() || p.modeName != "proto-tree" && p.modeName != "auto" {
 			return false
 		}
 		if node := p.selectedByteField(); node != nil {

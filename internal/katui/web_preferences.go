@@ -15,7 +15,8 @@ import (
 
 // Both clients store the TUI's existing mode names in inspectors.json.
 var inspectorModes = map[string]string{
-	"auto": "pretty", "raw": "raw", "tree": "tree", "csv": "csv-table", "pivot": "csv-pivot",
+	"auto": "auto", "json": "pretty", "raw": "raw", "tree": "tree", "csv": "csv-table", "pivot": "csv-pivot",
+	"xml": "xml", "xml-tree": "xml-tree",
 	"proto": "proto-pretty", "proto-tree": "proto-tree",
 }
 

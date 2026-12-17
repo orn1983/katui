@@ -9,6 +9,10 @@ import (
 	"strings"
 )
 
+func withoutUTF8BOM(data []byte) []byte {
+	return bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+}
+
 // The whole-value scanner in encoding/json rejects deeply nested containers.
 // Decoder.Token uses an explicit delimiter stack and validates the same grammar.
 func jsonDepthError(err error) bool {
@@ -56,6 +60,7 @@ func walkJSONTokens(ctx context.Context, data []byte, visit func(json.Token)) er
 }
 
 func jsonValueContext(ctx context.Context, data []byte) (any, error) {
+	data = withoutUTF8BOM(data)
 	dec := json.NewDecoder(contextReader{ctx, bytes.NewReader(data)})
 	dec.UseNumber()
 	var result any

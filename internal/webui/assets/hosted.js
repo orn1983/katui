@@ -1,4 +1,6 @@
-// Hosted mode starts with an authenticated browser session and no Kafka client.
+import {setupProfileImport} from "./import-profile.js";
+
+// Hosted mode starts with a connection picker and no Kafka client.
 // Keep the session binding and the profile secret in this module, never in a URL.
 const el = id => document.getElementById(id);
 const encoder = new TextEncoder();
@@ -40,7 +42,7 @@ function workspaceURL(url) {
 }
 
 async function checkSession() {
-  if (leaving) return;
+  if (leaving || form?.inert) return;
   const previous = login.connection?.url;
   try {
     const current = await request("/session");
@@ -56,10 +58,10 @@ async function startSession() {
     leave("/");
     return;
   }
-  el("account").textContent = el("account").title = login.name;
+  el("account").textContent = el("account").title = login.kafkaOnly ? "Kafka only" : login.name;
   for (const id of ["disconnect", "logout"]) {
     const button = el(id);
-    button.hidden = id === "disconnect" && !login.connection;
+    button.hidden = id === "disconnect" ? !login.connection : !!login.kafkaOnly;
     button.onclick = async () => {
       button.disabled = true;
       try {
@@ -92,7 +94,7 @@ async function startSession() {
     if (event.persisted) location.reload();
   });
   // The server owns the deadline. Local wall clocks may differ.
-  setTimeout(() => leave("/signed-out"), login.expiresInMS);
+  if (login.expiresInMS > 0) setTimeout(() => leave("/signed-out"), login.expiresInMS);
   return true;
 }
 
@@ -103,9 +105,12 @@ export async function startWorkspace() {
   return {scope: login.connection.schemaScope, checkSession};
 }
 
-// Separate saved profiles by account. The non-exportable device key alone
-// cannot decrypt a profile. The second input is returned only during sign-in
-// for this account. Store only a digest of it as the lookup namespace.
+// OIDC binds saved profiles to the signed-in account. Kafka-only mode has
+// no external identity and uses a distinct browser-only storage scope.
+function profileScope() {
+  return encoder.encode(login.kafkaOnly ? "katui/kafka-only/v1" : login.user);
+}
+
 function profileStore() {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open("katui-connections", 1);
@@ -129,7 +134,7 @@ function profileStore() {
 
 async function profileKey({key, id}) {
   return crypto.subtle.deriveKey({
-    name: "HKDF", hash: "SHA-256", salt: encoder.encode(login.user), info: encoder.encode("katui-profile/" + id)
+    name: "HKDF", hash: "SHA-256", salt: profileScope(), info: encoder.encode("katui-profile/" + id)
   }, key, {name: "AES-GCM", length: 256}, false, ["encrypt", "decrypt"]);
 }
 
@@ -150,7 +155,8 @@ function connectionFields() {
   const sasl = !!el("mechanism").value;
   el("credentials").hidden = !sasl;
   el("username").disabled = el("password").disabled = !sasl;
-  el("cert-hint").textContent = sasl ? "· optional" : "· required";
+  const required = !sasl || el("ca").required || el("cert").required;
+  el("cert-hint").textContent = required ? "· required" : "· optional";
   if (!sasl) el("certificates").open = true;
 }
 
@@ -189,7 +195,13 @@ async function connect(load, save) {
   try {
     const data = await load();
     const {url} = await request("/connect", data);
-    login.connection = {name: data.name, url};
+    if (login.kafkaOnly) {
+      // The picker cookie has been replaced with a private workspace session.
+      login = await request("/session");
+      if (login.connection?.url !== url) return leave("/");
+    } else {
+      login.connection = {name: data.name, url};
+    }
     if (save) {
       try {
         await save(data);
@@ -264,10 +276,14 @@ async function startPicker() {
     connect(formData, el("remember").checked ? data => saveProfile(data, scope, store) : null);
   };
   el("mechanism").onchange = connectionFields;
+  setupProfileImport();
+  if (login.kafkaOnly) {
+    el("storage-hint").textContent = "Anyone using this browser profile can reuse saved logins. Leave unchecked on shared devices.";
+  }
   connectionFields();
   form.hidden = false;
   try {
-    const hash = await crypto.subtle.digest("SHA-256", encoder.encode(login.user));
+    const hash = await crypto.subtle.digest("SHA-256", profileScope());
     scope = btoa(String.fromCharCode(...new Uint8Array(hash)));
     store = await profileStore();
     await savedProfiles(scope, store);

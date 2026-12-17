@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -471,6 +472,56 @@ func TestHostedStartupIsExclusiveAndFailsClosed(t *testing.T) {
 	if RunWeb(t.Context(), args) != 2 {
 		t.Fatal("empty OIDC secret accepted")
 	}
+}
+
+func TestKafkaOnlyStartup(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	env := []string{"KATUI_OIDC_CLIENT_SECRET", "KATUI_DEVICE_KEY"}
+	for _, key := range env {
+		t.Setenv(key, "") // Restore the caller's environment when this test ends.
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Exercise startup on an ephemeral listener, then shut down immediately.
+	// The connection picker must not require a reachable Kafka broker.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	const mode = "--kafka-only"
+	const origin = "--public-url=https://katui.example.org"
+	const broker = "--allow-broker=broker.example.org:9093"
+	check := func(t *testing.T, want int, args ...string) {
+		t.Helper()
+		if code := RunWeb(ctx, append([]string{"--listen=127.0.0.1:0"}, args...)); code != want {
+			t.Errorf("RunWeb(%v) = %d, want %d", args, code, want)
+		}
+	}
+	check(t, 0, mode, origin, broker, "--allow-broker=other.example.org:9092")
+	check(t, 2, origin, broker)
+	check(t, 2, mode, broker)
+	check(t, 2, mode, origin)
+	for _, flag := range []string{
+		"--allow-broker=*.example.org:9093", "--allow-broker=broker.example.org",
+		"--oidc-issuer=https://id.example.org", "--oidc-client-id=katui", "--oidc-role=Katui.User",
+		"--bootstrap-server=local:9092", "-b=local:9092", "--cluster=local", "--profiles-file=profiles.json",
+		"--client-config=settings.json", "--size-client-config=size.json", "--inspector-config=inspectors.json",
+		"--allowed-host=other.example.org", "--payload-storage-mib=1",
+	} {
+		check(t, 2, mode, origin, broker, flag)
+	}
+	for _, key := range env {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "")
+			check(t, 2, mode, origin, broker)
+			t.Setenv(key, strings.Repeat("x", 32))
+			check(t, 2, mode, origin, broker)
+		})
+	}
+	// Origin validation happens in the HTTP server after flag parsing.
+	for _, invalid := range []string{"http://katui.example.org", "https://katui.example.org/path", "https://user@katui.example.org"} {
+		check(t, 1, mode, broker, "--public-url="+invalid)
+	}
+	check(t, 1, mode, broker, "--listen=:0", "--public-url=http://localhost:8080")
 }
 
 func TestWebBrokerCachePolicy(t *testing.T) {

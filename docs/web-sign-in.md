@@ -6,9 +6,13 @@ your local Katui profiles.
 
 ## Connect
 
-1. Open Katui and sign in through your identity provider.
-2. Name the connection and enter the bootstrap brokers as comma-separated
-   `host:port` pairs. Choose SCRAM-SHA-512, SCRAM-SHA-256, PLAIN or mutual TLS.
+1. Open Katui. Sign in through your identity provider if prompted.
+2. Pick a saved connection or choose **Import Katui config** and select
+   `~/.config/katui/connections.json`. Choose a profile. The browser reads
+   the file locally and sends only the selected connection when you press
+   **Connect**. Select any referenced client config or PEM files separately.
+   You can also name a connection, enter comma-separated `host:port` pairs
+   and choose SCRAM-SHA-512, SCRAM-SHA-256, PLAIN or mutual TLS.
 3. For a private CA, select its PEM bundle under **TLS certificates**. This
    bundle replaces the system roots for this connection. Mutual TLS requires
    a PEM client certificate and matching unencrypted PEM private key.
@@ -21,7 +25,26 @@ One login has one active Kafka connection. Open another tab to **Resume** it.
 **Forget** removes a saved profile. **Sign out** closes the Katui session.
 Your identity provider may still have an active single sign-on session.
 
-## Configure sign-in
+## Kafka-only sign-in
+
+On a trusted network, run the same web binary without an external identity
+provider. Anyone who can reach the picker can attempt to log in to an
+allowed broker. Use verified TLS, require Kafka authentication and enforce
+Kafka ACLs. Configure the listener and reverse proxy as described below.
+
+```sh
+./bin/katui-web --kafka-only \
+  --public-url https://katui.example.org \
+  --allow-broker kafka.example.org:9093 \
+  --allow-broker broker-1.example.org:9093
+```
+
+This mode requires an explicit flag and rejects OIDC settings and server
+profiles. Connections expire after one hour or on **Disconnect**. Saved
+profiles use an encrypted browser store. Anyone using that browser profile
+can reuse them. OpenID Connect accounts have separate saved connections.
+
+## OpenID Connect sign-in
 
 Register a confidential web application with an OpenID Connect provider.
 For Microsoft Entra, use a single-tenant [app registration](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app)
@@ -54,6 +77,8 @@ make web
   --allow-broker broker-2.example.org:9093
 ```
 
+## Hosting either mode
+
 - Serve the app at the root of a dedicated HTTPS origin. Put TLS termination
   in front of the HTTP listener, preserve the public Host header, and keep
   the listener private. Avoid logging cookies, callback queries or request
@@ -66,10 +91,10 @@ make web
   local config path, insecure TLS option or payload disk cache is available.
   Add `--enable-produce` or `--enable-admin` only for the write features you
   want to expose. Kafka checks the connected user's permissions.
-- Sessions expire at the ID token's expiry or eight hours, whichever comes
+- OIDC sessions expire at the ID token's expiry or eight hours, whichever comes
   first. Closing a tab leaves the session available until sign-out or
   expiry. A restart ends all sessions.
-- Saved connections use browser storage with a non-exportable key and an
-  account-specific secret. Anyone with access to the active browser session
+- Saved connections use browser storage with a non-exportable key. OIDC adds
+  an account-specific secret. Anyone with access to the active browser session
   can use those connections. Separately remembered Protobuf schemas are
   ordinary browser data. Avoid saving either on shared devices.

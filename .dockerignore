@@ -1,0 +1,11 @@
+**
+!go.mod
+!go.sum
+!cmd/katui-web
+cmd/katui-web/**
+!cmd/katui-web/*.go
+!internal
+internal/**
+!internal/**/*.go
+!internal/webui/assets/**
+**/*_test.go

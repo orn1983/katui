@@ -48,6 +48,7 @@ type KafkaSession struct {
 type hostedApp struct {
 	ctx       context.Context
 	login     *oidcLogin
+	kafkaOnly bool
 	origin    string
 	deviceKey []byte
 	cookie    http.Cookie
@@ -60,13 +61,15 @@ type hostedApp struct {
 // The cookie identifies a login. Each tab still has its own watch within that
 // login's workspace. Neither a tab ID nor a workspace URL grants access.
 type browserSession struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	token    string
-	identity loginIdentity
-	mu       sync.Mutex
-	pending  context.CancelFunc
-	active   *workspace
+	ctx         context.Context
+	cancel      context.CancelFunc
+	cookie      http.Cookie
+	token       string
+	pickerToken string
+	identity    loginIdentity
+	mu          sync.Mutex
+	pending     context.CancelFunc
+	active      *workspace
 }
 
 type workspace struct {
@@ -76,6 +79,23 @@ type workspace struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
 	handler     http.Handler
+}
+
+// ServeKafkaOnly exposes the connection picker without an identity provider.
+// This is an explicit mode and never a fallback for a failed OIDC login.
+func ServeKafkaOnly(ctx context.Context, address, origin string, features Features, connect Connector) error {
+	u, err := publicOrigin(origin)
+	if err != nil {
+		return err
+	}
+	if !LocalAddress(address) && u.Scheme != "https" {
+		return errors.New("public URL must use HTTPS for a non-loopback listener")
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	app := newHostedApp(ctx, nil, origin, "", features, connect)
+	app.kafkaOnly = true
+	return serveHTTP(ctx, address, app.routes())
 }
 
 func ServeHosted(ctx context.Context, address string, cfg OIDCConfig, deviceKey string, features Features, connect Connector) error {
@@ -114,23 +134,25 @@ func newHostedApp(ctx context.Context, login *oidcLogin, origin, deviceKey strin
 
 func (a *hostedApp) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /oidc/callback", a.callback)
+	if a.login != nil {
+		mux.HandleFunc("GET /oidc/callback", a.callback)
+	}
 	mux.HandleFunc("GET /signed-out", func(w http.ResponseWriter, r *http.Request) {
-		if a.lookup(r) != nil {
+		if a.kafkaOnly || a.lookup(r) != nil {
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
 		loginPage(w, http.StatusOK, "Signed out of Katui")
 	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		if a.lookup(r) == nil {
+		if !a.kafkaOnly && a.lookup(r) == nil {
 			a.login.start(w, r)
 			return
 		}
 		http.ServeFileFS(w, r, assets, "assets/hosted.html")
 	})
 	files := staticFiles()
-	for _, file := range []string{"style.css", "themes.css", "keys.js", "hosted.js"} {
+	for _, file := range []string{"style.css", "themes.css", "keys.js", "hosted.js", "import-profile.js"} {
 		mux.Handle("GET /"+file, files)
 	}
 	mux.HandleFunc("GET /session", a.authenticated(a.describe))
@@ -139,7 +161,7 @@ func (a *hostedApp) routes() http.Handler {
 	mux.HandleFunc("POST /logout", a.authenticated(a.logout))
 	mux.HandleFunc("/workspace/", a.authenticated(a.workspace))
 
-	origin, _ := url.Parse(a.origin) // Validated by newOIDC.
+	origin, _ := url.Parse(a.origin) // Validated by publicOrigin.
 	return withHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Only probes may use the pod IP. Do not infer the public origin from
 		// proxy headers or redirect callbacks based on incoming Host values.
@@ -207,17 +229,34 @@ func (a *hostedApp) begin(w http.ResponseWriter, r *http.Request, id loginIdenti
 	if limit := time.Now().Add(8 * time.Hour); id.Expires.After(limit) {
 		id.Expires = limit
 	}
+	if s := a.register(w, id, ""); s != nil {
+		http.SetCookie(w, &s.cookie)
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	}
+}
+
+func (a *hostedApp) register(w http.ResponseWriter, id loginIdentity, pickerToken string) *browserSession {
+	a.mu.Lock()
+	// Two tabs can submit the same browser's form before either has the
+	// workspace cookie. Reserve one slot per picker through disconnect.
+	if pickerToken != "" {
+		for _, active := range a.sessions {
+			if active.pickerToken == pickerToken && active.ctx.Err() == nil {
+				a.mu.Unlock()
+				http.Error(w, "Another tab is connecting or already connected. Reload Katui.", http.StatusConflict)
+				return nil
+			}
+		}
+	}
+	if len(a.sessions) >= 128 {
+		a.mu.Unlock()
+		http.Error(w, "Too many active sessions. Try again later.", http.StatusServiceUnavailable)
+		return nil
+	}
 	cookie := a.cookie
 	cookie.Value = rand.Text()
 	ctx, cancel := context.WithDeadline(a.ctx, id.Expires)
-	s := &browserSession{ctx: ctx, cancel: cancel, token: rand.Text(), identity: id}
-	a.mu.Lock()
-	if len(a.sessions) >= 128 {
-		a.mu.Unlock()
-		cancel()
-		http.Error(w, "Too many active sessions. Try again later.", http.StatusServiceUnavailable)
-		return
-	}
+	s := &browserSession{ctx: ctx, cancel: cancel, cookie: cookie, token: rand.Text(), pickerToken: pickerToken, identity: id}
 	a.sessions[cookie.Value] = s
 	a.mu.Unlock()
 	context.AfterFunc(ctx, func() {
@@ -225,14 +264,61 @@ func (a *hostedApp) begin(w http.ResponseWriter, r *http.Request, id loginIdenti
 		delete(a.sessions, cookie.Value)
 		a.mu.Unlock()
 	})
-	http.SetCookie(w, &cookie)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	return s
+}
+
+// Opening the public picker must not consume a session slot. The form token
+// matches a separate cookie, never the credential that opens a workspace.
+func (a *hostedApp) picker(w http.ResponseWriter, r *http.Request) {
+	form := a.cookie
+	form.Name += "-form"
+	cookies := r.CookiesNamed(form.Name)
+	if len(cookies) == 1 {
+		form.Value = cookies[0].Value
+	}
+	if r.Method == http.MethodGet {
+		if form.Value == "" {
+			form.Value = rand.Text()
+			http.SetCookie(w, &form)
+		}
+		a.describe(w, r, &browserSession{token: form.Value})
+		return
+	}
+	if !validCommand(w, r, form.Value) {
+		return
+	}
+	s := a.register(w, loginIdentity{Name: "Kafka only", Expires: time.Now().Add(time.Hour)}, form.Value)
+	if s == nil {
+		return
+	}
+	a.open(w, r, s)
+	s.mu.Lock()
+	if s.active == nil {
+		s.cancel()
+	}
+	s.mu.Unlock()
+}
+
+func validCommand(w http.ResponseWriter, r *http.Request, token string) bool {
+	if token == "" || r.Header.Get("X-Katui-Session") != token {
+		http.Error(w, "Session changed. Reload Katui.", http.StatusUnauthorized)
+		return false
+	}
+	if kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); kind != "application/json" {
+		http.Error(w, "Expected JSON.", http.StatusUnsupportedMediaType)
+		return false
+	}
+	return true
 }
 
 func (a *hostedApp) authenticated(next func(http.ResponseWriter, *http.Request, *browserSession)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s := a.lookup(r)
 		if s == nil {
+			if a.kafkaOnly && (r.Method == http.MethodGet && r.URL.Path == "/session" || r.Method == http.MethodPost && r.URL.Path == "/connect") {
+				a.picker(w, r)
+				return
+			}
 			if r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Dest") == "document" {
 				http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
 				return
@@ -242,15 +328,8 @@ func (a *hostedApp) authenticated(next func(http.ResponseWriter, *http.Request, 
 		}
 		// A stale connection form must never submit one user's credentials
 		// into another user's login after a cookie change in a different tab.
-		if r.Method == http.MethodPost && !strings.HasPrefix(r.URL.Path, "/workspace/") {
-			if r.Header.Get("X-Katui-Session") != s.token {
-				http.Error(w, "Session changed. Reload Katui.", http.StatusUnauthorized)
-				return
-			}
-			if kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); kind != "application/json" {
-				http.Error(w, "Expected JSON.", http.StatusUnsupportedMediaType)
-				return
-			}
+		if r.Method == http.MethodPost && !strings.HasPrefix(r.URL.Path, "/workspace/") && !validCommand(w, r, s.token) {
+			return
 		}
 		next(w, r, s)
 	}
@@ -267,7 +346,8 @@ func (a *hostedApp) describe(w http.ResponseWriter, _ *http.Request, s *browserS
 		Session     string     `json:"session"`
 		ExpiresInMS int64      `json:"expiresInMS"`
 		Connection  *workspace `json:"connection,omitempty"`
-	}{s.identity.User, s.identity.Name, s.token, time.Until(s.identity.Expires).Milliseconds(), active})
+		KafkaOnly   bool       `json:"kafkaOnly,omitempty"`
+	}{s.identity.User, s.identity.Name, s.token, max(0, time.Until(s.identity.Expires).Milliseconds()), active, a.kafkaOnly})
 }
 
 func (a *hostedApp) logout(w http.ResponseWriter, _ *http.Request, s *browserSession) {
@@ -298,6 +378,10 @@ func (a *hostedApp) disconnect(w http.ResponseWriter, r *http.Request, s *browse
 		s.pending()
 	}
 	s.mu.Unlock()
+	if a.kafkaOnly {
+		a.logout(w, r, s)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -366,13 +450,21 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 	server.profiles = []profileLink{{Name: cfg.Name, URL: path, Active: true}}
 	// Display names are user-supplied. Scope saved schema lookups to the
 	// actual cluster without persisting its ID or broker list in IndexedDB.
-	scope := sha256.Sum256([]byte(s.identity.User + "/" + client.Cluster))
+	subject := s.identity.User
+	if a.kafkaOnly {
+		// Scope remembered schemas to the Kafka identity across reconnects.
+		subject = cfg.Mechanism + "\x00" + cfg.Username + "\x00" + cfg.Cert
+	}
+	scope := sha256.Sum256([]byte(subject + "/" + client.Cluster))
 	active := &workspace{
 		Name: cfg.Name, URL: path, SchemaScope: base64.RawURLEncoding.EncodeToString(scope[:]),
 		ctx: ctx, cancel: cancel, handler: http.StripPrefix(strings.TrimSuffix(path, "/"), server.routes()),
 	}
 	s.active = active
 	s.mu.Unlock()
+	if a.kafkaOnly {
+		http.SetCookie(w, &s.cookie)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(active)
 }

@@ -152,6 +152,7 @@ func RunWeb(ctx context.Context, args []string) int {
 	allowAdmin := flags.Bool("enable-admin", false, "allow reviewed topic, group, ACL, and SCRAM changes using the configured Kafka identity")
 	payloadMiB := flags.Int64("payload-storage-mib", 0, "shared temporary storage for retained payloads larger than 64 KiB")
 	var login webui.OIDCConfig
+	kafkaOnly := flags.Bool("kafka-only", false, "hosted mode: require each visitor's own Kafka credentials without an external sign-in")
 	flags.StringVar(&login.Origin, "public-url", "", "hosted mode: external HTTPS origin, e.g. https://katui.example.com")
 	flags.StringVar(&login.Issuer, "oidc-issuer", "", "hosted mode: OpenID Connect issuer URL")
 	flags.StringVar(&login.ClientID, "oidc-client-id", "", "hosted mode: OIDC client ID (set KATUI_OIDC_CLIENT_SECRET)")
@@ -170,7 +171,7 @@ func RunWeb(ctx context.Context, args []string) int {
 	var secretSet bool
 	login.ClientSecret, secretSet = os.LookupEnv("KATUI_OIDC_CLIENT_SECRET")
 	deviceKey, keySet := os.LookupEnv("KATUI_DEVICE_KEY")
-	hosted := secretSet || keySet
+	hosted := secretSet || keySet || *kafkaOnly
 	emptyTarget, localFlag := false, false
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -192,12 +193,16 @@ func RunWeb(ctx context.Context, args []string) int {
 	}
 	features := webui.Features{Produce: *allowProduce, Admin: *allowAdmin}
 	if hosted {
+		if *kafkaOnly && (secretSet || keySet || login.Issuer != "" || login.ClientID != "" || login.RequiredRole != "") {
+			fmt.Fprintln(os.Stderr, "katui-web: --kafka-only cannot be combined with OIDC settings or KATUI_DEVICE_KEY")
+			return 2
+		}
 		if keySet && deviceKey == "" {
 			fmt.Fprintln(os.Stderr, "katui-web: KATUI_DEVICE_KEY cannot be empty")
 			return 2
 		}
-		if localFlag || login.Issuer == "" || login.ClientID == "" || login.ClientSecret == "" || login.Origin == "" {
-			fmt.Fprintln(os.Stderr, "katui-web: hosted mode requires --public-url, --oidc-issuer, --oidc-client-id, KATUI_OIDC_CLIENT_SECRET and --allow-broker. Server profiles, --allowed-host and disk storage are disabled.")
+		if localFlag || login.Origin == "" || (!*kafkaOnly && (login.Issuer == "" || login.ClientID == "" || login.ClientSecret == "")) {
+			fmt.Fprintln(os.Stderr, "katui-web: hosted mode requires --public-url, --allow-broker and either --kafka-only or --oidc-issuer, --oidc-client-id and KATUI_OIDC_CLIENT_SECRET. Server profiles, --allowed-host and disk storage are disabled.")
 			return 2
 		}
 		connect, err := hostedConnector(allowed)
@@ -205,7 +210,12 @@ func RunWeb(ctx context.Context, args []string) int {
 			fmt.Fprintln(os.Stderr, "katui-web:", err)
 			return 2
 		}
-		if err := webui.ServeHosted(ctx, *address, login, deviceKey, features, connect); err != nil {
+		if *kafkaOnly {
+			err = webui.ServeKafkaOnly(ctx, *address, login.Origin, features, connect)
+		} else {
+			err = webui.ServeHosted(ctx, *address, login, deviceKey, features, connect)
+		}
+		if err != nil {
 			log.Print("katui-web: ", err)
 			return 1
 		}

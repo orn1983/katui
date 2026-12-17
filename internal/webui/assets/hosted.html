@@ -27,7 +27,18 @@
       <div id="saved-profiles"></div>
     </section>
     <form id="connect-form" class="consume-form" autocomplete="off" method="post" hidden>
-      <div class="profile-row"><h1>Connect to Kafka</h1><span class="badge">TLS required</span></div>
+      <div class="profile-row">
+        <h1>Connect to Kafka</h1><span class="badge">TLS required</span>
+        <button id="import-config" type="button" aria-describedby="import-status">Import Katui config</button>
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
+      </div>
+      <small id="import-status" role="status">Choose ~/.config/katui/connections.json or enter a connection below. Only the selected connection is sent when you press Connect.</small>
+      <label hidden>Katui profile
+        <select id="import-profile"></select>
+      </label>
+      <label hidden><span id="import-client-label">Client config file</span>
+        <input type="file" id="import-client-file" accept=".json,application/json">
+      </label>
       <label>Connection name
         <input type="text" id="profile-name" required maxlength="128" placeholder="Staging">
       </label>
@@ -50,7 +61,7 @@
       <details id="certificates">
         <summary> TLS certificates <span id="cert-hint">· optional</span></summary>
         <div class="profile-fields">
-          <label>Custom CA bundle (optional) <input id="ca" type="file"></label>
+          <label><span id="ca-label">Custom CA bundle (optional)</span><input id="ca" type="file"></label>
           <label>Client certificate <input id="cert" type="file"></label>
           <label>Private key <input id="key" type="file"></label>
         </div>

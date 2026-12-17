@@ -152,14 +152,18 @@ func RunWeb(ctx context.Context, args []string) int {
 	allowAdmin := flags.Bool("enable-admin", false, "allow reviewed topic, group, ACL, and SCRAM changes using the configured Kafka identity")
 	payloadMiB := flags.Int64("payload-storage-mib", 0, "shared temporary storage for retained payloads larger than 64 KiB")
 	var login webui.OIDCConfig
-	kafkaOnly := flags.Bool("kafka-only", false, "hosted mode: require each visitor's own Kafka credentials without an external sign-in")
+	kafkaOnly := flags.Bool("kafka-only", false, "hosted mode: use the Kafka connection picker without an external sign-in")
 	flags.StringVar(&login.Origin, "public-url", "", "hosted mode: external HTTPS origin, e.g. https://katui.example.com")
 	flags.StringVar(&login.Issuer, "oidc-issuer", "", "hosted mode: OpenID Connect issuer URL")
 	flags.StringVar(&login.ClientID, "oidc-client-id", "", "hosted mode: OIDC client ID (set KATUI_OIDC_CLIENT_SECRET)")
 	flags.StringVar(&login.RequiredRole, "oidc-role", "", "hosted mode: require this exact role in the ID token's roles claim")
-	var allowed []string
-	flags.Func("allow-broker", "hosted mode: permitted Kafka host:port including advertised brokers (repeatable)", func(value string) error {
+	var allowed, plaintext []string
+	flags.Func("allow-broker", "hosted mode: verified TLS Kafka host:port including advertised brokers (repeatable)", func(value string) error {
 		allowed = append(allowed, value)
+		return nil
+	})
+	flags.Func("allow-plaintext-broker", "hosted mode: permit anonymous reads on bootstrap:port[,advertised:port,...] without encryption (repeatable)", func(value string) error {
+		plaintext = append(plaintext, value)
 		return nil
 	})
 	if err := flags.Parse(args); err != nil {
@@ -180,7 +184,7 @@ func RunWeb(ctx context.Context, args []string) int {
 			localFlag = true
 		case "allowed-host", "client-config", "size-client-config", "payload-storage-mib":
 			localFlag = true
-		case "allow-broker":
+		case "allow-broker", "allow-plaintext-broker":
 			hosted = true // Validated as a list by hostedConnector.
 		case "public-url", "oidc-issuer", "oidc-client-id", "oidc-role":
 			hosted = true
@@ -202,10 +206,11 @@ func RunWeb(ctx context.Context, args []string) int {
 			return 2
 		}
 		if localFlag || login.Origin == "" || (!*kafkaOnly && (login.Issuer == "" || login.ClientID == "" || login.ClientSecret == "")) {
-			fmt.Fprintln(os.Stderr, "katui-web: hosted mode requires --public-url, --allow-broker and either --kafka-only or --oidc-issuer, --oidc-client-id and KATUI_OIDC_CLIENT_SECRET. Server profiles, --allowed-host and disk storage are disabled.")
+			fmt.Fprintln(os.Stderr, "katui-web: hosted mode requires --public-url, an explicit broker allowlist and either --kafka-only or --oidc-issuer, --oidc-client-id and KATUI_OIDC_CLIENT_SECRET. Server profiles, --allowed-host and disk storage are disabled.")
 			return 2
 		}
-		connect, err := hostedConnector(allowed)
+		features.AllowPlaintext = len(plaintext) > 0
+		connect, err := hostedConnector(allowed, plaintext)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "katui-web:", err)
 			return 2

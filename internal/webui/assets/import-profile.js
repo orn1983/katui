@@ -39,7 +39,8 @@ function clearSecurity() {
   el("mechanism").dispatchEvent(new Event("change"));
 }
 
-function fillSecurity(config, promptPassword) {
+function fillSecurity(config, profile) {
+  const promptPassword = profile.prompt_password;
   const status = el("import-status");
   const sasl = config?.sasl ?? {};
   const {mechanism = "", username = "", password = ""} = sasl;
@@ -47,6 +48,20 @@ function fillSecurity(config, promptPassword) {
   if (!object(config) || !object(sasl) || ![mechanism, username, password].every(text) ||
       !Array.from(select.options).some(option => option.value === mechanism.toUpperCase())) {
     status.textContent = "Unsupported security settings. Enter your Kafka login below.";
+    return;
+  }
+  // Katui saves anonymous profiles without a security block. Never infer
+  // this mode from a port, unknown config fields or SASL PLAIN.
+  const profileKeys = ["brokers", "security", "client_config", "prompt_password"];
+  if (!promptPassword && Object.keys(profile).every(key => profileKeys.includes(key)) &&
+      Object.keys(config).every(key => key === "tls" && config.tls === false)) {
+    if (select.querySelector('option[value="plaintext"]')) {
+      select.value = "plaintext";
+      select.dispatchEvent(new Event("change"));
+      status.textContent = "This profile uses anonymous plaintext. Review the brokers before connecting.";
+    } else {
+      status.textContent = "This profile uses anonymous plaintext. This server requires a TLS listener and a Kafka login.";
+    }
     return;
   }
   const hints = [];
@@ -103,7 +118,7 @@ export function setupProfileImport() {
       status.textContent = "Choose the client config JSON referenced by this profile or enter your login below.";
       return;
     }
-    fillSecurity(profile.security ?? {}, profile.prompt_password);
+    fillSecurity(profile.security ?? {}, profile);
   }
 
   el("connect-form").addEventListener("reset", () => profiles.clear());
@@ -133,6 +148,6 @@ export function setupProfileImport() {
   picker.onchange = selectProfile;
   client.onchange = () => {
     clearSecurity();
-    readConfig(client, config => fillSecurity(config, profiles.get(picker.value).prompt_password));
+    readConfig(client, config => fillSecurity(config, profiles.get(picker.value)));
   };
 }

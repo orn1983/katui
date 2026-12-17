@@ -44,6 +44,27 @@ profiles. Connections expire after one hour or on **Disconnect**. Saved
 profiles use an encrypted browser store. Anyone using that browser profile
 can reuse them. OpenID Connect accounts have separate saved connections.
 
+## Anonymous plaintext listeners
+
+For a trusted internal Kafka cluster without authentication or encryption,
+use `--allow-plaintext-broker internal.example.org:9092` for each permitted
+bootstrap address. If Kafka advertises different listeners, append their
+exact addresses to that bootstrap address in the same flag, for example
+`--allow-plaintext-broker internal.example.org:9092,node1.example.org:9092,node2.example.org:9092`.
+Enter just the first address in the picker, one per connection. Repeat the flag for
+other bootstrap addresses. Keep `--allow-broker` for TLS listeners.
+A host and port can appear in only one transport list. Katui never switches
+to plaintext after a TLS failure.
+
+Choose **Anonymous plaintext (no TLS)** in the picker or import a profile
+without security settings. Katui rejects credentials on these connections
+and disables production, administration and ACL/SCRAM listings. Browser
+traffic still uses HTTPS. Traffic between Katui and the broker is unencrypted.
+
+**With `--kafka-only`, anyone who can reach the site can read any records
+the broker exposes anonymously.** Restrict access to the site accordingly.
+OIDC can limit who can open Katui, but Kafka still sees an anonymous client.
+
 ## OpenID Connect sign-in
 
 Register a confidential web application with an OpenID Connect provider.
@@ -85,8 +106,8 @@ make web
   bodies. Use one instance because sign-in state and connections live in memory.
 - Allow every bootstrap and advertised broker address explicitly. Katui
   checks the exact host and port on every dial. Restrict outbound networking
-  to trusted destinations too. Kafka must verify users and enforce ACLs.
-- Only verified TLS connections are accepted. Kafka credentials and any
+  to trusted destinations too. Configure Kafka ACLs for each listener.
+- Verified TLS is the default. Kafka credentials and any
   client key pass through the trusted Katui process. No server profile,
   local config path, insecure TLS option or payload disk cache is available.
   Add `--enable-produce` or `--enable-admin` only for the write features you

@@ -68,6 +68,7 @@ type Backend interface {
 type Features struct {
 	Produce          bool
 	Admin            bool
+	AllowPlaintext   bool // Hosted picker only. The connector enforces the exact broker list.
 	OnDemand         bool // Connect on selection and suspend polling without viewers.
 	SharedInspectors bool // Personal loopback servers only.
 }

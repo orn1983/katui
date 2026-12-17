@@ -33,12 +33,14 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/katui-web"
           # The reviewed tree keeps its ID across squash and merge commits.
           tag="tree-$(git rev-parse 'HEAD^{tree}')"
+          # Numeric alias for release tools. A retry gets a distinct version.
+          version="0.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
           docker buildx create --driver docker-container --use
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "$image:$tag" --tag "$image:$GITHUB_SHA" \
+            --tag "$image:$tag" --tag "$image:$GITHUB_SHA" --tag "$image:$version" \
             --metadata-file "$RUNNER_TEMP/image.json" --push .
           digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/image.json")
-          echo "Published \`$image:$tag\` (\`$image@$digest\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published \`$image:$version\` and \`$image:$tag\` (\`$image@$digest\`)" >> "$GITHUB_STEP_SUMMARY"

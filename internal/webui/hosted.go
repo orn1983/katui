@@ -338,7 +338,7 @@ func (a *hostedApp) authenticated(next func(http.ResponseWriter, *http.Request, 
 
 func (a *hostedApp) describe(w http.ResponseWriter, _ *http.Request, s *browserSession) {
 	s.mu.Lock()
-	active := s.active
+	active, connecting := s.active, s.pending != nil
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
@@ -347,9 +347,10 @@ func (a *hostedApp) describe(w http.ResponseWriter, _ *http.Request, s *browserS
 		Session        string     `json:"session"`
 		ExpiresInMS    int64      `json:"expiresInMS"`
 		Connection     *workspace `json:"connection,omitempty"`
+		Connecting     bool       `json:"connecting,omitempty"`
 		KafkaOnly      bool       `json:"kafkaOnly,omitempty"`
 		AllowPlaintext bool       `json:"allowPlaintext,omitempty"`
-	}{s.identity.User, s.identity.Name, s.token, max(0, time.Until(s.identity.Expires).Milliseconds()), active, a.kafkaOnly, a.features.AllowPlaintext})
+	}{s.identity.User, s.identity.Name, s.token, max(0, time.Until(s.identity.Expires).Milliseconds()), active, connecting, a.kafkaOnly, a.features.AllowPlaintext})
 }
 
 func (a *hostedApp) logout(w http.ResponseWriter, _ *http.Request, s *browserSession) {

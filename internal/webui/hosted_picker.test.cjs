@@ -21,7 +21,7 @@ async function openPicker(t, session = {}) {
     const url = new URL(request.url());
     if (url.origin === "https://katui.test" && request.method() === "GET") {
       if (url.pathname === "/session") {
-        return route.fulfill({json: {user, name: user, session: "test", kafkaOnly: !user, connection: session.connection}});
+        return route.fulfill({json: {user, name: user, session: "test", kafkaOnly: !user, connection: session.connection, connecting: session.connecting}});
       }
       const file = url.pathname === "/" ? "hosted.html" : path.basename(url.pathname);
       if (/\.(html|js|css)$/.test(file)) return route.fulfill({path: path.join(__dirname, "assets", file)});
@@ -89,10 +89,70 @@ test("a failed switch keeps the current cluster resumable and the imported profi
   await page.click("#resume", {trial: true});
   await page.click("#disconnect", {trial: true});
   assert.equal(await profiles.inputValue(), "Manual");
+  // A switch reuses the login cookie. The response already identifies the new workspace.
+  let sessionReads = 0;
+  page.on("request", request => { if (request.url() === "https://katui.test/session") sessionReads++; });
   await page.click("#connect-submit");
   await page.waitForURL("https://katui.test/workspace/new/");
+  assert.equal(sessionReads, 0);
   const expected = {name: "Manual", brokers: "broker.test:9093", replace: "/workspace/old/"};
   assert.deepEqual(attempts, [expected, expected]);
+});
+
+for (const offline of [false, true]) {
+  const recovery = offline ? "after the network returns" : "immediately";
+  test(`a lost switch response recovers the actual workspace ${recovery} without resubmitting`, async t => {
+    const session = {kafkaOnly: true, connection: {name: "Original", url: "/workspace/old/"}};
+    const {page, manual, profiles} = await openPicker(t, session);
+    const attempts = [];
+    await page.route("https://katui.test/connect", route => {
+      attempts.push(route.request().postDataJSON().replace);
+      session.connection = {name: "Manual", url: "/workspace/new/"};
+      return route.abort();
+    });
+    await page.route("https://katui.test/workspace/new/", route => route.fulfill({contentType: "text/html", body: "New workspace"}));
+    await page.waitForSelector("#connect-form");
+    await manual();
+    await profiles.selectOption("Manual");
+    if (offline) await page.route("https://katui.test/session", route => route.abort());
+    await page.click("#connect-submit");
+    if (offline) {
+      const check = page.getByRole("button", {name: "Check connection"});
+      await check.waitFor();
+      for (const id of ["resume", "disconnect", "connect-submit"]) {
+        assert.equal(await page.locator(`#${id}:visible:enabled:not([inert] *)`).count(), 0, id);
+      }
+      await page.unroute("https://katui.test/session");
+      await check.click();
+    }
+    await page.locator("#current-name").filter({hasText: "Manual"}).waitFor();
+    await page.click("#resume");
+    await page.waitForURL("https://katui.test/workspace/new/");
+    assert.deepEqual(attempts, ["/workspace/old/"]);
+  });
+}
+
+test("a pending switch keeps stale actions locked until the original cluster is confirmed", async t => {
+  const session = {connection: {name: "Original", url: "/workspace/old/"}};
+  const {page, manual, profiles} = await openPicker(t, session);
+  let attempts = 0;
+  await page.route("https://katui.test/connect", route => {
+    attempts++;
+    session.connecting = true;
+    return route.abort();
+  });
+  await manual();
+  await profiles.selectOption("Manual");
+  await page.click("#connect-submit");
+  await page.getByText(/Still connecting/).waitFor();
+  assert.equal(await page.isVisible("#current-profile"), false);
+  session.connecting = false;
+  await page.getByRole("button", {name: "Check connection"}).click();
+  await page.getByText("Connected to Original").waitFor();
+  await page.click("#resume", {trial: true});
+  await page.click("#connect-submit", {trial: true});
+  assert.equal(await profiles.inputValue(), "Manual");
+  assert.equal(attempts, 1);
 });
 
 test("a stale switch reloads the other tab's cluster without retrying", async t => {

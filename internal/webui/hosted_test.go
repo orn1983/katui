@@ -343,12 +343,24 @@ func TestDisconnectDuringClusterSwitch(t *testing.T) {
 		w := httptest.NewRecorder()
 		go h.ServeHTTP(w, b.request("POST", "/connect", body))
 		<-started
+		pending := checkResponse(t, h, b.request("GET", "/session", ""), 200)
+		var state struct {
+			Connecting bool
+			Connection *workspace
+		}
+		if err := json.Unmarshal(pending.Body.Bytes(), &state); err != nil || !state.Connecting || state.Connection == nil || state.Connection.URL != old {
+			t.Fatal("session must distinguish a pending switch from a failed switch")
+		}
 		checkResponse(t, h, b.request("GET", old+"connections", ""), 200)
 		checkResponse(t, h, b.request("POST", "/connect", body), 409)
 		checkResponse(t, h, b.request("POST", "/disconnect", fmt.Sprintf(`{"url":%q}`, old)), 204)
 		synctest.Wait()
 		if w.Code != 401 || closed.Load() != 2 {
 			t.Fatalf("late handshake after disconnect: status %d, closed %d", w.Code, closed.Load())
+		}
+		after := checkResponse(t, h, b.request("GET", "/session", ""), 200)
+		if strings.Contains(after.Body.String(), `"connecting":true`) {
+			t.Fatal("session still reports a pending switch after cancellation")
 		}
 		checkResponse(t, h, b.request("POST", "/connect", body), 409)
 	})

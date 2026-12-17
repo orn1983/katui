@@ -28,6 +28,8 @@ shortcuts enabled. Opening the picker stops this tab’s reader and clears
 its buffered records. Pick another connection or use **Resume** to return.
 The current cluster stays connected until the new login succeeds. Switching
 closes the old workspace in every tab, including running readers.
+If the network drops during a switch, use **Check connection** to confirm
+which cluster is active without resubmitting your credentials.
 **Disconnect** closes the active connection in all tabs and returns to the picker.
 **Forget** removes a saved profile. **Sign out** closes the Katui session.
 Your identity provider may still have an active single sign-on session.

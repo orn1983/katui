@@ -31,7 +31,7 @@ async function request(path, data) {
     leave("/signed-out");
     throw new Error("Session expired.");
   }
-  if (response.status === 409 && data) await checkSession(true);
+  if (response.status === 409 && path === "/disconnect") await checkSession(true);
   if (!response.ok) throw new Error((await response.text()).trim() || "Request failed.");
   if (response.status !== 204) return response.json();
 }
@@ -46,7 +46,8 @@ async function checkSession(force = false) {
   const previous = login.connection?.url;
   try {
     const current = await request("/session");
-    if (login.session !== current.session || (previous === login.connection?.url && previous !== current.connection?.url)) leave("/");
+    if (login.session !== current.session || (previous === login.connection?.url && previous !== current.connection?.url)) return leave("/");
+    return current;
   } catch {
     // Let the event stream retry a transient network failure.
   }
@@ -226,24 +227,56 @@ function showCurrent({name, url}) {
   el("current-name").textContent = name;
   el("resume").onclick = () => leave(workspaceURL(url));
   el("connect-title").textContent = "Switch cluster";
-  el("session-status").textContent = "Switching affects all tabs. If the new connection fails, you stay connected here.";
+  el("session-status").textContent = "Switching replaces the current connection in all tabs.";
+}
+
+function setPickerBusy(busy) {
+  form.inert = el("saved").inert = el("current-profile").inert = busy;
+}
+
+// A lost response can hide a successful switch. Check the session without
+// replaying credentials. A changed login or workspace reloads the picker.
+async function reconcileConnection(message) {
+  const retry = el("check-connection");
+  const status = el("session-status");
+  retry.disabled = true;
+  el("current-profile").hidden = true;
+  status.textContent = "Checking the active connection…";
+  const current = await checkSession(true);
+  if (leaving) return;
+  if (!current || current.connecting) {
+    status.textContent = current ? "Still connecting. Check again shortly." : "Unable to confirm the active cluster. Check again when online.";
+    retry.hidden = retry.disabled = false;
+    retry.onclick = () => reconcileConnection(message);
+    retry.focus();
+    return;
+  }
+  retry.hidden = true;
+  status.textContent = "";
+  if (login.connection) showCurrent(login.connection);
+  setPickerBusy(false);
+  el("connect-status").textContent = message;
+  el("connect-status").scrollIntoView({block: "nearest"});
 }
 
 async function connect(load, save) {
   if (form.inert) return;
   const status = el("connect-status");
-  form.inert = el("saved").inert = el("current-profile").inert = true;
+  setPickerBusy(true);
   status.textContent = "Connecting…";
+  let submitted = false;
   try {
     const data = await load();
     // Scope replacement to the workspace we saw. Never save its URL with a profile.
-    const {url} = await request("/connect", {...data, replace: login.connection?.url});
-    if (login.kafkaOnly) {
+    submitted = true;
+    const connection = await request("/connect", {...data, replace: login.connection?.url});
+    const url = workspaceURL(connection.url);
+    if (login.kafkaOnly && !login.connection) {
       // The first Kafka-only login issues a private workspace cookie.
       login = await request("/session");
       if (login.connection?.url !== url) return leave("/");
     } else {
-      login.connection = {name: data.name, url};
+      login.connection = connection;
     }
     if (save) {
       try {
@@ -252,6 +285,7 @@ async function connect(load, save) {
         form.reset();
         connectionFields();
         status.textContent = "";
+        setPickerBusy(false);
         showCurrent(login.connection);
         updates?.postMessage(null);
         el("session-status").textContent = "Connected, but this browser could not save the profile.";
@@ -259,12 +293,16 @@ async function connect(load, save) {
       }
     }
     // Starting the workspace notifies any other open tabs after saving.
-    leave(workspaceURL(url));
+    leave(url);
   } catch (error) {
+    if (leaving) return;
+    if (submitted) {
+      status.textContent = "";
+      return reconcileConnection(error.message);
+    }
+    setPickerBusy(false);
     status.textContent = error.message;
     status.scrollIntoView({block: "nearest"});
-  } finally {
-    form.inert = el("saved").inert = el("current-profile").inert = false;
   }
 }
 

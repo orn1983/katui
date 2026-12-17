@@ -13,7 +13,8 @@ import (
 	"golang.org/x/term"
 )
 
-const version = "0.1.0"
+// Release builds set version from the Git tag with the linker's -X flag.
+var version = "dev"
 
 var errInterrupted = errors.New("keyboard interruption")
 

@@ -453,6 +453,16 @@ func TestWebUsesSavedKatuiConnections(t *testing.T) {
 	}
 }
 
+func TestVersionBypassesStartup(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("KATUI_DEVICE_KEY", "") // Invalid for normal hosted startup.
+	for name, run := range map[string]func(context.Context, []string) int{"katui": Run, "katui-web": RunWeb} {
+		if code := run(t.Context(), []string{"--version"}); code != 0 {
+			t.Errorf("%s --version exited with %d", name, code)
+		}
+	}
+}
+
 func TestWebRequiresExplicitTargetForNonLocalListeners(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if err := saveConnectionProfiles(map[string]connectionProfile{"one": {Brokers: []string{"127.0.0.1:1"}}}); err != nil {

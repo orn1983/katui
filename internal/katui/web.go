@@ -136,6 +136,7 @@ func webPreview(data []byte, limit int, pretty bool) webui.Preview {
 // RunWeb keeps local profiles and hosted, per-login connections mutually exclusive.
 func RunWeb(ctx context.Context, args []string) int {
 	flags := flag.NewFlagSet("katui-web", flag.ContinueOnError)
+	showVersion := flags.Bool("version", false, "print version")
 	address := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	hosts := make(webui.AllowedHosts)
 	flags.Func("allowed-host", "additional trusted HTTP hostname without a port (repeatable)", hosts.Add)
@@ -171,6 +172,10 @@ func RunWeb(ctx context.Context, args []string) int {
 			return 0
 		}
 		return 2
+	}
+	if *showVersion && flags.NArg() == 0 {
+		fmt.Println(flags.Name(), version)
+		return 0
 	}
 	var secretSet bool
 	login.ClientSecret, secretSet = os.LookupEnv("KATUI_OIDC_CLIENT_SECRET")

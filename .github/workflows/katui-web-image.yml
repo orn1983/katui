@@ -1,46 +1,94 @@
-name: Publish Katui Web
+name: Release Katui
 
 on:
   push:
-    branches: [main]
-    paths:
-      - Dockerfile
-      - .dockerignore
-      - .github/workflows/katui-web-image.yml
-  workflow_dispatch:
+    tags: ['v*.*.*']
+
+concurrency: release-${{ github.ref }}
 
 permissions:
   contents: read
 
 jobs:
-  publish:
-    if: github.ref == 'refs/heads/main'
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a stable version tag on main
+        run: |
+          n='(0|[1-9][0-9]*)'
+          [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ ^v$n\.$n\.$n$ ]] || {
+            echo "::error::Use a release tag like v1.2.3"
+            exit 1
+          }
+          git merge-base --is-ancestor HEAD origin/main
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - run: go mod verify && go test -mod=readonly ./... && go vet ./...
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
-      contents: read
+      contents: write
       packages: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Build and smoke-test release archives
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          bash scripts/release-binaries.sh "$version" dist
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          tar -xzf "dist/katui_${version}_linux_amd64.tar.gz" -C "$RUNNER_TEMP"
+          for app in katui katui-web; do
+            [[ "$("$RUNNER_TEMP/$app" --version)" == "$app $version" ]]
+          done
       - name: Sign in to GitHub Container Registry
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: Publish the selected main revision
+      - name: Publish the multi-platform Web image
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/katui-web"
-          # The reviewed tree keeps its ID across squash and merge commits.
-          tag="tree-$(git rev-parse 'HEAD^{tree}')"
-          # Numeric alias for release tools. A retry gets a distinct version.
-          version="0.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          version="${GITHUB_REF_NAME#v}"
+          # A retry after a failed release upload must reuse the published image.
+          if docker buildx imagetools inspect "$image:$version" --raw > "$RUNNER_TEMP/version.json" 2> "$RUNNER_TEMP/lookup.err"; then
+            docker buildx imagetools inspect "$image:$GITHUB_SHA" --raw > "$RUNNER_TEMP/commit.json"
+            cmp "$RUNNER_TEMP/version.json" "$RUNNER_TEMP/commit.json"
+            echo "Reusing $image:$version for $GITHUB_SHA"
+            exit 0
+          fi
+          grep -Eqi 'not found|manifest unknown' "$RUNNER_TEMP/lookup.err" || {
+            cat "$RUNNER_TEMP/lookup.err"
+            exit 1
+          }
           docker buildx create --driver docker-container --use
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
+            --build-arg "VERSION=$version" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "$image:$tag" --tag "$image:$GITHUB_SHA" --tag "$image:$version" \
+            --label "org.opencontainers.image.version=$version" \
+            --tag "$image:$GITHUB_SHA" --tag "$image:$version" \
             --metadata-file "$RUNNER_TEMP/image.json" --push .
           digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/image.json")
-          echo "Published \`$image:$version\` and \`$image:$tag\` (\`$image@$digest\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published \`$image:$version\` (\`$image@$digest\`)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish downloads and checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/katui-web:${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+            --title "Katui $GITHUB_REF_NAME" --generate-notes \
+            --notes "Each archive includes both katui and katui-web. Verify the download with SHA256SUMS. Web image: \`$image\`."

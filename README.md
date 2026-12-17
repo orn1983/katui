@@ -16,6 +16,8 @@ provides a browser interface.
 
 ## Build and install
 
+Download a [release](https://github.com/orn1983/katui/releases/latest) for Linux, macOS (`darwin`) or Windows. Each AMD64 or ARM64 archive contains both `katui` and `katui-web`. Use `SHA256SUMS` to verify the archive and `--version` to check either executable.
+
 With Go 1.26.11 or newer, run `make` to build both `./bin/katui` and `./bin/katui-web`. Use `make tui` or `make web` to build just one. Run `make install` to install both executables in `$HOME/.local/bin` and add that directory to your `PATH`. Set `PREFIX` or `BINDIR` to install elsewhere.
 
 Run `make portable` (alias for `make linux-portable`) to build a static Linux AMD64 executable at `bin/katui-linux-amd64`.

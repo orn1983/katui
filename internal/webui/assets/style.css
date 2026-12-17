@@ -138,6 +138,7 @@ th:first-child, .text-cell, .error-cell { text-align: left; }
 #connect-form :is(input, label, details) { min-width: 0; }
 #connect-form input[type=file] { max-width: 100%; }
 #connect-form small { color: var(--muted); font-size: .8rem; margin-top: -.55rem; }
+#link-status { overflow-wrap: anywhere; }
 #certificates { padding-block: .6rem; border-block: 1px solid var(--line); }
 #certificates summary { cursor: pointer; color: var(--accent); }
 #certificates .profile-fields { margin-block: .65rem; }

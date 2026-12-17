@@ -256,8 +256,8 @@ the Go process. For a local demo, start
 The demo includes a [Protobuf schema](internal/webdemo/shipment.proto).
 
 For a shared instance, use [OpenID Connect or Kafka-only sign-in](docs/web-sign-in.md).
-Each visitor can import a Katui profile or enter their own Kafka credentials
-and optionally save an encrypted profile in their browser.
+Visitors can enter Kafka credentials, import profiles once or link a local
+`connections.json` in supported browsers. Saving an encrypted profile is optional.
 
 **Topics** shows replica health, estimated retained messages, disk usage across
 replicas, incoming records per second and consumer assignments. **Last observed**

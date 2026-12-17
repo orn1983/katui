@@ -7,8 +7,9 @@ your local Katui profiles.
 ## Connect
 
 1. Open Katui. Sign in through your identity provider if prompted.
-2. Pick a saved connection or choose **Import Katui config** and select
-   `~/.config/katui/connections.json`. Choose a profile. The browser reads
+2. Pick a saved connection or choose **Import Katui config** (once) or
+   **Link local config** (if available) and select `~/.config/katui/connections.json`.
+   Choose a profile. The browser reads
    the file locally and sends only the selected connection when you press
    **Connect**. Select any referenced client config or PEM files separately.
    You can also name a connection, enter comma-separated `host:port` pairs
@@ -24,6 +25,20 @@ One login has one active Kafka connection. Open another tab to **Resume** it.
 **Disconnect** closes that connection in all tabs and returns to the picker.
 **Forget** removes a saved profile. **Sign out** closes the Katui session.
 Your identity provider may still have an active single sign-on session.
+
+### Link a local config
+
+On a private device, **Link local config** lets Katui reopen the selected file
+when the connection picker opens. Use **Reload** to read edits immediately.
+If the browser asks for permission again, choose **Reconnect**. A one-time
+import overrides the list for this visit and leaves the link intact.
+
+Linking remembers a read-only file handle in this browser. Katui keeps links
+separate by site and signed-in account. In Kafka-only mode, anyone using the
+same browser profile can access the link. Only link files on sites you trust.
+**Unlink** forgets the handle and clears the linked profiles from the picker.
+To revoke site access, use your browser’s file permissions. Separately saved
+connections remain available until you choose **Forget**.
 
 ## Kafka-only sign-in
 

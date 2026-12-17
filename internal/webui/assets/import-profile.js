@@ -5,25 +5,29 @@ const object = value => value && typeof value === "object" && !Array.isArray(val
 const text = value => typeof value === "string" && !/[\r\n\0]/.test(value);
 const filename = path => text(path) && path.split(/[\\/]/).pop();
 
-async function readConfig(input, apply) {
-  const file = input.files[0];
-  if (!file) return;
-  let config;
-  if (file.size <= 1024 * 1024) {
-    try {
-      config = JSON.parse(await file.text());
-    } catch {
-      // Parser diagnostics can quote passwords from malformed JSON.
-    }
+const invalidFile = "Choose a Katui JSON configuration file up to 1 MiB.";
+
+async function readConfig(file) {
+  if (file.size > 1024 * 1024) return;
+  try {
+    const config = JSON.parse(await file.text());
+    if (object(config)) return config;
+  } catch {
+    // Parser diagnostics can quote passwords from malformed JSON.
   }
-  // A different profile or file may have been chosen during the read.
-  if (input.files[0] !== file) return;
-  if (!object(config)) {
-    input.value = "";
-    el("import-status").textContent = "Choose a Katui JSON configuration file up to 1 MiB.";
-    return;
+}
+
+async function readProfiles(file) {
+  const config = await readConfig(file);
+  if (!config) return {error: invalidFile};
+  const profiles = new Map();
+  for (const [name, profile] of Object.entries(config)) {
+    if (!text(name) || !name.trim() || !Array.isArray(profile?.brokers) ||
+        !profile.brokers.length || !profile.brokers.every(b => text(b) && b.trim())) continue;
+    profiles.set(name, profile);
   }
-  apply(config);
+  if (!profiles.size) return {error: "No Kafka profiles found. Choose Katui’s connections.json or enter a connection below."};
+  return {profiles};
 }
 
 function clearSecurity() {
@@ -93,12 +97,14 @@ function fillSecurity(config, profile) {
 }
 
 export function setupProfileImport() {
-  const catalog = el("import-file");
+  const input = el("import-file");
   const picker = el("import-profile");
   const client = el("import-client-file");
   const status = el("import-status");
   const hint = status.textContent;
-  const profiles = new Map();
+  let profiles = new Map();
+  // Catalog reads share a revision so the latest user action wins.
+  const catalog = {revision: 0, linked: false, clear: clearCatalog, show: showCatalog};
 
   function selectProfile() {
     clearSecurity();
@@ -107,11 +113,11 @@ export function setupProfileImport() {
     client.parentElement.hidden = !profile?.client_config;
     el("profile-name").value = picker.value;
     el("brokers").value = profile?.brokers.join(", ") ?? "";
+    el("remember").checked = false;
     if (!profile) {
       status.textContent = hint;
       return;
     }
-    if (profile.prompt_password) el("remember").checked = false;
     if (profile.client_config) {
       const name = filename(profile.client_config);
       el("import-client-label").textContent = name ? "Client config file · " + name : "Client config file";
@@ -121,33 +127,162 @@ export function setupProfileImport() {
     fillSecurity(profile.security ?? {}, profile);
   }
 
-  el("connect-form").addEventListener("reset", () => profiles.clear());
-  el("import-config").onclick = () => catalog.click();
-  catalog.onchange = () => {
+  function clearCatalog() {
+    const selected = !!picker.value;
     profiles.clear();
+    catalog.linked = false;
     picker.parentElement.hidden = true;
     picker.replaceChildren(new Option("Enter manually", ""));
-    selectProfile();
-    readConfig(catalog, config => {
-      catalog.value = "";
-      for (const [name, profile] of Object.entries(config)) {
-        if (!text(name) || !name.trim() || !Array.isArray(profile?.brokers) ||
-            !profile.brokers.length || !profile.brokers.every(b => text(b) && b.trim())) continue;
-        profiles.set(name, profile);
-        picker.add(new Option(name, name));
-      }
-      if (!profiles.size) {
-        status.textContent = "No Kafka profiles found. Choose Katui’s connections.json or enter a connection below.";
-        return;
-      }
-      status.textContent = "Choose a profile to fill the form. The file stays in this browser.";
-      picker.parentElement.hidden = false;
-      picker.focus();
-    });
+    if (selected) selectProfile();
+    status.textContent = hint;
+  }
+
+  function showCatalog(entries, {linked = false, focus = true} = {}) {
+    clearCatalog();
+    profiles = entries;
+    catalog.linked = linked;
+    el("import-source").textContent = linked ? "Linked profile" : "Imported profile (this visit)";
+    for (const name of profiles.keys()) picker.add(new Option(name, name));
+    status.textContent = "Choose a profile to fill the form. Only the selected connection is sent when you press Connect.";
+    picker.parentElement.hidden = false;
+    if (focus) picker.focus();
+  }
+
+  el("connect-form").addEventListener("reset", () => {
+    catalog.revision++;
+    clearCatalog();
+  });
+  el("import-config").onclick = () => input.click();
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file) return;
+    const current = ++catalog.revision;
+    input.value = "";
+    clearCatalog();
+    const result = await readProfiles(file);
+    if (current !== catalog.revision) return;
+    if (result.error) status.textContent = result.error;
+    else showCatalog(result.profiles);
   };
   picker.onchange = selectProfile;
-  client.onchange = () => {
+  client.onchange = async () => {
     clearSecurity();
-    readConfig(client, config => fillSecurity(config, profiles.get(picker.value)));
+    const file = client.files[0];
+    if (!file) return;
+    const config = await readConfig(file);
+    if (client.files[0] !== file) return;
+    if (config) fillSecurity(config, profiles.get(picker.value));
+    else {
+      client.value = "";
+      status.textContent = invalidFile;
+    }
   };
+
+  return store => setupLink(store, catalog);
+}
+
+async function setupLink(store, catalog) {
+  const link = el("link-config");
+  const reload = el("reload-config");
+  const unlink = el("unlink-config");
+  const status = el("link-status");
+  const hint = "Link only on a private device. Katui can read this file again on future visits.";
+  let handle;
+  let stale = false;
+
+  function controls(busy) {
+    status.hidden = false;
+    if (stale) {
+      link.hidden = reload.hidden = unlink.hidden = true;
+      status.textContent = "The file link changed in another tab. Refresh this page to use the latest link.";
+      return;
+    }
+    link.disabled = reload.disabled = unlink.disabled = busy;
+    link.hidden = !!handle;
+    reload.hidden = unlink.hidden = !handle;
+  }
+
+  async function load(automatic) {
+    const current = ++catalog.revision;
+    const cancelled = () => stale || current !== catalog.revision;
+    controls(true);
+    if (catalog.linked) catalog.clear();
+    try {
+      let file = handle;
+      if (!file) {
+        [file] = await window.showOpenFilePicker({
+          id: "katui-config",
+          types: [{description: "Katui connections", accept: {"application/json": [".json"]}}],
+        });
+      } else {
+        // Only a click may prompt. Never request write or directory access.
+        const permission = automatic ? await file.queryPermission({mode: "read"})
+          : await file.requestPermission({mode: "read"});
+        if (permission !== "granted") {
+          reload.textContent = "Reconnect";
+          status.textContent = permission === "denied"
+            ? "File access blocked. Allow access in your browser settings and reconnect, or unlink the file."
+            : "Reconnect to allow read access to " + file.name + " or unlink it.";
+          return;
+        }
+      }
+      reload.textContent = "Reload";
+      if (cancelled()) return;
+      const result = await readProfiles(await file.getFile());
+      if (cancelled()) return;
+      if (result.error) {
+        status.textContent = result.error;
+        return;
+      }
+      if (!handle) {
+        try {
+          await store.save(file);
+          handle = file;
+        } catch {
+          status.textContent = "This browser could not remember the file. Import is available for this visit.";
+        }
+      }
+      if (handle) status.textContent = "Linked to " + file.name + ". Reload to read changes.";
+      if (!cancelled()) catalog.show(result.profiles, {linked: !!handle, focus: !automatic});
+    } catch (error) {
+      if (cancelled() || error.name === "AbortError") return;
+      status.textContent = handle ? "Cannot read the linked file. Retry or unlink it and choose it again."
+        : "Cannot link this file. Try Import Katui config instead.";
+    } finally {
+      controls(false);
+    }
+  }
+
+  // A link removed or replaced in another tab is no longer ours to use.
+  store.onChange(() => {
+    stale = true;
+    handle = null;
+    if (catalog.linked) catalog.clear();
+    controls(false);
+  });
+  try {
+    handle = await store.read();
+  } catch {
+    status.hidden = false;
+    status.textContent = "File linking unavailable. Use Import Katui config instead.";
+    return;
+  }
+  status.textContent = handle ? "Linked to " + handle.name + ". Reload to use this file." : hint;
+  link.onclick = reload.onclick = () => load(false);
+  unlink.onclick = async () => {
+    controls(true);
+    try {
+      await store.remove();
+      handle = null;
+      if (catalog.linked) catalog.clear();
+      status.textContent = hint;
+    } catch {
+      status.textContent = "Could not unlink the file. Try again or clear site data in your browser.";
+    } finally {
+      controls(false);
+    }
+  };
+  // A one-time import takes precedence even if the device store opens late.
+  if (!stale && handle && catalog.revision === 0) await load(true);
+  else controls(false);
 }

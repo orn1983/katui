@@ -29,11 +29,17 @@
     <form id="connect-form" class="consume-form" autocomplete="off" method="post" hidden>
       <div class="profile-row">
         <h1>Connect to Kafka</h1><span id="transport" class="badge">TLS required</span>
+      </div>
+      <div class="profile-row">
         <button id="import-config" type="button" aria-describedby="import-status">Import Katui config</button>
         <input type="file" id="import-file" accept=".json,application/json" hidden>
+        <button id="link-config" type="button" aria-describedby="link-status" hidden>Link local config</button>
+        <button id="reload-config" type="button" aria-describedby="link-status" hidden>Reload</button>
+        <button id="unlink-config" type="button" aria-describedby="link-status" hidden>Unlink</button>
       </div>
+      <small id="link-status" role="status" hidden></small>
       <small id="import-status" role="status">Choose ~/.config/katui/connections.json or enter a connection below. Only the selected connection is sent when you press Connect.</small>
-      <label hidden>Katui profile
+      <label hidden><span id="import-source">Katui profile</span>
         <select id="import-profile"></select>
       </label>
       <label hidden><span id="import-client-label">Client config file</span>

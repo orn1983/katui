@@ -80,7 +80,7 @@ async function startSession() {
   // Another tab may have changed accounts, disconnected, or signed out.
   // Broadcast only an invalidation. Recheck ownership against the server.
   if (updates) {
-    updates.onmessage = checkSession;
+    updates.onmessage = event => { if (event.data === null) checkSession(); };
     updates.postMessage(null);
   }
   // A restored page must never expose a previous user's records or form.
@@ -130,6 +130,24 @@ function profileStore() {
       }));
     };
   });
+}
+
+// Keep file handles outside the encrypted profile index for this account.
+// The prefix cannot collide with the base64 scopes used for saved profiles.
+function configLink(scope, store) {
+  const key = ["link:" + scope, "connections"];
+  async function change(action) {
+    await store("readwrite", action);
+    updates?.postMessage(key[0]);
+  }
+  return {
+    read: async () => (await store("readonly", profiles => profiles.get(key)))?.handle,
+    save: handle => change(profiles => profiles.put({scope: key[0], id: key[1], handle})),
+    remove: () => change(profiles => profiles.delete(key)),
+    onChange: notify => updates?.addEventListener("message", event => {
+      if (event.data === key[0]) notify();
+    }),
+  };
 }
 
 async function profileKey({key, id}) {
@@ -301,7 +319,7 @@ async function startPicker() {
   };
   if (login.allowPlaintext) el("mechanism").add(new Option("Anonymous plaintext (no TLS)", "plaintext"));
   el("mechanism").onchange = connectionFields;
-  setupProfileImport();
+  const enableLinking = setupProfileImport();
   if (login.kafkaOnly) {
     el("storage-hint").textContent = "Anyone using this browser profile can reuse saved logins. Leave unchecked on shared devices.";
   }
@@ -311,6 +329,9 @@ async function startPicker() {
     const hash = await crypto.subtle.digest("SHA-256", profileScope());
     scope = btoa(String.fromCharCode(...new Uint8Array(hash)));
     store = await profileStore();
+    if (!leaving && typeof window.showOpenFilePicker === "function") {
+      enableLinking(configLink(scope, store));
+    }
     await savedProfiles(scope, store);
     el("remember").disabled = false;
   } catch {

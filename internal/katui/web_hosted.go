@@ -45,18 +45,22 @@ func validBrokerAddress(address string) bool {
 	return true
 }
 
-type hostedTLS struct {
+type hostedDialer struct {
 	allowed map[string]bool
-	config  *tls.Config
+	config  *tls.Config // nil only for a separately allowlisted, anonymous connection
 	timeout time.Duration
 }
 
-func (t *hostedTLS) dial(ctx context.Context, network, address string) (net.Conn, error) {
+func (t *hostedDialer) dial(ctx context.Context, network, address string) (net.Conn, error) {
 	// The initial seeds are only a starting point. Kafka can return different
 	// hostnames in metadata, coordinator responses and later refreshes.
 	address = strings.ToLower(address)
 	if network != "tcp" || !t.allowed[address] {
 		return nil, errBlockedBroker
+	}
+	dialer := &net.Dialer{Timeout: t.timeout}
+	if t.config == nil {
+		return dialer.DialContext(ctx, network, address)
 	}
 	cfg := t.config.Clone()
 	cfg.ServerName, _, _ = net.SplitHostPort(address)
@@ -68,7 +72,7 @@ func (t *hostedTLS) dial(ctx context.Context, network, address string) (net.Conn
 			return cert, info.SupportsCertificate(cert)
 		}
 	}
-	d := tls.Dialer{Config: cfg, NetDialer: &net.Dialer{Timeout: t.timeout}}
+	d := tls.Dialer{Config: cfg, NetDialer: dialer}
 	conn, err := d.DialContext(ctx, network, address)
 	if err != nil {
 		return nil, err
@@ -82,10 +86,7 @@ func (t *hostedTLS) dial(ctx context.Context, network, address string) (net.Conn
 	return conn, nil
 }
 
-func hostedConnector(allowed []string) (webui.Connector, error) {
-	if len(allowed) == 0 {
-		return nil, errors.New("specify at least one allowed Kafka host:port")
-	}
+func brokerAllowlist(allowed []string) (map[string]bool, error) {
 	hosts := make(map[string]bool, len(allowed))
 	for _, entry := range allowed {
 		entry = strings.ToLower(entry)
@@ -94,8 +95,40 @@ func hostedConnector(allowed []string) (webui.Connector, error) {
 		}
 		hosts[entry] = true
 	}
+	return hosts, nil
+}
+
+func hostedConnector(allowed, plaintext []string) (webui.Connector, error) {
+	if len(allowed)+len(plaintext) == 0 {
+		return nil, errors.New("specify at least one allowed Kafka host:port")
+	}
+	secure, err := brokerAllowlist(allowed)
+	if err != nil {
+		return nil, err
+	}
+	// Only the first address in each group is a user-selectable seed.
+	// Advertised listeners belong to that seed, never to all sessions.
+	anonymous := make(map[string]map[string]bool, len(plaintext))
+	for _, group := range plaintext {
+		addresses := strings.Split(strings.ToLower(group), ",")
+		listeners, err := brokerAllowlist(addresses)
+		if err != nil {
+			return nil, err
+		}
+		for addr := range listeners {
+			if secure[addr] {
+				return nil, errors.New("a Kafka host:port cannot be listed for both TLS and plaintext")
+			}
+		}
+		if anonymous[addresses[0]] != nil {
+			return nil, errors.New("duplicate plaintext bootstrap broker")
+		}
+		anonymous[addresses[0]] = listeners
+	}
 	return func(ctx context.Context, input webui.Connection) (*webui.KafkaSession, error) {
-		o, err := hostedOptions(hosts, input)
+		// A session uses a single transport, even on metadata refreshes and
+		// reconnects. A failed TLS handshake must never select plaintext.
+		o, err := hostedOptions(secure, anonymous, input)
 		if err != nil {
 			return nil, err
 		}
@@ -110,10 +143,13 @@ func hostedConnector(allowed []string) (webui.Connector, error) {
 		md, err := b.admin.BrokerMetadata(ctx)
 		if err != nil || len(md.Brokers) == 0 {
 			b.close()
+			if input.Plaintext {
+				return nil, errors.New("could not connect to the anonymous Kafka listener. Check broker reachability and port")
+			}
 			return nil, hostedConnectError(err)
 		}
 		for _, node := range md.Brokers {
-			if !hosts[net.JoinHostPort(strings.ToLower(node.Host), strconv.Itoa(int(node.Port)))] {
+			if !o.hosted.allowed[net.JoinHostPort(strings.ToLower(node.Host), strconv.Itoa(int(node.Port)))] {
 				b.close()
 				return nil, errBlockedBroker
 			}
@@ -141,7 +177,7 @@ func hostedConnectError(err error) error {
 	}
 }
 
-func hostedOptions(hosts map[string]bool, input webui.Connection) (options, error) {
+func hostedOptions(secure map[string]bool, anonymous map[string]map[string]bool, input webui.Connection) (options, error) {
 	if strings.Count(input.Brokers, ",") >= 32 {
 		return options{}, errors.New("specify at most 32 bootstrap brokers")
 	}
@@ -149,9 +185,25 @@ func hostedOptions(hosts map[string]bool, input webui.Connection) (options, erro
 	if err := o.setBrokers(strings.ToLower(input.Brokers)); err != nil {
 		return options{}, errors.New("enter Kafka brokers as comma-separated host:port entries")
 	}
+	if input.Plaintext {
+		if len(o.brokers) != 1 {
+			return options{}, errors.New("choose one approved plaintext bootstrap broker")
+		}
+		hosts := anonymous[o.brokers[0]]
+		if hosts == nil {
+			return options{}, errBlockedBroker
+		}
+		if input.Mechanism != "" || input.Username != "" || input.Password != "" ||
+			input.CA != "" || input.Cert != "" || input.Key != "" {
+			return options{}, errors.New("plaintext connections cannot include credentials or TLS material")
+		}
+		o.security = &securityConfig{}
+		o.hosted = &hostedDialer{allowed: hosts, timeout: o.timeout}
+		return o, nil
+	}
 	seen := make(map[string]bool, len(o.brokers))
 	for _, seed := range o.brokers {
-		if !hosts[seed] {
+		if !secure[seed] {
 			return options{}, errBlockedBroker
 		}
 		if seen[seed] {
@@ -187,6 +239,6 @@ func hostedOptions(hosts map[string]bool, input webui.Connection) (options, erro
 	c := &securityConfig{TLS: true}
 	c.SASL.Mechanism, c.SASL.Username, c.SASL.Password = input.Mechanism, input.Username, input.Password
 	o.security = c
-	o.hostedTLS = &hostedTLS{allowed: hosts, config: cfg, timeout: o.timeout}
+	o.hosted = &hostedDialer{allowed: secure, config: cfg, timeout: o.timeout}
 	return o, nil
 }

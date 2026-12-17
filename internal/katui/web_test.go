@@ -525,6 +525,7 @@ func TestKafkaOnlyStartup(t *testing.T) {
 	const mode = "--kafka-only"
 	const origin = "--public-url=https://katui.example.org"
 	const broker = "--allow-broker=broker.example.org:9093"
+	const plaintext = "--allow-plaintext-broker=broker.example.org:9092"
 	check := func(t *testing.T, want int, args ...string) {
 		t.Helper()
 		if code := RunWeb(ctx, append([]string{"--listen=127.0.0.1:0"}, args...)); code != want {
@@ -532,11 +533,15 @@ func TestKafkaOnlyStartup(t *testing.T) {
 		}
 	}
 	check(t, 0, mode, origin, broker, "--allow-broker=other.example.org:9092")
+	check(t, 0, mode, origin, plaintext)
+	check(t, 0, mode, origin, broker, plaintext, "--allow-plaintext-broker=other.example.org:9092")
+	check(t, 2, plaintext, "--bootstrap-server=local:9092")
 	check(t, 2, origin, broker)
 	check(t, 2, mode, broker)
 	check(t, 2, mode, origin)
 	for _, flag := range []string{
 		"--allow-broker=*.example.org:9093", "--allow-broker=broker.example.org",
+		"--allow-plaintext-broker=*.example.org:9092", "--allow-plaintext-broker=BROKER.example.org:9093",
 		"--oidc-issuer=https://id.example.org", "--oidc-client-id=katui", "--oidc-role=Katui.User",
 		"--bootstrap-server=local:9092", "-b=local:9092", "--cluster=local", "--profiles-file=profiles.json",
 		"--client-config=settings.json", "--size-client-config=size.json", "--inspector-config=inspectors.json",

@@ -134,6 +134,49 @@ func connectBrowser(t *testing.T, h http.Handler, b browserLogin) string {
 	return active.URL
 }
 
+func TestHostedPlaintextPicker(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		a := newHostedApp(t.Context(), nil, hostedOrigin, "", Features{
+			AllowPlaintext: enabled, Admin: true, Produce: true,
+		}, func(_ context.Context, cfg Connection) (*KafkaSession, error) {
+			if !enabled || !cfg.Plaintext {
+				t.Fatal("unexpected connector call")
+			}
+			return &KafkaSession{Backend: &fixture{}, Cluster: "example", Close: func() {}}, nil
+		})
+		a.kafkaOnly = true
+		h := a.routes()
+		var visitor browserLogin
+		w := checkResponse(t, h, visitor.request("GET", "/session", ""), 200)
+		var picker struct {
+			Session        string
+			AllowPlaintext bool
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &picker); err != nil || picker.AllowPlaintext != enabled {
+			t.Fatal("picker advertised the wrong transport policy")
+		}
+		visitor = browserLogin{cookie: w.Result().Cookies()[0], token: picker.Session}
+		request := visitor.request("POST", "/connect", `{"name":"anonymous","brokers":"broker:9092","plaintext":true}`)
+		if !enabled {
+			checkResponse(t, h, request, 403)
+			continue
+		}
+		w = checkResponse(t, h, request, 200)
+		active := browserLogin{cookie: w.Result().Cookies()[0]}
+		var ws workspace
+		if err := json.Unmarshal(w.Body.Bytes(), &ws); err != nil || ws.URL == "" {
+			t.Fatal("expected an anonymous workspace")
+		}
+		checkResponse(t, h, active.request("GET", ws.URL+"connections", ""), 200)
+		for _, path := range []string{"admin/review", "admin/apply", "produce/review", "produce/send"} {
+			checkResponse(t, h, active.request("POST", ws.URL+path, "{}"), 404)
+		}
+		if !a.features.Admin || !a.features.Produce {
+			t.Fatal("anonymous session changed write settings for other users")
+		}
+	}
+}
+
 func TestKafkaOnlyPicker(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		opened := 0

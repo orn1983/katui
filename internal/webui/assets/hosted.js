@@ -152,18 +152,36 @@ async function readProfile(entry) {
 }
 
 function connectionFields() {
-  const sasl = !!el("mechanism").value;
+  const mechanism = el("mechanism").value;
+  const plaintext = mechanism === "plaintext";
+  const sasl = !plaintext && !!mechanism;
+  el("transport").textContent = plaintext ? "Anonymous plaintext" : "TLS required";
+  el("remember-label").textContent = plaintext ? "Save connection on this device" : "Save credentials on this device";
+  el("plaintext-warning").hidden = !plaintext;
+  el("broker-hint").textContent = plaintext
+    ? "Enter one approved plaintext bootstrap address. Kafka discovers its other brokers."
+    : "Separate multiple host:port pairs with commas. Use brokers approved by your administrator.";
+  el("certificates").hidden = plaintext;
+  for (const id of ["ca", "cert", "key"]) el(id).disabled = plaintext;
   el("credentials").hidden = !sasl;
   el("username").disabled = el("password").disabled = !sasl;
   const required = !sasl || el("ca").required || el("cert").required;
   el("cert-hint").textContent = required ? "· required" : "· optional";
-  if (!sasl) el("certificates").open = true;
+  if (!mechanism) el("certificates").open = true;
+}
+
+function anonymousConnection({name, brokers}) {
+  if (!login.allowPlaintext) throw new Error("Anonymous plaintext is disabled on this server.");
+  return {name, brokers, plaintext: true};
 }
 
 async function formData() {
   const mechanism = el("mechanism").value;
+  const name = el("profile-name").value.trim();
+  const brokers = el("brokers").value.trim();
+  if (mechanism === "plaintext") return anonymousConnection({name, brokers});
   const data = {
-    name: el("profile-name").value.trim(), brokers: el("brokers").value.trim(), mechanism,
+    name, brokers, mechanism,
     username: mechanism ? el("username").value : "", password: mechanism ? el("password").value : "",
   };
   if (!mechanism || el("cert").files.length || el("key").files.length) {
@@ -232,14 +250,20 @@ async function savedProfiles(scope, store) {
     const forget = document.createElement("button");
     const index = [scope, entry.id];
     try {
-      const {name, brokers, username} = await readProfile(entry);
-      open.textContent = [name, brokers, username || "mTLS"].join(" · ");
+      const {name, brokers, username, plaintext} = await readProfile(entry);
+      const identity = plaintext ? "Anonymous plaintext" : username || "mTLS";
+      open.textContent = [name, brokers, identity].join(" · ");
+      if (plaintext && !login.allowPlaintext) {
+        open.textContent += " (disabled on this server)";
+        open.disabled = true;
+      }
       open.setAttribute("aria-label", "Connect to " + open.textContent);
       open.dataset.row = "";
       open.onclick = () => connect(async () => {
         const current = await store("readonly", profiles => profiles.get(index));
         if (!current) throw new Error("This profile has been removed. Reload to refresh the list.");
-        return readProfile(current);
+        const profile = await readProfile(current);
+        return profile.plaintext ? anonymousConnection(profile) : profile;
       });
     } catch {
       open.textContent = "Unable to unlock this profile";
@@ -275,6 +299,7 @@ async function startPicker() {
     event.preventDefault();
     connect(formData, el("remember").checked ? data => saveProfile(data, scope, store) : null);
   };
+  if (login.allowPlaintext) el("mechanism").add(new Option("Anonymous plaintext (no TLS)", "plaintext"));
   el("mechanism").onchange = connectionFields;
   setupProfileImport();
   if (login.kafkaOnly) {

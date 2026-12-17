@@ -199,11 +199,15 @@ func (o options) kafkaOptions(path string) ([]kgo.Opt, error) {
 	c := o.security
 	// All clients, including the reader's reconnects and short-lived producers,
 	// must use the same restricted dialer for a hosted session.
-	if o.hostedTLS != nil {
-		if path != "" || c == nil {
+	if o.hosted != nil {
+		if path != "" || c == nil || c.TLS != (o.hosted.config != nil) {
 			return nil, errors.New("hosted connections require in-memory connection settings")
 		}
-		return c.withSASL(append(opts, kgo.Dialer(o.hostedTLS.dial)), true)
+		opts = append(opts, kgo.Dialer(o.hosted.dial))
+		if !c.TLS {
+			return opts, nil // Anonymous only. Never install a SASL mechanism over plaintext.
+		}
+		return c.withSASL(opts, true)
 	}
 	if path != "" {
 		var err error

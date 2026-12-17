@@ -17,17 +17,23 @@ import (
 )
 
 func TestHostedBrokerValidation(t *testing.T) {
-	if _, err := hostedConnector(nil); err == nil {
+	if _, err := hostedConnector(nil, nil); err == nil {
 		t.Fatal("accepted empty broker allowlist")
 	}
+	if _, err := hostedConnector([]string{"kafka:9093,other:9093"}, nil); err == nil {
+		t.Fatal("TLS entries require one exact host:port per flag")
+	}
 	for _, address := range []string{"", "kafka", "*.example.org:9093", ":9093", "server:0", "server:65536",
-		"bad..name:9093", "kafka:9093,other:9093", "kafka:9093/path", "user@kafka:9093", "kafka:+9093",
+		"bad..name:9093", "kafka:9093/path", "user@kafka:9093", "kafka:+9093",
 		"[invalid]:9093", "[fe80::1%en0]:9093", "[::]:9093", "0.0.0.0:9093"} {
-		if _, err := hostedConnector([]string{address}); err == nil {
+		if _, err := hostedConnector([]string{address}, nil); err == nil {
 			t.Errorf("accepted broker allowlist entry %q", address)
 		}
+		if _, err := hostedConnector(nil, []string{"seed:9092," + address}); err == nil {
+			t.Errorf("accepted plaintext broker allowlist entry %q", address)
+		}
 	}
-	connect, err := hostedConnector([]string{"Kafka.Example.org:9093", "[::1]:9093"})
+	connect, err := hostedConnector([]string{"Kafka.Example.org:9093", "[::1]:9093"}, []string{"kafka.example.org:9092"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +71,7 @@ func TestHostedBrokerValidation(t *testing.T) {
 func hostedTestConnector(t *testing.T, cluster *kfake.Cluster, caFile string) (webui.Connector, webui.Connection) {
 	t.Helper()
 	addresses := cluster.ListenAddrs()
-	connect, err := hostedConnector(addresses)
+	connect, err := hostedConnector(addresses, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +175,107 @@ func TestHostedKafkaConnections(t *testing.T) {
 	}
 	plain.Close()
 
+	checkHostedBrokerChange(t, ctx, cluster, connect, input, b)
+}
+
+func TestHostedPlaintextListeners(t *testing.T) {
+	for _, entries := range [][]string{
+		{"seed:9092,node:9092", "SEED:9092"},
+		{"seed:9092,Secure:9093"},
+		{"seed:9092,"},
+		{"*.example.org:9092,node:9092"},
+	} {
+		if _, err := hostedConnector([]string{"secure:9093"}, entries); err == nil {
+			t.Errorf("invalid listener group accepted: %v", entries)
+		}
+	}
+	cluster := kfake.MustCluster(kfake.NumBrokers(2))
+	t.Cleanup(cluster.Close)
+	addrs := cluster.ListenAddrs()
+	connect, err := hostedConnector(nil, []string{strings.Join(addrs, ","), "unrelated:9092,other:9092"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := webui.Connection{Plaintext: true, Brokers: addrs[0]}
+	s, err := connect(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, view := range []string{"acls", "scram"} {
+		if _, err := s.Inventory(t.Context(), view); err == nil {
+			t.Errorf("allowed anonymous inventory %s", view)
+		}
+	}
+	if _, err := s.Backend.(*webBroker).hosted.dial(t.Context(), "tcp", "other:9092"); !errors.Is(err, errBlockedBroker) {
+		t.Errorf("unrelated advertised broker was reachable: %v", err)
+	}
+	for _, seed := range []string{addrs[1], "other:9092"} {
+		input.Brokers = seed
+		if _, err := connect(t.Context(), input); !errors.Is(err, errBlockedBroker) {
+			t.Errorf("advertised-only seed %q: %v", seed, err)
+		}
+	}
+	input.Brokers = addrs[0] + ",unrelated:9092"
+	if _, err := connect(t.Context(), input); err == nil || !strings.Contains(err.Error(), "one approved") {
+		t.Fatalf("mixed plaintext groups: %v", err)
+	}
+}
+
+func TestHostedPlaintext(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "example"))
+	t.Cleanup(cluster.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	seed := cluster.ListenAddrs()[0]
+	connect, err := hostedConnector(nil, []string{seed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const secret = "must-not-be-echoed"
+	for _, invalid := range []webui.Connection{
+		{Mechanism: "PLAIN"}, {Username: secret}, {Password: secret},
+		{CA: secret}, {Cert: secret}, {Key: secret},
+		{Mechanism: "SCRAM-SHA-512", Username: "test", Password: secret},
+	} {
+		invalid.Brokers, invalid.Plaintext = seed, true
+		if client, err := connect(ctx, invalid); err == nil || client != nil || strings.Contains(err.Error(), secret) {
+			t.Fatalf("expected sanitized credential rejection, got %v", err)
+		}
+	}
+	input := webui.Connection{Brokers: seed, Plaintext: true}
+	session, err := connect(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	b := session.Backend.(*webBroker)
+	if b.scramUsesTLS() || !b.noCache || b.store != nil {
+		t.Fatal("plaintext session reported TLS or enabled disk persistence")
+	}
+	view := session.Monitor(ctx, webui.MonitorRequest{RefreshMetadata: true, Idle: true})
+	if len(view.Topics) != 1 || view.Topics[0].Name != "example" {
+		t.Fatalf("unexpected plaintext snapshot: %v (%v)", view.Topics, view.TopicsError)
+	}
+	checkHostedBrokerChange(t, ctx, cluster, connect, input, b)
+
+	// Listing the new broker for TLS must not authorize it for plaintext,
+	// even via another broker's metadata.
+	addresses := cluster.ListenAddrs()
+	mixed, err := hostedConnector(addresses[1:], []string{seed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seeds := range []string{seed, addresses[1]} {
+		input.Brokers = seeds
+		if client, err := mixed(ctx, input); client != nil || !errors.Is(err, errBlockedBroker) {
+			t.Fatalf("expected TLS-only broker rejection with seeds %q, got %v", seeds, err)
+		}
+	}
+}
+
+func checkHostedBrokerChange(t *testing.T, ctx context.Context, cluster *kfake.Cluster, connect webui.Connector, input webui.Connection, b *webBroker) {
+	t.Helper()
 	// The operator approved only the original seed. Changes after login
 	// must be enforced even when routing a request directly to a node ID.
 	node, _, err := cluster.AddNode(-1, -1)

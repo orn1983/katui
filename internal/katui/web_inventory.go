@@ -11,6 +11,9 @@ import (
 )
 
 func (b *webBroker) Inventory(ctx context.Context, view string) (webui.Inventory, error) {
+	if b.hosted != nil && b.hosted.config == nil && view != "clusters" {
+		return webui.Inventory{}, errors.New("ACL and SCRAM inventories are unavailable on anonymous connections")
+	}
 	ctx, cancel := context.WithTimeout(ctx, b.timeout)
 	defer cancel()
 	result := webui.Inventory{Rows: [][]string{}}

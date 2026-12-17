@@ -27,6 +27,7 @@ import (
 type Connection struct {
 	Name      string `json:"name"`
 	Brokers   string `json:"brokers"`
+	Plaintext bool   `json:"plaintext"`
 	Mechanism string `json:"mechanism"`
 	Username  string `json:"username"`
 	Password  string `json:"password"`
@@ -341,13 +342,14 @@ func (a *hostedApp) describe(w http.ResponseWriter, _ *http.Request, s *browserS
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
-		User        string     `json:"user"`
-		Name        string     `json:"name"`
-		Session     string     `json:"session"`
-		ExpiresInMS int64      `json:"expiresInMS"`
-		Connection  *workspace `json:"connection,omitempty"`
-		KafkaOnly   bool       `json:"kafkaOnly,omitempty"`
-	}{s.identity.User, s.identity.Name, s.token, max(0, time.Until(s.identity.Expires).Milliseconds()), active, a.kafkaOnly})
+		User           string     `json:"user"`
+		Name           string     `json:"name"`
+		Session        string     `json:"session"`
+		ExpiresInMS    int64      `json:"expiresInMS"`
+		Connection     *workspace `json:"connection,omitempty"`
+		KafkaOnly      bool       `json:"kafkaOnly,omitempty"`
+		AllowPlaintext bool       `json:"allowPlaintext,omitempty"`
+	}{s.identity.User, s.identity.Name, s.token, max(0, time.Until(s.identity.Expires).Milliseconds()), active, a.kafkaOnly, a.features.AllowPlaintext})
 }
 
 func (a *hostedApp) logout(w http.ResponseWriter, _ *http.Request, s *browserSession) {
@@ -405,6 +407,10 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 		return
 	}
 	cfg.Name = strings.TrimSpace(cfg.Name)
+	if cfg.Plaintext && !a.features.AllowPlaintext {
+		http.Error(w, "Plaintext connections are disabled.", http.StatusForbidden)
+		return
+	}
 	if cfg.Name == "" || len(cfg.Name) > 128 || strings.IndexFunc(cfg.Name, unicode.IsControl) >= 0 {
 		http.Error(w, "Choose a connection name of 1–128 bytes.", http.StatusBadRequest)
 		return
@@ -445,7 +451,11 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 	}
 	context.AfterFunc(ctx, client.Close)
 	path := "/workspace/" + rand.Text() + "/"
-	server := newServer(ctx, client.Backend, sampling.Interval, a.features)
+	features := a.features
+	if cfg.Plaintext {
+		features.Admin, features.Produce = false, false
+	}
+	server := newServer(ctx, client.Backend, sampling.Interval, features)
 	server.profileName = cfg.Name
 	server.profiles = []profileLink{{Name: cfg.Name, URL: path, Active: true}}
 	// Display names are user-supplied. Scope saved schema lookups to the

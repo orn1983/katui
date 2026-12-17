@@ -325,6 +325,7 @@ dialog::backdrop { background: #040910b5; }
 .json-colors .json-boolean, .json-colors pre::highlight(json-boolean) { color: var(--json-boolean); }
 .json-colors .json-null, .json-colors pre::highlight(json-null) { color: var(--json-null); }
 #toggle-color { color: var(--muted); }
+#toggle-tree-wrap[aria-pressed="true"] { color: var(--accent); background: var(--selected); }
 @supports (background-clip: text) {
   .json-colors #toggle-color span {
     background: linear-gradient(90deg, var(--json-boolean), var(--json-number), var(--json-string), var(--json-object), var(--json-array));
@@ -337,9 +338,12 @@ dialog::backdrop { background: #040910b5; }
 #payload-finder label { flex: 1 1 9rem; min-width: 0; display: grid; }
 #payload-search { min-width: 0; }
 .structured-payload details { font: .85rem/1.6 ui-monospace, monospace; }
-.structured-payload summary { cursor: pointer; overflow-wrap: anywhere; }
-.structured-payload details > :not(summary) { margin-left: 1rem; }
-.tree-leaf { display: block; font: .85rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+.structured-payload summary { cursor: pointer; }
+/* Leave room for values even at the deepest level in a narrow pane. */
+.structured-payload details > :not(summary) { margin-left: min(1rem, 5%); }
+.tree-leaf { display: block; font: .85rem/1.6 ui-monospace, monospace; }
+.structured-payload :is(summary, .tree-leaf) { white-space: break-spaces; overflow-wrap: anywhere; }
+.structured-payload.tree-nowrap :is(summary, .tree-leaf) { white-space: pre; }
 #structured-payload button.tree-leaf {
   text-align: left; background: transparent; border: 0; border-radius: 0; padding: 0; outline-offset: -1px;
   user-select: text; -webkit-user-select: text;

@@ -46,7 +46,13 @@ type preferenceFile struct {
 	Version       int                      `json:"version"`
 	Clusters      map[string]topicProfiles `json:"clusters"`
 	JSONColorsOff bool                     `json:"json_colors_off,omitempty"`
+	TreeWrap      *bool                    `json:"tree_wrap,omitempty"` // Unset keeps each client's original layout.
 }
+
+func (f preferenceFile) wrapEnabled() bool {
+	return f.TreeWrap != nil && *f.TreeWrap
+}
+
 type preferences struct {
 	path, cluster string
 	file          preferenceFile
@@ -214,6 +220,13 @@ func (p *preferences) saveJSONColors(off bool) error {
 	})
 }
 
+func (p *preferences) saveTreeWrap(enabled bool) error {
+	return p.modify(func(file *preferenceFile) error {
+		file.TreeWrap = &enabled
+		return nil
+	})
+}
+
 var preferenceMu sync.Mutex
 
 // Serialize the entire read/modify/rename across web tabs and TUI processes.
@@ -318,6 +331,9 @@ func (u *ui) reloadInspectorPreferences() {
 		if u.inspector != nil {
 			u.inspector.applyJSONColors()
 		}
+	}
+	if enabled := fresh.file.wrapEnabled(); u.treeWrap != enabled {
+		u.setTreeWrap(enabled)
 	}
 }
 

@@ -39,7 +39,7 @@ function inspectorNotice(text) {
 }
 
 function saveInspector(action, changes) {
-  if (!sharedInspectors() || (!schemaKey && action !== "colors")) return;
+  if (!sharedInspectors() || (!schemaKey && action !== "colors" && action !== "tree_wrap")) return;
   const key = schemaKey;
   inspectorRequest(action, changes).catch(error => {
     if (schemaKey === key) inspectorNotice("Could not save inspector settings. " + error.message);
@@ -56,7 +56,7 @@ function currentSchemaSettings() {
 }
 
 function setInspectorBusy(busy) {
-  for (const id of ["payload-view", "toggle-color", "csv-delimiter", "csv-custom", "csv-header", "csv-columns-open",
+  for (const id of ["payload-view", "toggle-color", "toggle-tree-wrap", "csv-delimiter", "csv-custom", "csv-header", "csv-columns-open",
                     "proto-fallback", "proto-override", "proto-framing"]) {
     $(id).disabled = busy;
   }
@@ -208,6 +208,7 @@ async function restoreSharedInspector(key, signal) {
   signal.throwIfAborted();
   setCSVOptions(prefs);
   showColors(!prefs.json_colors_off);
+  showTreeWrap(prefs.tree_wrap ?? true);
   loadFieldFormats(key, prefs.field_formats);
   schemaRemembered = !!prefs.remembered;
   activeSchemaSaved = schemaRemembered && !!prefs.schema;

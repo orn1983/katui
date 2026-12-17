@@ -137,6 +137,7 @@ function showInspection({record, mode}, content, notice, format) {
   container.hidden = !structured;
   if (content) container.replaceChildren(content);
   else container.replaceChildren();
+  $("toggle-tree-wrap").hidden = !content?.matches("details, .tree-leaf");
   $("field-hint").hidden = !container.querySelector("button.tree-leaf");
   $("field-tree-hint").hidden = mode !== "proto" || !content || !fieldFormats.size;
   const pane = payloadPane();
@@ -158,6 +159,7 @@ async function inspectRecord(options) {
   inspection = request;
   $("inspector").setAttribute("aria-busy", "true");
   $("download-payload").removeAttribute("href");
+  $("toggle-tree-wrap").hidden = true;
   $("copy").disabled = $("find-payload").disabled = true;
   let content, notice, format;
   try {
@@ -669,11 +671,16 @@ function movePayloadMatch(direction) {
     selection.removeAllRanges();
     selection.addRange(range);
   }
+  revealPayloadMatch(range);
+  $("payload-search-result").textContent = (matchIndex + 1) + " / " + matchedRanges.length;
+}
+
+function revealPayloadMatch(range) {
   const pane = payloadPane();
   const bounds = pane.getBoundingClientRect();
   const match = range.getBoundingClientRect();
-  if (match.top < bounds.top || match.bottom > bounds.bottom) pane.scrollTop += match.top - bounds.top - 16;
-  $("payload-search-result").textContent = (matchIndex + 1) + " / " + matchedRanges.length;
+  if (match.top < bounds.top || match.bottom > bounds.top + pane.clientHeight) pane.scrollTop += match.top - bounds.top - 16;
+  if (match.left < bounds.left || match.right > bounds.left + pane.clientWidth) pane.scrollLeft += match.left - bounds.left - 16;
 }
 
 async function copyRawPayload() {
@@ -703,6 +710,11 @@ function showColors(enabled) {
   document.documentElement.classList.toggle("json-colors", enabled);
   $("toggle-color").setAttribute("aria-pressed", String(enabled));
   refreshPayloadColors();
+}
+
+function showTreeWrap(enabled) {
+  $("structured-payload").classList.toggle("tree-nowrap", !enabled);
+  $("toggle-tree-wrap").setAttribute("aria-pressed", String(enabled));
 }
 
 function setCSVOptions({delimiter, header, columns}) {
@@ -789,6 +801,21 @@ function initPayload() {
     showColors(enabled);
     if (sharedInspectors()) return saveInspector("colors", {json_colors_off: !enabled});
     try { localStorage.setItem("katui-json-colors", enabled ? "on" : "off"); } catch {}
+  };
+  const wrap = $("toggle-tree-wrap");
+  try { showTreeWrap(localStorage.getItem("katui-tree-wrap") !== "off"); } catch {}
+  wrap.onmousedown = event => {
+    if ($("structured-payload").contains(document.activeElement)) event.preventDefault();
+  };
+  wrap.onclick = () => {
+    const enabled = wrap.getAttribute("aria-pressed") !== "true";
+    showTreeWrap(enabled);
+    const match = matchedRanges[matchIndex];
+    const row = document.activeElement.closest("#structured-payload :is(summary, .tree-leaf)");
+    if (row && !row.contains(match?.startContainer)) row.scrollIntoView({block: "nearest", inline: "nearest"});
+    else if (match?.getClientRects().length) revealPayloadMatch(match);
+    if (sharedInspectors()) return saveInspector("tree_wrap", {tree_wrap: enabled});
+    try { localStorage.setItem("katui-tree-wrap", enabled ? "on" : "off"); } catch {}
   };
   $("find-payload").onclick = openPayloadSearch;
   $("payload-search-close").onclick = closePayloadSearch;

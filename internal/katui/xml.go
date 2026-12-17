@@ -129,7 +129,7 @@ func inspectXML(ctx context.Context, data []byte, limit int, tree, full bool) (t
 			part.kind = '<'
 			if canAdd(depth) {
 				label := "<" + xmlName(t.Name) + ">"
-				part.node = &payloadNode{label: shortened(label, 240), search: label}
+				part.node = &payloadNode{label: label, search: label}
 				if parent == nil {
 					root = part.node
 				} else {

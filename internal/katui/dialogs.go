@@ -434,6 +434,7 @@ func (u *ui) help() {
 		k(string(formatFieldKey)) + " or " + k("Enter") + " Format a Protobuf bytes field in the tree. Choose Base64 to restore its original display.",
 		"In the field picker, " + k("s") + " toggles saving in shared settings. Turn it off for a session-only choice.",
 		k(string(toggleColorsKey)) + " " + toggleColorLabel + " in trees and formatted JSON or Protobuf",
+		k("Shift+W") + " Toggle word wrap in the tree and selected node preview",
 		k(string(copyValueKey)) + " Copy Raw Value  " + k(string(copyViewKey)) + " Copy View  " + k("s") + " Save value to file",
 		"In Scroll mode, " + k("←/→") + " Pan 8 columns  " + k("↑/↓") + " Scroll 4 lines",
 		k("Arrows/hjkl") + " Navigate payload text and trees  ·  h left, j down, k up, l right",
@@ -523,6 +524,9 @@ func (d *dialog) addPayloadCommands(list *tview.List, p *payloadPane) {
 	}
 	if jsonColorMode(p.modeName) {
 		list.AddItem(toggleColorLabel, "", toggleColorsKey, func() { d.close(); p.toggleJSONColors() })
+	}
+	if p.showingTree() {
+		list.AddItem("Toggle word wrap", "", toggleWrapKey, func() { d.close(); p.shortcut(toggleWrapKey) })
 	}
 }
 

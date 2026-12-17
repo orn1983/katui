@@ -108,6 +108,7 @@ type ui struct {
 	errors                         map[string]string
 	prefs                          preferences
 	jsonColorsOff                  bool
+	treeWrap                       bool
 	sessionProfiles                map[string]profile
 	readers                        map[string]consumeOptions
 	reader                         *readerSession
@@ -176,6 +177,7 @@ func newUI(ctx context.Context, b *broker) *ui {
 		u.loadCache()
 		u.prefs = loadPreferences(expandHome(b.inspector), b.cluster)
 		u.jsonColorsOff = u.prefs.file.JSONColorsOff
+		u.treeWrap = u.prefs.file.wrapEnabled()
 		u.message = errorText(u.prefs.err)
 	}
 	return u
@@ -647,7 +649,7 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 	}
 	if key := shortcutRune(ev); key == 'h' || key == 'l' {
 		switch u.app.GetFocus().(type) {
-		case *payloadText, *tview.TreeView:
+		case *payloadText, *payloadTree:
 			if key == 'h' {
 				return tcell.NewEventKey(tcell.KeyLeft, 0, ev.Modifiers())
 			}

@@ -14,8 +14,7 @@ type protoBytes struct {
 	row, raw                    string
 }
 
-func (b protoBytes) label(id, value string) string {
-	text := shortened(value, 240)
+func (b protoBytes) label(id, text string) string {
 	switch id {
 	case "base64":
 		text = "base64 " + prettyValue(text)
@@ -38,14 +37,17 @@ func (b protoBytes) formatted(rules map[string]string) (id, value string) {
 	return fieldformat.Value(b.raw, fieldRule(rules, b.key, b.suggested))
 }
 
-func (p *payloadPane) treeLabel(n *payloadNode) string {
-	label := n.label
+func (p *payloadPane) treeText(n *payloadNode, limit int) string {
 	if b, ok := n.value.(protoBytes); ok {
 		if id, value := b.formatted(p.u.profile(b.topic).FieldFormats); id != "base64" {
-			label = b.label(id, value)
+			return b.label(id, shortened(value, limit))
 		}
 	}
-	return tview.Escape(shortened(safe(label, false), 240))
+	return shortened(n.label, limit)
+}
+
+func (p *payloadPane) treeLabel(n *payloadNode) string {
+	return tview.Escape(safe(p.treeText(n, 240), false))
 }
 
 func (p *payloadPane) applyFieldFormat(node *payloadNode, f *fieldformat.Choices, id string, matching, remember bool) {
@@ -82,9 +84,11 @@ func (p *payloadPane) applyFieldFormat(node *payloadNode, f *fieldformat.Choices
 	// Relabel only materialized rows, keeping the cursor and open branches.
 	// Unopened branches will use the updated rule when they become visible.
 	if root := p.tree.GetRoot(); root != nil {
+		p.tree.reveal = true
 		root.Walk(func(w, _ *tview.TreeNode) bool {
 			n := w.GetReference().(*payloadNode)
 			if b, ok := n.value.(protoBytes); ok && b.topic == topic && (b.key == f.Key || matching && b.suggested == f.Suggested) {
+				n.wrapped = nil
 				w.SetText(p.treeLabel(n))
 			}
 			return true

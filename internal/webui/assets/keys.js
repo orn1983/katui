@@ -71,6 +71,7 @@ function shortcutCommands(origin = document.activeElement) {
       action("w", "Compare checked", () => { flushRecordDraw(); $("compare-record").click(); }),
       action("Escape", "Back", backFromMessages),
     );
+    if (!$("toggle-tree-wrap").hidden) commands.push(action("W", "Toggle tree word wrap", () => $("toggle-tree-wrap").click()));
     if (!$("csv-options").hidden) commands.push(
       action("d", "Delimiter", () => $("csv-delimiter").focus()),
       action("o", "CSV columns", () => $("csv-columns-open").click()),
@@ -498,7 +499,7 @@ function handleWorkspaceKey(event) {
     if (!event.repeat) target.click();
     return;
   }
-  if (event.shiftKey && event.key !== "T" && event.key !== "N") return;
+  if (event.shiftKey && event.key !== "T" && event.key !== "N" && event.key !== "W") return;
   if (useTuiKeys && event.key === " " && target.matches("#records button")) {
     event.preventDefault();
     if (!event.repeat) target.previousElementSibling.click();

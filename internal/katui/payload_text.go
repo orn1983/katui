@@ -81,11 +81,11 @@ func (d payloadDocument) formattedJSONLine(start, end int) string {
 	return d.text[start:min(end, d.jsonRanges[i].end)]
 }
 
-func graphemeWidth(g *uniseg.Graphemes) int {
-	if g.Str() == "\t" {
+func graphemeWidth(cluster string, width int) int {
+	if cluster == "\t" {
 		return 4
 	}
-	return max(1, g.Width())
+	return max(1, width)
 }
 
 func indexPayloadLine(ctx context.Context, text string) (int, []payloadColumn) {
@@ -108,7 +108,7 @@ func indexPayloadLine(ctx context.Context, text string) (int, []payloadColumn) {
 					}
 					points = append(points, payloadColumn{start, width})
 				}
-				width += graphemeWidth(g)
+				width += graphemeWidth(g.Str(), g.Width())
 			}
 			return width, points
 		}
@@ -134,11 +134,15 @@ func (d payloadDocument) position(row int, line string, target int, byCell bool)
 		})
 		pos = points[i-1]
 	}
+	return scanPayloadLine(line, pos, target, byCell)
+}
+
+func scanPayloadLine(line string, pos payloadColumn, target int, byCell bool) payloadColumn {
 	base := pos.byteOffset
 	g := uniseg.NewGraphemes(line[base:])
 	for g.Next() {
 		_, end := g.Positions()
-		width := graphemeWidth(g)
+		width := graphemeWidth(g.Str(), g.Width())
 		if byCell && pos.cell+width > target || !byCell && base+end > target {
 			break
 		}
@@ -161,6 +165,8 @@ const (
 type payloadText struct {
 	*tview.Box
 	doc            payloadDocument
+	wrap           bool
+	wrapped        payloadWrapping
 	top, left      int
 	cursor, anchor int
 	match          [2]int
@@ -183,6 +189,7 @@ func (v *payloadText) setDocument(doc payloadDocument) {
 		doc.lines = []int{0}
 	}
 	v.doc = doc
+	v.wrapped = payloadWrapping{width: v.wrapped.width}
 	v.top, v.left, v.cursor, v.anchor = 0, 0, 0, 0
 	v.match = [2]int{}
 	v.dragging = false
@@ -251,6 +258,8 @@ func (v *payloadText) selectRange(anchor, cursor int) {
 }
 
 func (v *payloadText) selectBy(cursor int, extend bool) {
+	_, _, width, _ := v.GetInnerRect()
+	v.reflow(width)
 	cursor = runeStart(v.doc.text, max(0, min(len(v.doc.text), cursor)))
 	anchor := cursor
 	if extend {
@@ -262,11 +271,15 @@ func (v *payloadText) selectBy(cursor int, extend bool) {
 
 func (v *payloadText) ensureVisible() {
 	_, _, w, h := v.GetInnerRect()
-	row := v.row(v.cursor)
+	row := v.visualRow(v.cursor)
 	if row < v.top {
 		v.top = row
 	} else if h > 0 && row >= v.top+h {
 		v.top = row - h + 1
+	}
+	if v.wrap {
+		v.left = 0
+		return
 	}
 	start, end := v.line(row)
 	column := v.doc.position(row, v.doc.text[start:end], v.cursor-start, false).cell
@@ -278,28 +291,41 @@ func (v *payloadText) ensureVisible() {
 }
 
 func (v *payloadText) maxLeft(width int) int {
+	if v.wrap {
+		return 0
+	}
 	// Include the cursor position just after the last grapheme.
 	return max(0, v.doc.width+1-max(1, width))
 }
 
+// Only a jump to the end needs the total number of wrapped rows.
 func (v *payloadText) maxTop(height int) int {
-	return max(0, len(v.doc.lines)-max(1, height))
+	return max(0, v.visualRow(len(v.doc.text))+1-max(1, height))
 }
 
 func (v *payloadText) placeVisibleCursor() {
 	_, _, width, height := v.GetInnerRect()
+	if v.wrap {
+		// Select All may have left the cursor far beyond the visible region.
+		// Avoid wrapping the rest of the document just to locate that cursor.
+		first := v.visualLine(v.top)
+		last := v.visualLine(v.clampRow(v.top + max(0, height-1)))
+		if v.cursor < first.start || v.cursor > v.cursorAt(last, max(0, width-1)) {
+			v.cursor, v.anchor = first.start, first.start
+		}
+		return
+	}
 	row := v.row(v.cursor)
 	start, end := v.line(row)
 	column := v.doc.position(row, v.doc.text[start:end], v.cursor-start, false).cell
 	if row < v.top || row >= v.top+max(1, height) || column < v.left || column >= v.left+max(1, width) {
-		v.cursor = v.offsetAt(min(v.top, len(v.doc.lines)-1), 0)
+		v.cursor = v.offsetAt(v.top, 0)
 		v.anchor = v.cursor
 	}
 }
 
 func (v *payloadText) offsetAt(row, column int) int {
-	start, end := v.line(row)
-	return start + v.doc.position(row, v.doc.text[start:end], v.left+column, true).byteOffset
+	return v.cursorAt(v.visualLine(row), v.left+column)
 }
 
 func (v *payloadText) selectedText() string {
@@ -310,27 +336,32 @@ func (v *payloadText) Draw(screen tcell.Screen) {
 	v.Box.DrawForSubclass(screen, v)
 	base := tcell.StyleDefault.Background(v.GetBackgroundColor())
 	x, y, w, h := v.GetInnerRect()
+	v.reflow(w)
 	v.left = min(v.left, v.maxLeft(w))
-	v.top = min(v.top, v.maxTop(h))
+	v.top = v.clampTop(v.top, h)
+	showCursor := v.mode != payloadScroll && v.HasFocus()
 	selectionLow, selectionHigh := min(v.anchor, v.cursor), max(v.anchor, v.cursor)
-	for row := v.top; row < min(v.top+h, len(v.doc.lines)); row++ {
-		start, end := v.line(row)
+	for row := v.top; row < min(v.top+h, len(v.doc.lines)+len(v.wrapped.breaks)); row++ {
+		line := v.visualLine(row)
+		start, end := v.line(line.physical)
+		cursorOnLine := showCursor && v.cursor >= line.start && (v.cursor < line.end || v.cursor == line.end && line.end == end)
 		var colors jsonLineColors
 		if !v.jsonColorsOff {
-			colors = v.doc.longJSONLines[row]
+			colors = v.doc.longJSONLines[line.physical]
 			if end-start <= columnCheckpointBytes {
 				if line := v.doc.formattedJSONLine(start, end); line != "" {
 					colors = colorJSONLine(context.Background(), line)
 				}
 			}
 		}
-		pos := v.doc.position(row, v.doc.text[start:end], v.left, true)
-		at := start + pos.byteOffset
-		g := uniseg.NewGraphemes(v.doc.text[at:end])
+		pos := v.position(line, v.left, true)
+		at := line.start + pos.byteOffset
+		g := uniseg.NewGraphemes(v.doc.text[at:line.end])
 		col := pos.cell - v.left
 		for col < w && g.Next() {
 			a, b := g.Positions()
-			style := base.Foreground(colors.at(pos.byteOffset + a))
+			width := graphemeWidth(g.Str(), g.Width())
+			style := base.Foreground(colors.at(at - start + a))
 			matched := at+a < v.match[1] && at+b > v.match[0]
 			selected := at+a < selectionHigh && at+b > selectionLow
 			switch {
@@ -338,10 +369,12 @@ func (v *payloadText) Draw(screen tcell.Screen) {
 				style = style.Foreground(tcell.ColorBlack).Background(tcell.ColorLightSkyBlue)
 			case matched:
 				style = style.Foreground(tcell.ColorBlack).Background(tcell.ColorYellow)
-			case v.mode != payloadScroll && v.HasFocus() && at+a == v.cursor:
+			case cursorOnLine && at+a == v.cursor:
 				style = style.Reverse(true)
+			case cursorOnLine && v.wrap && col+width >= w && at+b <= v.cursor:
+				// No spare cell for the caret after a full-width line.
+				style = style.Reverse(true).Underline(true)
 			}
-			width := graphemeWidth(g)
 			if g.Str() == "\t" {
 				for i := max(0, col); i < min(col+width, w); i++ {
 					screen.SetContent(x+i, y+row-v.top, ' ', nil, style)
@@ -352,7 +385,7 @@ func (v *payloadText) Draw(screen tcell.Screen) {
 			}
 			col += width
 		}
-		if v.mode != payloadScroll && v.HasFocus() && end == v.cursor && col >= 0 && col < w {
+		if cursorOnLine && end == v.cursor && col >= 0 && col < w {
 			screen.SetContent(x+col, y+row-v.top, ' ', nil, base.Reverse(true))
 		}
 	}
@@ -362,6 +395,7 @@ func (v *payloadText) InputHandler() func(*tcell.EventKey, func(tview.Primitive)
 	return v.WrapInputHandler(func(event *tcell.EventKey, _ func(tview.Primitive)) {
 		key, mod, letter := event.Key(), event.Modifiers(), shortcutRune(event)
 		_, _, width, height := v.GetInnerRect()
+		v.reflow(width)
 		if (key == tcell.KeyLeft || key == tcell.KeyRight) &&
 			(mod&(tcell.ModAlt|tcell.ModCtrl) != 0 || v.mode == payloadScroll && mod&tcell.ModShift == 0) {
 			delta := 8
@@ -430,13 +464,13 @@ func (v *payloadText) InputHandler() func(*tcell.EventKey, func(tview.Primitive)
 				v.top = max(0, v.top-4)
 				return
 			case key == tcell.KeyDown || letter == 'j':
-				v.top = min(v.maxTop(height), v.top+4)
+				v.top = v.clampTop(v.top+4, height)
 				return
 			case key == tcell.KeyPgUp:
 				v.top = max(0, v.top-max(1, height-1))
 				return
 			case key == tcell.KeyPgDn:
-				v.top = min(v.maxTop(height), v.top+max(1, height-1))
+				v.top = v.clampTop(v.top+max(1, height-1), height)
 				return
 			case key == tcell.KeyHome:
 				v.left = 0
@@ -472,14 +506,20 @@ func (v *payloadText) InputHandler() func(*tcell.EventKey, func(tview.Primitive)
 				cursor = min(len(v.doc.text), cursor+1)
 			}
 		case tcell.KeyHome:
-			cursor = start
 			if event.Modifiers()&tcell.ModCtrl != 0 {
 				cursor = 0
+			} else {
+				cursor = v.visualLine(v.visualRow(cursor)).start
 			}
 		case tcell.KeyEnd:
-			cursor = end
 			if event.Modifiers()&tcell.ModCtrl != 0 {
 				cursor = len(v.doc.text)
+			} else {
+				line := v.visualLine(v.visualRow(cursor))
+				cursor = line.end
+				if v.wrap && v.mode == payloadCursor && line.end != end {
+					cursor = v.cursorAt(line, max(0, width-1))
+				}
 			}
 		case tcell.KeyUp:
 			delta = -1
@@ -503,10 +543,10 @@ func (v *payloadText) InputHandler() func(*tcell.EventKey, func(tview.Primitive)
 			return
 		}
 		if delta != 0 {
-			column := v.doc.position(row, v.doc.text[start:end], cursor-start, false).cell
-			nextRow := max(0, min(len(v.doc.lines)-1, row+delta))
-			lineStart, lineEnd := v.line(nextRow)
-			cursor = lineStart + v.doc.position(nextRow, v.doc.text[lineStart:lineEnd], column, true).byteOffset
+			row := v.visualRow(cursor)
+			line := v.visualLine(row)
+			column := v.position(line, cursor-line.start, false).cell
+			cursor = v.cursorAt(v.visualLine(v.clampRow(row+delta)), column)
 		}
 		v.selectBy(cursor, v.mode == payloadSelection)
 	})
@@ -519,8 +559,9 @@ func (v *payloadText) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, 
 		if h <= 0 || w <= 0 || !v.dragging && (mx < x || mx >= x+w || my < y || my >= y+h) {
 			return false, nil
 		}
+		v.reflow(w)
 		selectAtMouse := func(extend bool) {
-			row := min(len(v.doc.lines)-1, v.top+max(0, min(h-1, my-y)))
+			row := v.clampRow(v.top + max(0, min(h-1, my-y)))
 			v.selectBy(v.offsetAt(row, max(0, min(w-1, mx-x))), extend)
 		}
 		switch action {
@@ -535,7 +576,7 @@ func (v *payloadText) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, 
 					v.top = max(0, v.top-1)
 				}
 				if my >= y+h {
-					v.top = min(len(v.doc.lines)-1, v.top+1)
+					v.top = v.clampRow(v.top + 1)
 				}
 				selectAtMouse(true)
 				return true, v
@@ -550,7 +591,7 @@ func (v *payloadText) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, 
 			v.top = max(0, v.top-3)
 			return true, nil
 		case tview.MouseScrollDown:
-			v.top = min(v.maxTop(h), v.top+3)
+			v.top = v.clampTop(v.top+3, h)
 			return true, nil
 		}
 		return false, nil

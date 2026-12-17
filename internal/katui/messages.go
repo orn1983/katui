@@ -239,7 +239,7 @@ func (u *ui) messageKeys(ev *tcell.EventKey) *tcell.EventKey {
 				u.inspectSelectedRecord()
 			}
 		}
-	case 'm', 'd', 'h', 'o', 'u', 'T', formatFieldKey, toggleColorsKey, copyValueKey, copyViewKey, 's', 'E':
+	case 'm', 'd', 'h', 'o', 'u', 'T', formatFieldKey, toggleColorsKey, toggleWrapKey, copyValueKey, copyViewKey, 's', 'E':
 		if pane != nil && pane.shortcut(ev.Rune()) {
 			return nil
 		}

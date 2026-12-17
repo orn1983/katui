@@ -48,7 +48,17 @@ func TestShareInspectorSettingsAcrossClients(t *testing.T) {
 	send(schemaCmd, uploaded)
 	send(webui.InspectorCommand{Action: "field", Key: "demo.Flow#1", ID: "ip", Suggested: "ip"}, nil)
 	send(webui.InspectorCommand{Action: "colors", JSONColorsOff: true}, nil)
+	send(webui.InspectorCommand{Action: "tree_wrap", TreeWrap: ptr(true)}, nil)
 	u.reloadInspectorPreferences()
+	if !u.treeWrap {
+		t.Fatal("terminal missed the web wrap setting")
+	}
+	if err := u.prefs.saveTreeWrap(false); err != nil {
+		t.Fatal(err)
+	}
+	if wrap := send(webui.InspectorCommand{Action: "get"}, nil).TreeWrap; wrap == nil || *wrap {
+		t.Fatal("web missed the explicit wrap-off preference")
+	}
 	prof := u.profile(topic)
 	if prof.Mode != "proto-tree" || prof.FieldFormats["demo.Flow#1"] != "ip" || !u.jsonColorsOff || prof.Protobuf == nil {
 		t.Fatalf("TUI did not receive saved settings: %+v", prof)

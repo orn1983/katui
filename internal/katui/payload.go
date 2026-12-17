@@ -71,6 +71,7 @@ type payloadNode struct {
 	lazyChildren  func() []*payloadNode
 	widget        *tview.TreeNode
 	widgetDepth   int
+	wrapped       *wrappedLabel
 }
 
 // Both inspectors use the decoded type, even for empty or truncated branches.
@@ -223,7 +224,7 @@ type objectRange struct {
 }
 
 func newTreeNode(label string, value any, parent *payloadNode) *payloadNode {
-	n := &payloadNode{label: shortened(label, 240), value: value, parent: parent, search: label}
+	n := &payloadNode{label: label, value: value, parent: parent, search: label}
 	switch v := value.(type) {
 	case map[string]any:
 		n.label += fmt.Sprintf(" {%d}", len(v))
@@ -240,10 +241,10 @@ func newTreeNode(label string, value any, parent *payloadNode) *payloadNode {
 			text = fmt.Sprint(v.raw) // Unknown enum numbers stay numeric.
 		}
 		n.search += " " + text
-		n.label += " = " + shortened(text, 240)
+		n.label += " = " + text
 	case string:
 		n.search += " " + v
-		n.label += " = " + prettyValue(shortened(v, 240))
+		n.label += " = " + prettyValue(v)
 	default:
 		text := prettyValue(v)
 		n.search += " " + text

@@ -26,7 +26,7 @@ func (b *webBroker) InspectorPreferences(ctx context.Context, cmd webui.Inspecto
 		return out, errors.New("shared inspector settings are unavailable")
 	}
 	topic := cmd.Topic
-	if cmd.Action != "colors" && (!topicName.MatchString(topic) || topic == "." || topic == "..") {
+	if cmd.Action != "colors" && cmd.Action != "tree_wrap" && (!topicName.MatchString(topic) || topic == "." || topic == "..") {
 		return out, errors.New("invalid topic")
 	}
 	p := preferences{path: b.inspector, cluster: b.cluster}
@@ -36,6 +36,11 @@ func (b *webBroker) InspectorPreferences(ctx context.Context, cmd webui.Inspecto
 		return loadPreferences(p.path, p.cluster).webSettings(ctx, topic)
 	case "colors":
 		return out, p.saveJSONColors(cmd.JSONColorsOff)
+	case "tree_wrap":
+		if cmd.TreeWrap == nil {
+			return out, errors.New("missing tree wrap preference")
+		}
+		return out, p.saveTreeWrap(*cmd.TreeWrap)
 	case "header", "delimiter", "columns":
 		return out, p.save(topic, profile{Header: cmd.Header, Delimiter: cmd.Delimiter, Columns: cmd.Columns}, cmd.Action)
 	case "mode":
@@ -131,7 +136,7 @@ func (p preferences) webSettings(ctx context.Context, topic string) (webui.Inspe
 	v := p.saved(topic)
 	out := webui.InspectorSettings{
 		Columns: v.Columns, Header: v.Header, Delimiter: v.Delimiter, FieldFormats: v.FieldFormats,
-		HasPreferences: p.exists, JSONColorsOff: p.file.JSONColorsOff, Remembered: v.Protobuf != nil,
+		HasPreferences: p.exists, JSONColorsOff: p.file.JSONColorsOff, TreeWrap: p.file.TreeWrap, Remembered: v.Protobuf != nil,
 		SkipSchemaImport: v.ProtobufForgotten,
 	}
 	if out.Delimiter == "Auto" {

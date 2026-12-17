@@ -32,7 +32,7 @@ type payloadPane struct {
 	confirmLoad                              func(bool)
 	loadCanceled                             bool
 	search                                   *tview.InputField
-	tree                                     *tview.TreeView
+	tree                                     *payloadTree
 	deepestWidget                            int
 	delimButton, headerButton, profileButton *tview.Button
 	protoType                                *tview.DropDown
@@ -77,6 +77,7 @@ func (u *ui) newPayloadPane(full, comparison bool, records []*storedRecord) *pay
 	}
 	p.viewer = newPayloadText(p.copyText)
 	p.nodeView = newPayloadText(p.copyText)
+	p.nodeView.setWrap(u.treeWrap)
 	p.viewer.jsonColorsOff, p.nodeView.jsonColorsOff = u.jsonColorsOff, u.jsonColorsOff
 	p.nodeView.SetDrawFunc(func(screen tcell.Screen, x, y, w, h int) (int, int, int, int) {
 		if h < 2 {
@@ -120,8 +121,8 @@ func (u *ui) newPayloadPane(full, comparison bool, records []*storedRecord) *pay
 	return p
 }
 
-func (p *payloadPane) newTreeView() *tview.TreeView {
-	tree := tview.NewTreeView()
+func (p *payloadPane) newTreeView() *payloadTree {
+	tree := &payloadTree{TreeView: tview.NewTreeView(), pane: p}
 	p.deepestWidget = 0
 	tree.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
 		// Deep connector columns can run outside the viewport and stall
@@ -153,7 +154,12 @@ func (p *payloadPane) newTreeView() *tview.TreeView {
 				return nil
 			}
 		}
-		return p.u.viewerKeys(e, nil, nil)
+		e = p.u.viewerKeys(e, nil, nil)
+		if p.u.treeWrap {
+			tree.wrappedKey(e)
+			return nil
+		}
+		return e
 	})
 	tree.SetChangedFunc(func(n *tview.TreeNode) {
 		if v, ok := n.GetReference().(*payloadNode); ok {
@@ -179,6 +185,13 @@ func (p *payloadPane) updateNavigation() {
 	colorsHint := ""
 	if jsonColorMode(p.modeName) {
 		colorsHint = k(string(toggleColorsKey)) + " " + toggleColorText(p.u.jsonColorsOff) + "   "
+	}
+	if p.showingTree() {
+		state := "[ ]"
+		if p.u.treeWrap {
+			state = "[x]"
+		}
+		colorsHint += k("Shift+W") + " Wrap " + tview.Escape(state) + "   "
 	}
 	schemaHint := ""
 	if protoMode(p.modeName) || p.modeName == "auto" {
@@ -215,8 +228,26 @@ func (p *payloadPane) updateNavigation() {
 	case payloadSelection:
 		line = "Selection · " + k("Arrows/hjkl") + " Extend  " + k("0/$") + " Line"
 	}
-	p.navigation.SetText(schemaHint + colorsHint + viewHint + line + "  " + k("y") + " Copy selection   " +
-		k("Alt+←/→") + " Pan 8  " + k("Ctrl+←/→") + " Pan half  " + k("Esc") + " Back")
+	pan := k("Alt+←/→") + " Pan 8  " + k("Ctrl+←/→") + " Pan half  "
+	if p.showingTree() && p.u.treeWrap {
+		pan = ""
+	}
+	p.navigation.SetText(schemaHint + colorsHint + viewHint + line + "  " + k("y") + " Copy selection   " + pan + k("Esc") + " Back")
+}
+
+func (u *ui) setTreeWrap(enabled bool) {
+	u.treeWrap = enabled
+	apply := func(p *payloadPane) {
+		p.nodeView.setWrap(enabled)
+		p.tree.reveal = true
+		p.updateNavigation()
+	}
+	if u.inspector != nil {
+		apply(u.inspector)
+	}
+	for _, p := range u.modalPayloads {
+		apply(p)
+	}
 }
 
 func (p *payloadPane) toggleJSONColors() {
@@ -726,7 +757,7 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 			}
 			p.result = result
 			p.document = doc
-			if p.modeName == "auto" {
+			if treeMode(p.modeName) || p.modeName == "auto" {
 				p.updateNavigation()
 			}
 			p.updateLoadButton()
@@ -816,6 +847,11 @@ func (p *payloadPane) materialize(n *payloadNode) {
 }
 
 func (p *payloadPane) showNode(n *payloadNode) {
+	p.tree.reveal = true
+	if p.tree.preview == n.widget {
+		return
+	}
+	p.tree.preview = n.widget
 	p.materialize(n)
 	if p.nodeCancel != nil {
 		p.nodeCancel()
@@ -1106,6 +1142,15 @@ func (p *payloadPane) shortcut(key rune) bool {
 			return false
 		}
 		action = p.toggleJSONColors
+	case toggleWrapKey:
+		if !p.showingTree() {
+			return false
+		}
+		p.u.setTreeWrap(!p.u.treeWrap)
+		if err := p.u.prefs.saveTreeWrap(p.u.treeWrap); err != nil {
+			p.notice("Saving preferences: " + err.Error())
+		}
+		return true
 	case 'd':
 		if !csvMode(p.modeName) {
 			return false

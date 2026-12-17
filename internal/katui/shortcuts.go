@@ -14,6 +14,7 @@ const (
 	copyViewKey     = '.'
 	formatFieldKey  = 'F'
 	toggleColorsKey = ','
+	toggleWrapKey   = 'W'
 	aclBrowserKey   = '5'
 	scramBrowserKey = '6'
 )

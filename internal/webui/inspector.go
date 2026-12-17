@@ -24,6 +24,7 @@ type InspectorCommand struct {
 	Matching      bool   `json:"matching"`
 	Migration     bool   `json:"migration"`
 	JSONColorsOff bool   `json:"json_colors_off"`
+	TreeWrap      *bool  `json:"tree_wrap,omitempty"`
 	InspectOptions
 }
 
@@ -34,6 +35,7 @@ type InspectorSettings struct {
 	Header           bool              `json:"header"`
 	FieldFormats     map[string]string `json:"field_formats"`
 	JSONColorsOff    bool              `json:"json_colors_off"`
+	TreeWrap         *bool             `json:"tree_wrap,omitempty"`
 	HasPreferences   bool              `json:"has_preferences"`
 	Remembered       bool              `json:"remembered"`
 	SkipSchemaImport bool              `json:"skip_schema_import,omitempty"`

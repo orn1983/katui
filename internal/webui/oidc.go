@@ -56,13 +56,21 @@ func oidcURL(raw string, allowLocalHTTP bool) (*url.URL, error) {
 	return u, nil
 }
 
-func newOIDC(ctx context.Context, cfg OIDCConfig) (*oidcLogin, error) {
-	origin, err := oidcURL(cfg.Origin, true)
+func publicOrigin(raw string) (*url.URL, error) {
+	origin, err := oidcURL(raw, true)
 	// The browser sends its canonical origin on writes. Reject settings
 	// that would prevent a match after an otherwise successful sign-in.
-	if err != nil || cfg.Origin != origin.Scheme+"://"+strings.ToLower(origin.Host) ||
+	if err != nil || raw != origin.Scheme+"://"+strings.ToLower(origin.Host) ||
 		(origin.Scheme == "https" && origin.Port() == "443") || (origin.Scheme == "http" && origin.Port() == "80") {
-		return nil, errors.New("use a lowercase HTTPS origin without a default port or trailing slash for the OIDC public URL")
+		return nil, errors.New("use a lowercase HTTPS origin without a default port or trailing slash for the public URL")
+	}
+	return origin, nil
+}
+
+func newOIDC(ctx context.Context, cfg OIDCConfig) (*oidcLogin, error) {
+	origin, err := publicOrigin(cfg.Origin)
+	if err != nil {
+		return nil, err
 	}
 	issuer, err := oidcURL(cfg.Issuer, loopbackHost(origin.Hostname()))
 	if err != nil || issuer.RawQuery != "" || issuer.ForceQuery {

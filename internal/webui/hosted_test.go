@@ -3,6 +3,7 @@ package webui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -131,6 +132,109 @@ func connectBrowser(t *testing.T, h http.Handler, b browserLogin) string {
 		t.Fatal("bad or leaky connect response")
 	}
 	return active.URL
+}
+
+func TestKafkaOnlyPicker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		opened := 0
+		var closed atomic.Int32
+		a := newHostedApp(t.Context(), nil, hostedOrigin, "", Features{}, func(_ context.Context, cfg Connection) (*KafkaSession, error) {
+			opened++
+			if cfg.Password != "correct" {
+				return nil, errors.New("Kafka authentication failed")
+			}
+			return &KafkaSession{Backend: &fixture{}, Cluster: "example", Close: func() { closed.Add(1) }}, nil
+		})
+		a.kafkaOnly = true
+		h := a.routes()
+		var visitor browserLogin
+		checkResponse(t, h, visitor.request("GET", "/", ""), 200)
+		checkResponse(t, h, visitor.request("GET", "/import-profile.js", ""), 200)
+		checkResponse(t, h, visitor.request("GET", "/oidc/callback", ""), 404)
+		checkResponse(t, h, visitor.request("POST", "/connect", "{}"), 401)
+		checkResponse(t, h, visitor.request("GET", "/workspace/unknown/", ""), 401)
+		picker := func() browserLogin {
+			w := checkResponse(t, h, visitor.request("GET", "/session", ""), 200)
+			var data struct {
+				Session, User string
+				KafkaOnly     bool
+				Connection    *workspace
+			}
+			if json.Unmarshal(w.Body.Bytes(), &data) != nil || !data.KafkaOnly || data.Session == "" || data.User != "" || data.Connection != nil {
+				t.Fatal("expected empty Kafka-only picker")
+			}
+			cookies := w.Result().Cookies()
+			if len(cookies) != 1 || !cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].Name == a.cookie.Name {
+				t.Fatal("expected a separate protected picker cookie")
+			}
+			return browserLogin{cookie: cookies[0], token: data.Session}
+		}
+		first, second := picker(), picker()
+		if first.token == second.token || len(a.sessions) != 0 || opened != 0 {
+			t.Fatal("public picker reused a token or consumed a session")
+		}
+		const config = `{"name":"example","username":"reader","password":"correct"}`
+		mixed := browserLogin{cookie: first.cookie, token: second.token}
+		checkResponse(t, h, mixed.request("POST", "/connect", config), 401)
+		r := first.request("POST", "/connect", config)
+		r.Header.Set("Origin", "https://untrusted.example")
+		checkResponse(t, h, r, 403)
+		r = first.request("POST", "/connect", config)
+		r.Header.Set("Content-Type", "text/plain")
+		checkResponse(t, h, r, 415)
+		bad := checkResponse(t, h, first.request("POST", "/connect", `{"name":"bad"}`), 502)
+		synctest.Wait()
+		if len(bad.Result().Cookies()) != 0 || len(a.sessions) != 0 || opened != 1 {
+			t.Fatal("failed login retained a session or invalid request reached Kafka")
+		}
+		open := func(b browserLogin) (browserLogin, string) {
+			w := checkResponse(t, h, b.request("POST", "/connect", config), 200)
+			cookies := w.Result().Cookies()
+			if len(cookies) != 1 || cookies[0].Name != a.cookie.Name || cookies[0].Value == b.token {
+				t.Fatal("expected a fresh workspace cookie")
+			}
+			active := browserLogin{cookie: cookies[0]}
+			response := checkResponse(t, h, active.request("GET", "/session", ""), 200)
+			var data struct {
+				Session    string
+				Connection workspace
+			}
+			if json.Unmarshal(response.Body.Bytes(), &data) != nil || data.Session == "" || data.Session == b.token ||
+				data.Connection.URL == "" || strings.Contains(response.Body.String(), "correct") {
+				t.Fatal("invalid workspace session")
+			}
+			active.token = data.Session
+			return active, data.Connection.URL
+		}
+		alice, path := open(first)
+		bob, other := open(second)
+		// A second tab may have submitted before receiving the first response.
+		checkResponse(t, h, first.request("POST", "/connect", config), 409)
+		if opened != 3 {
+			t.Fatal("stale picker submission created an orphaned Kafka connection")
+		}
+		checkResponse(t, h, first.request("GET", path+"connections", ""), 401)
+		checkResponse(t, h, bob.request("GET", path+"connections", ""), 401)
+		checkResponse(t, h, alice.request("GET", path+"connections", ""), 200)
+		checkResponse(t, h, alice.request("POST", path+"produce/send", "{}"), 404)
+		checkResponse(t, h, alice.request("POST", path+"admin/apply", "{}"), 404)
+		checkResponse(t, h, alice.request("POST", "/disconnect", fmt.Sprintf(`{"url":%q}`, path)), 204)
+		synctest.Wait()
+		if len(a.sessions) != 1 || closed.Load() != 1 {
+			t.Fatal("disconnect did not end exactly one session")
+		}
+		_, fresh := open(first)
+		if fresh == path {
+			t.Fatal("reconnected picker reused the old workspace")
+		}
+		checkResponse(t, h, alice.request("GET", path+"connections", ""), 401)
+		checkResponse(t, h, bob.request("GET", other+"connections", ""), 200)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if len(a.sessions) != 0 || closed.Load() != 3 {
+			t.Fatal("expired Kafka session was not closed")
+		}
+	})
 }
 
 func TestHostedWorkspaceIsolation(t *testing.T) {

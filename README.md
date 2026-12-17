@@ -250,9 +250,9 @@ the Go process. For a local demo, start
 `go run ./internal/webdemo` in another terminal and use `-b 127.0.0.1:19092`.
 The demo includes a [Protobuf schema](internal/webdemo/shipment.proto).
 
-For multiple users, enable [OpenID Connect sign-in](docs/web-sign-in.md).
-Each user connects with their own Kafka credentials and can optionally save
-an encrypted profile in their browser. Local startup stays the same.
+For a shared instance, use [OpenID Connect or Kafka-only sign-in](docs/web-sign-in.md).
+Each visitor can import a Katui profile or enter their own Kafka credentials
+and optionally save an encrypted profile in their browser.
 
 **Topics** shows replica health, estimated retained messages, disk usage across
 replicas, incoming records per second and consumer assignments. **Last observed**

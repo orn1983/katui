@@ -89,6 +89,51 @@ func TestSamplerToleratesTickerJitter(t *testing.T) {
 	}
 }
 
+func TestTopicSelectionBeforeNextPoll(t *testing.T) {
+	s := &server{watches: make(map[string]*watch), changed: make(chan struct{}), wake: make(chan struct{}, 1)}
+	const id = "11111111111111111111111111111111"
+	viewer, leave := s.register(t.Context(), id)
+	other, leaveOther := s.register(t.Context(), "other")
+	s.watched(time.Now(), &schedule{}) // Drain the initial registration wakeup.
+	previewed := 0
+	sample := Observation{
+		Topics: []Topic{{Name: "orders", Partitions: []int32{0, 3}}},
+		TopicPreview: func(name string) *Detail {
+			previewed++
+			return &Detail{Name: name, Partitions: []Partition{{ID: 0}, {ID: 3, End: "45"}}}
+		},
+	}
+	s.publish(sample, MonitorRequest{TopicsVisible: true})
+	_, _, selection := s.monitoring(viewer)
+	body, err := json.Marshal(watchRequest{Session: id, Workspace: "topics", Topic: "orders"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.watch(w, httptest.NewRequest(http.MethodPut, "/watch", bytes.NewReader(body)))
+	select {
+	case <-selection:
+	default:
+		t.Fatal("topic selection did not notify the event stream")
+	}
+	got, _, _ := s.monitoring(viewer)
+	unselected, _, _ := s.monitoring(other)
+	if got.Topic == nil || got.Topic.Name != "orders" || len(got.Topic.Partitions) != 2 || got.Topic.Partitions[1].End != "45" ||
+		unselected.Topic != nil || previewed != 1 || len(s.wake) != 0 {
+		t.Fatalf("selection should use the last poll for only the requesting tab: %+v", got.Topic)
+	}
+	sample.TopicDetails = map[string]Detail{"orders": {Name: "orders", Partitions: []Partition{{ID: 3, End: "90"}}}}
+	s.publish(sample, MonitorRequest{TopicsVisible: true, Topics: []string{"orders"}})
+	if next, _, _ := s.monitoring(viewer); next.Topic == nil || next.Topic.Partitions[0].End != "90" || previewed != 1 {
+		t.Fatal("preview took precedence over a live sample")
+	}
+	leave()
+	leaveOther()
+	if s.topicPreview != nil {
+		t.Fatal("last tab retained the overview snapshot")
+	}
+}
+
 func TestSelectedTopicConsumersUseCachedGroups(t *testing.T) {
 	s := &server{watches: make(map[string]*watch), changed: make(chan struct{})}
 	viewer, leave := s.register(t.Context(), "tab")

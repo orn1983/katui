@@ -73,6 +73,9 @@ type Observation struct {
 	TopicMetrics map[string]TopicSummary
 	TopicDetails map[string]Detail
 	GroupDetails map[string]Detail
+	// Build the first view of an unwatched topic from this immutable poll.
+	// No Kafka I/O, and no per-partition charts for unselected topics.
+	TopicPreview func(string) *Detail
 }
 
 type TopicSummary struct {
@@ -219,6 +222,7 @@ func (s *server) register(ctx context.Context, id string) (*watch, func()) {
 			if len(s.watches) == 0 {
 				s.resetHistory = true
 				s.topicDetails, s.groupDetails = nil, nil
+				s.topicPreview = nil
 				s.groupsByTopic = nil
 				s.catalog = catalog{Topics: s.catalog.Topics, TopicState: s.catalog.TopicState,
 					Groups: []string{}, GroupState: "connecting"}
@@ -395,6 +399,7 @@ func (s *server) publish(next Observation, req MonitorRequest) {
 			current.Consumers, current.ConsumersPartial = s.catalog.Consumers, s.catalog.ConsumersPartial
 		}
 	}
+	s.topicPreview = next.TopicPreview
 	if !reflect.DeepEqual(s.catalog, current) ||
 		!reflect.DeepEqual(s.topicDetails, next.TopicDetails) ||
 		!reflect.DeepEqual(s.groupDetails, next.GroupDetails) {
@@ -407,7 +412,6 @@ func (s *server) publish(next Observation, req MonitorRequest) {
 
 func (s *server) monitoring(active *watch) (monitoring, <-chan struct{}, <-chan struct{}) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := monitoring{catalog: s.catalog, CanProduce: s.features.Produce, CanAdmin: s.features.Admin,
 		SharedInspectors: s.features.SharedInspectors, Connection: s.profileName}
 	if active.topic != "" && (active.workspace == "topics" || active.workspace == "groups") && s.catalog.GroupState != "connecting" {
@@ -423,5 +427,13 @@ func (s *server) monitoring(active *watch) (monitoring, <-chan struct{}, <-chan 
 	if group, ok := s.groupDetails[active.group]; ok {
 		out.Group = &group
 	}
-	return out, s.changed, active.changed
+	changed, selection := s.changed, active.changed
+	preview, name, workspace := s.topicPreview, active.topic, active.workspace
+	s.mu.Unlock()
+	// A selection can change between polls. Only expand the requested topic,
+	// outside the lock shared with other tabs and readers.
+	if out.Topic == nil && workspace == "topics" && name != "" && preview != nil {
+		out.Topic = preview(name)
+	}
+	return out, changed, selection
 }

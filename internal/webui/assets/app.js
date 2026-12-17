@@ -65,11 +65,19 @@ function drawTopicDetails() {
   const item = catalog.find(item => item.name === selectedTopic);
   $("topic-details").hidden = !item;
   $("topic-details-empty").hidden = !!item;
-  if (!item) delete $("topics-panel").dataset.zoom;
-  if (!item) return;
+  if (!item) {
+    delete $("topics-panel").dataset.zoom;
+    topicDetail = null;
+    return;
+  }
   showName("selected-topic", item.name);
   $("selected-partition-count").textContent = item.partitions.length;
-  drawPartitionSample("topic", topicDetail?.name === selectedTopic ? topicDetail : null);
+  // Partition IDs are ready with the catalog. Navigation and Consume can use
+  // them immediately, even before the selected snapshot reaches this tab.
+  topicDetail = overview.topic_detail?.name === item.name ? overview.topic_detail : {
+    name: item.name, partitions: item.partitions.map(id => ({topic: item.name, id})),
+  };
+  drawPartitionSample("topic", topicDetail);
 }
 
 async function openMessages(chosenTopic = selectedTopic) {

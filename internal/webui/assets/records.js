@@ -4,6 +4,8 @@ const maxRecords = 200;
 const records = new Map();
 const rowButtons = new Map();
 const checkedRecords = new Set();
+// Remember only submitted Consume choices. The tail picker has its own partition.
+const consumeSelections = new Map();
 let selectedRecord = "";
 let inspectorRecord;
 let drawPending = 0;
@@ -248,10 +250,10 @@ function checkPartitions(checked) {
   updatePartitionCount();
 }
 
-function openConsume() {
+function openConsume(partition = null) {
   if ($("consume-options").disabled) return;
   const current = $("partition").value;
-  const chosen = new Set(selectedPartitions());
+  const chosen = partition === null ? consumeSelections.get(topic) : new Set([partition]);
   const list = $("consume-partitions");
   const rows = document.createDocumentFragment();
   for (const source of $("partition").options) {
@@ -259,7 +261,7 @@ function openConsume() {
     const input = document.createElement("input");
     input.type = "checkbox";
     input.value = source.value;
-    input.checked = chosen.has(Number(source.value));
+    input.checked = !chosen || chosen.has(Number(source.value));
     input.tabIndex = source.value === current ? 0 : -1;
     row.append(input, span("Partition " + source.text));
     rows.append(row);
@@ -268,7 +270,6 @@ function openConsume() {
   const active = list.querySelector('[tabindex="0"]') || list.querySelector("input");
   if (!active) return;
   active.tabIndex = 0;
-  if (!list.querySelector(":checked")) active.checked = true;
   showName("consume-topic", topic);
   updatePartitionCount();
   $("consume-error").hidden = true;
@@ -285,7 +286,7 @@ function initRecords() {
       start: "recent", recent: "20", follow: true});
   };
   $("pause").onclick = () => readerCommand(readerState === "PAUSED" ? "resume" : "pause");
-  $("consume-options").onclick = openConsume;
+  $("consume-options").onclick = () => openConsume();
   const partitions = $("consume-partitions");
   partitions.onchange = updatePartitionCount;
   bindPartitionList(partitions);
@@ -322,8 +323,8 @@ function initRecords() {
     }
     if ($("consume-submit").disabled) return;
     $("consume-submit").disabled = true;
-    const ok = await readerCommand("start", {topic, start, limit,
-      partitions: selectedPartitions(),
+    const partitions = selectedPartitions();
+    const ok = await readerCommand("start", {topic, start, limit, partitions,
       recent: start === "recent" ? position : "0", offset: start === "offset" ? position : "0",
       timestamp: start === "timestamp" ? position : "", follow: follow.checked,
       key: $("consume-key").value, key_op: Number($("consume-key-op").value),
@@ -331,6 +332,7 @@ function initRecords() {
     });
     updatePartitionCount();
     if (ok) {
+      consumeSelections.set(topic, new Set(partitions));
       $("consume").close();
       $("tail").focus();
     } else {
@@ -338,10 +340,7 @@ function initRecords() {
       error.hidden = false;
     }
   };
-  $("partition").onchange = () => {
-    $("consume-partitions").replaceChildren();
-    clearRecords();
-  };
+  $("partition").onchange = clearRecords;
   $("record-filter").oninput = scheduleDraw;
   $("follow-records").onchange = scheduleDraw;
   $("payload-view").onchange = () => {

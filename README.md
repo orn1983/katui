@@ -292,6 +292,9 @@ in the current workspace and `?` again for the keyboard reference.
 - Use `1`–`6` to switch workspaces, `/` to search, and `j`/`k` or the arrow
   keys to move. In Topics, `g` shows consumer groups and `a` opens **Show info**
   for topic settings and replica assignments, including in read-only mode.
+- On a topic, `c` opens **Consume** with all partitions selected the first time.
+  It remembers the last selection you started for that topic in this tab.
+  **Start tail** reads only the selected tail partition.
 - Open a topic or group with Enter, then Tab to its partitions. Press `z` to
   zoom or restore the details and `c` to consume from the highlighted partition.
 - In Consume, use `a` for all partitions, `n` for none, and Space to toggle

@@ -21,13 +21,14 @@ type webBroker struct {
 	measurements map[observationKey]*measurement
 	last         webui.Observation
 	catalog      kadm.TopicDetails
+	topicSamples map[string]topicSample // Last partition rows, even while topic polling is paused.
 	topicEnds    map[string]topicEndHistory
 	diskSizes    map[partKey]int64
 	sizeError    error
 }
 
-// The overview already reads every partition. Keep just those log ends and
-// one timestamp per topic per poll until a browser opens a partition chart.
+// Keep log ends and one timestamp per topic per poll. Only the latest
+// overview needs full partition data for newly opened topics.
 type topicEndSample struct {
 	at   time.Time
 	ends []int64 // In metadata order. A nil slice records a missing sample.
@@ -38,7 +39,8 @@ type topicEndHistory []topicEndSample
 func (h topicEndHistory) add(at time.Time, ends []int64) topicEndHistory {
 	// The first visible rate needs one additional offset as its baseline.
 	if len(h) == chartSamples+1 {
-		h[0] = topicEndSample{}
+		// A tab may still be reading the previous snapshot. Don't clear
+		// or overwrite any sample in the published portion of the slice.
 		h = h[1:]
 	}
 	return append(h, topicEndSample{at: at, ends: ends})
@@ -82,7 +84,6 @@ func (b *webBroker) refreshTopics(ctx context.Context, out *webui.Observation) {
 		parts := detail.Partitions.Numbers()
 		if old.ID != detail.ID || old.Err != nil || !slices.Equal(old.Partitions.Numbers(), parts) {
 			b.diskSizes = nil
-			delete(b.topicEnds, name)
 		} else if metric, ok := cached[name]; ok {
 			out.TopicMetrics[name] = metric
 		}
@@ -106,14 +107,12 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 		if req.RefreshMetadata {
 			b.refreshTopics(ctx, &out)
 		}
-		b.measurements, b.diskSizes, b.sizeError, b.topicEnds = nil, nil, nil, nil
+		b.measurements, b.diskSizes, b.sizeError = nil, nil, nil
+		b.topicSamples, b.topicEnds = nil, nil
 		b.last = out
 		return out
 	}
-	var (
-		topics map[string]topicSample
-		groups map[string]groupSample
-	)
+	var groups map[string]groupSample
 	topicErrors := make(map[string]string)
 	groupPoll := make(map[string]bool)
 	var pending sync.WaitGroup
@@ -121,8 +120,12 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 		if req.RefreshMetadata {
 			b.refreshTopics(ctx, &out)
 		}
-		if !req.TopicsVisible || out.TopicsError != nil {
-			// Stop the rate series, but keep the last disk sample until it is due.
+		if out.TopicsError != nil {
+			b.topicSamples, b.topicEnds = nil, nil
+			return
+		}
+		if !req.TopicsVisible {
+			// Retain the last snapshot, but never measure across the pause.
 			b.topicEnds = nil
 			return
 		}
@@ -135,7 +138,8 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 			md[name] = t
 		}
 		if len(md) == 0 {
-			b.diskSizes, b.sizeError, b.topicEnds = nil, nil, nil
+			b.diskSizes, b.sizeError = nil, nil
+			b.topicSamples, b.topicEnds = nil, nil
 			out.TopicMetrics = nil
 			return
 		}
@@ -143,7 +147,7 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 		if req.RefreshSizes || b.diskSizes == nil {
 			disk.Go(func() { b.diskSizes, b.sizeError = b.sizes(ctx, md) })
 		}
-		topics, _ = b.topicOffsets(ctx, md)
+		topics, _ := b.topicOffsets(ctx, md)
 		disk.Wait()
 		metrics := make(map[string]webui.TopicSummary, len(topics))
 		histories := make(map[string]topicEndHistory, len(topics))
@@ -153,7 +157,12 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 					topic.Partitions[i].Bytes = ptr(size)
 				}
 			}
-			history := b.topicEnds[name]
+			// refreshTopics drops the metric if the identity or layout
+			// changed. Leave the published history map untouched.
+			var history topicEndHistory
+			if _, retained := out.TopicMetrics[name]; retained {
+				history = b.topicEnds[name]
+			}
 			var previous []int64
 			if len(history) > 0 {
 				previous = history[len(history)-1].ends
@@ -162,7 +171,7 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 			metrics[name] = metric
 			histories[name] = history.add(topic.At, ends)
 		}
-		out.TopicMetrics, b.topicEnds = metrics, histories
+		out.TopicMetrics, b.topicEnds, b.topicSamples = metrics, histories, topics
 	})
 	pending.Go(func() {
 		if req.RefreshGroups {
@@ -188,27 +197,25 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 
 	next := make(map[observationKey]*measurement)
 	out.TopicDetails = make(map[string]webui.Detail, len(req.Topics))
+	topics, metrics := b.topicSamples, out.TopicMetrics
+	histories, sizesFailed := b.topicEnds, b.sizeError != nil
+	out.TopicPreview = nil
+	if len(topics) != 0 {
+		out.TopicPreview = func(name string) *webui.Detail {
+			// A metadata refresh can retire or replace a topic while the
+			// overview is hidden. Only show rows with a retained summary.
+			if _, ok := metrics[name]; !ok {
+				return nil
+			}
+			sample := topics[name]
+			detail := webTopicDetail(sample, histories[name], sizesFailed, nil, nil)
+			return &detail
+		}
+	}
 	for _, name := range req.Topics {
-		sample, ok := topics[name]
-		if !ok {
-			continue
+		if sample, ok := topics[name]; ok {
+			out.TopicDetails[name] = webTopicDetail(sample, histories[name], sizesFailed, b.measurements, next)
 		}
-		detail := webui.Detail{Name: name, At: sample.At, Error: sample.Error, Partitions: []webui.Partition{}}
-		for index, p := range sample.Partitions {
-			if p.Bytes == nil && b.sizeError != nil && detail.Error == "" {
-				detail.Error = "Some replica sizes are unavailable."
-			}
-			key := observationKey{partKey: p.partKey}
-			m := b.measurements[key]
-			if m == nil || m.identity != sample.ID {
-				m = &measurement{identity: sample.ID}
-				b.topicEnds[name].warm(m, index)
-			}
-			m.observeTopic(sample.At, p.End)
-			next[key] = m
-			detail.Partitions = append(detail.Partitions, monitoredPartition(p, m, false))
-		}
-		out.TopicDetails[name] = detail
 	}
 	for name, sample := range groups {
 		detail := webui.Detail{Name: name, State: sample.State, At: sample.At, Error: sample.Error, Partitions: []webui.Partition{}}
@@ -228,6 +235,28 @@ func (b *webBroker) Monitor(ctx context.Context, req webui.MonitorRequest) webui
 	b.measurements = next
 	b.last = out
 	return out
+}
+
+// A preview passes nil measurement maps so it never advances the live sampler.
+func webTopicDetail(sample topicSample, history topicEndHistory, sizesFailed bool, previous, next map[observationKey]*measurement) webui.Detail {
+	detail := webui.Detail{Name: sample.Name, At: sample.At, Error: sample.Error, Partitions: make([]webui.Partition, len(sample.Partitions))}
+	for index, p := range sample.Partitions {
+		if p.Bytes == nil && sizesFailed && detail.Error == "" {
+			detail.Error = "Some replica sizes are unavailable."
+		}
+		key := observationKey{partKey: p.partKey}
+		m := previous[key]
+		if m == nil || m.identity != sample.ID {
+			m = &measurement{identity: sample.ID}
+			history.warm(m, index)
+		}
+		m.observeTopic(sample.At, p.End)
+		if next != nil {
+			next[key] = m
+		}
+		detail.Partitions[index] = monitoredPartition(p, m, false)
+	}
+	return detail
 }
 
 // Compare consecutive log ends, independent of changes in the retention window.

@@ -24,7 +24,7 @@ function watchDetails(refresh = false) {
     if (!response.ok) throw new Error("Could not watch the selection.");
   }).catch(() => {
     if (source !== stream) return;
-    if (selectedTopic && !topicDetail) $("topic-sample-state").textContent = "Topic sample unavailable.";
+    if (selectedTopic && selectedTopic === topic && !topicDetail?.sampled_at) $("topic-sample-state").textContent = "Topic sample unavailable.";
     if (selectedGroup && !groupDetail) $("group-sample-state").textContent = "Group sample unavailable.";
   });
 }
@@ -95,9 +95,9 @@ function drawPartitionSample(kind, detail) {
   const waitingForRows = table.hidden && document.activeElement === $(kind + "-zoom");
   table.hidden = partitions.length === 0;
   $(kind + "-chart-picker").hidden = partitions.length === 0;
-  const status = !detail ? "Waiting for a sample…" :
+  const status = !detail ? "Loading group offsets…" :
     [detail.state, detail.error, !partitions.length && "No partition data.",
-      new Date(detail.sampled_at).toLocaleTimeString()].filter(Boolean).join(" · ");
+      detail.sampled_at && new Date(detail.sampled_at).toLocaleTimeString()].filter(Boolean).join(" · ");
   const statusBox = $(kind + "-sample-state");
   if (statusBox.textContent !== status) statusBox.textContent = status;
   if (!detail) {
@@ -164,6 +164,10 @@ function receiveMonitoring(update) {
   describeAccessMode();
   if (JSON.stringify(catalog) !== JSON.stringify(update.topics)) {
     catalog = update.topics;
+    if (update.topic_state === "ready" && consumeSelections.size) {
+      const names = new Set(catalog.map(item => item.name));
+      for (const name of consumeSelections.keys()) if (!names.has(name)) consumeSelections.delete(name);
+    }
     updatePartitions();
   }
   groupCatalog = update.groups.map(name => ({name, ...update.group_metrics?.[name]}));
@@ -171,7 +175,6 @@ function receiveMonitoring(update) {
   drawOverview();
   $("topic-state").textContent = catalogStatus(update.topic_state, catalog.length, "topics");
   $("group-state").textContent = catalogStatus(update.group_state, groupCatalog.length, "consumer groups");
-  topicDetail = update.topic_detail;
   groupDetail = update.group_detail;
   drawTopicDetails();
   drawGroupDetails();

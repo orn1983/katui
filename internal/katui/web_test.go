@@ -229,6 +229,15 @@ func TestWebTopicOverviewBatchesWithoutOpeningCharts(t *testing.T) {
 	if len(first.TopicMetrics) != 2 || len(first.TopicDetails) != 0 || len(web.measurements) != 0 {
 		t.Fatalf("overview without selection: %+v", first)
 	}
+	if first.TopicPreview == nil || first.TopicPreview("missing") != nil {
+		t.Fatal("preview must be available only for topics in this poll")
+	}
+	preview := first.TopicPreview("shipments")
+	if preview == nil || len(preview.Partitions) != 2 || preview.Partitions[0].End != "0" ||
+		preview.Partitions[0].Rate != nil || preview.Partitions[0].Leader == nil || len(preview.Partitions[1].InSync) != 1 ||
+		!preview.At.Equal(first.TopicMetrics["shipments"].At) || len(web.measurements) != 0 {
+		t.Fatalf("opening the topic between polls should use its partition snapshot: %+v", preview)
+	}
 	for name, m := range first.TopicMetrics {
 		if m.Incomplete || m.At.IsZero() || m.Messages != "0" || m.Bytes != "" || m.Rate != nil || m.LastAdvance != nil {
 			t.Fatalf("initial sample of %s: %+v", name, m)
@@ -247,12 +256,22 @@ func TestWebTopicOverviewBatchesWithoutOpeningCharts(t *testing.T) {
 		rows[0].Rate == nil || *rows[0].Rate != 0 || len(rows[0].History) != 2 {
 		t.Fatalf("the newly selected topic should have a measured zero from the overview: %+v", second.TopicDetails)
 	}
+	updated := second.TopicPreview("shipments")
+	if updated == nil || len(updated.Partitions) != 2 || updated.Partitions[0].Rate == nil || updated.Partitions[1].Rate == nil ||
+		*updated.Partitions[0].Rate+*updated.Partitions[1].Rate != *m.Rate || len(updated.Partitions[0].History) != 2 ||
+		len(web.measurements) != 2 || first.TopicPreview("shipments").Partitions[0].Rate != nil {
+		t.Fatalf("preview did not reuse the latest rate samples independently of watched topics: %+v", updated)
+	}
 	if offsets.Load() != 4 || sizes.Load() != 1 {
 		t.Fatalf("want one low/high offset pair per poll, one disk batch in total; got offsets=%d disk=%d", offsets.Load(), sizes.Load())
 	}
 	hidden := web.Monitor(ctx, webui.MonitorRequest{RefreshMetadata: true})
 	if !hidden.TopicMetrics["shipments"].At.Equal(m.At) || len(web.topicEnds) != 0 || offsets.Load() != 4 || sizes.Load() != 1 {
 		t.Fatalf("hidden topics should retain the snapshot without sampling: %+v", hidden)
+	}
+	if saved := hidden.TopicPreview("shipments"); saved == nil || !saved.At.Equal(m.At) || saved.Partitions[0].Rate != nil ||
+		saved.Partitions[0].End != updated.Partitions[0].End || saved.Partitions[1].End != updated.Partitions[1].End {
+		t.Fatalf("reopening Topics should have the last offsets without stale rates: %+v", saved)
 	}
 	resumed := web.Monitor(ctx, selected)
 	if sizes.Load() != 1 {
@@ -270,14 +289,30 @@ func TestWebTopicOverviewBatchesWithoutOpeningCharts(t *testing.T) {
 	replaced.ID[0] ^= 1
 	web.catalog["shipments"] = replaced
 	delete(web.catalog["orders"].Partitions, 1)
+	invalidated := web.Monitor(ctx, webui.MonitorRequest{RefreshMetadata: true})
+	if invalidated.TopicPreview("shipments") != nil || invalidated.TopicPreview("orders") != nil {
+		t.Fatal("a topic preview survived replacement or a partition layout change")
+	}
 	fresh := web.Monitor(ctx, webui.MonitorRequest{TopicsVisible: true, RefreshMetadata: true})
 	if len(fresh.TopicMetrics) != 2 || fresh.TopicMetrics["shipments"].LastAdvance != nil ||
 		fresh.TopicMetrics["shipments"].Rate != nil || fresh.TopicMetrics["orders"].Rate != nil {
 		t.Fatalf("metadata change should reset the baseline: %+v", fresh.TopicMetrics)
 	}
 	idle := web.Monitor(ctx, webui.MonitorRequest{Idle: true})
-	if len(idle.TopicMetrics) != 0 || len(web.topicEnds) != 0 {
+	if len(idle.TopicMetrics) != 0 || len(web.topicEnds) != 0 || idle.TopicPreview != nil {
 		t.Fatal("overview survived the end of the session")
+	}
+}
+
+func TestWebTopicHistoryRemainsReadableDuringRollover(t *testing.T) {
+	var history topicEndHistory
+	for i := range chartSamples + 1 {
+		history = history.add(time.Unix(int64(i), 0), []int64{int64(i)})
+	}
+	published := history
+	history = history.add(time.Unix(chartSamples+1, 0), []int64{chartSamples + 1})
+	if len(history) != len(published) || len(published[0].ends) != 1 || published[0].ends[0] != 0 || history[0].ends[0] != 1 {
+		t.Fatal("rollover changed the published history")
 	}
 }
 

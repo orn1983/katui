@@ -178,12 +178,13 @@ async function consumePartition(kind) {
   if (!await openMessages(name) || $("consume-options").disabled) return;
   if (![...$("partition").options].some(option => option.value === String(part.id))) return;
   $("partition").value = String(part.id);
-  $("consume-partitions").replaceChildren();
-  if ($("partition").selectedIndex >= 0) openConsume();
+  if ($("partition").selectedIndex >= 0) openConsume(part.id);
 }
 
 async function consumeFromTopics(catalogRow, origin) {
-  if (origin?.closest(".topic-details") && !$("topic-metrics").hidden) return consumePartition("topic");
+  if (origin?.closest("#topic-metrics, #topic-history, #topic-chart-picker") && !$("topic-metrics").hidden) {
+    return consumePartition("topic");
+  }
   const row = catalogActionRow(catalogRow, true);
   if (!row) return;
   row.click();

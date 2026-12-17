@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -68,6 +69,7 @@ type ui struct {
 	modalID, modalDepth            int
 	quitPending                    chan struct{}
 	tableZoom                      bool
+	terminalSelection              bool
 	width, height                  int
 	resizePending                  atomic.Bool
 	accent                         tcell.Color
@@ -121,7 +123,8 @@ type ui struct {
 	checked                        []*storedRecord
 	modalPayloads                  []*payloadPane
 	payloadJobs                    map[*storedRecord]int
-	clipboardRequest               uint64
+	clipboardRequest               atomic.Uint64
+	clipboardMu                    sync.Mutex
 	checkedBytes                   int
 	pinned                         *storedRecord
 	followLatest                   bool
@@ -249,6 +252,14 @@ func (u *ui) run() error {
 		AddItem(u.body, 0, 1, true).AddItem(u.status, 2, 0, false)
 	u.pages.AddPage("main", u.shell, true, true)
 	u.app.SetRoot(u.pages, true).EnableMouse(true).EnablePaste(true).SetInputCapture(u.keys)
+	// The admin workspaces and full-screen viewers hide the normal status bar.
+	u.app.SetAfterDrawFunc(func(screen tcell.Screen) {
+		if u.terminalSelection && (u.workspace >= clustersWorkspace || len(u.modalPayloads) > 0) {
+			const hint = " F2 restore mouse "
+			w, _ := screen.Size()
+			tview.Print(screen, "[black:lightskyblue:b]"+hint, max(0, w-len(hint)), 0, min(w, len(hint)), tview.AlignLeft, tcell.ColorBlack)
+		}
+	})
 	u.app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
 		u.monitoring.Store(len(u.b.brokers) != 0 && !u.monitorPaused && u.workspace < 2 && u.modalDepth == 0)
 		if u.screen == nil {
@@ -588,6 +599,12 @@ func (u *ui) viewerKeys(event *tcell.EventKey, table *tview.Table, view *tview.T
 	return event
 }
 
+func (u *ui) toggleTerminalSelection() {
+	u.terminalSelection = !u.terminalSelection
+	u.app.EnableMouse(!u.terminalSelection)
+	u.updateStatus()
+}
+
 func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 	// Identify our wakeup by pointer so a user's F64 remains an ordinary key.
 	if ev == u.updateEvent {
@@ -597,6 +614,10 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 	if ev.Key() == tcell.KeyCtrlC {
 		u.interrupted = true
 		u.app.Stop()
+		return nil
+	}
+	if ev.Key() == tcell.KeyF2 {
+		u.toggleTerminalSelection()
 		return nil
 	}
 	if alt(ev) == 'q' {
@@ -770,6 +791,8 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 			return u.messageKeys(ev)
 		}
 		switch key {
+		case 'y':
+			u.copyName(u.selectedName())
 		case 'h':
 			if loc.kind == "topics" {
 				u.showInternal = !u.showInternal
@@ -869,6 +892,21 @@ func (u *ui) openPicker(topic string) {
 	u.push(loc)
 }
 
+func (u *ui) selectedName() string {
+	loc := u.current()
+	switch loc.kind {
+	case "topics":
+		return u.selected().topic
+	case "topic", "topic-detail":
+		return loc.topic
+	case "groups", "picker":
+		return u.selected().group
+	case "group", "group-detail":
+		return loc.group
+	}
+	return ""
+}
+
 func (u *ui) selected() tableRow {
 	if u.current().kind == "topic-detail" || u.current().kind == "group-detail" {
 		return tableRow{partition: -1}
@@ -966,6 +1004,9 @@ func (u *ui) updateControls(kind string) string {
 		}
 		actions = []string{k("Esc") + " Back", k("c") + " Consume", k("i") + " Records/Payload", k("p") + " Pause", k("x") + " Stop",
 			k("f") + " " + follow, k("z") + " Zoom focused pane", k("w") + " Compare", k("a") + " Select all", k("n") + " Unselect all"}
+	}
+	if kind != "messages" {
+		actions = append(actions, k("y")+" Copy name")
 	}
 	controls := strings.Join(actions, "  ")
 	u.controls.SetText(controls)

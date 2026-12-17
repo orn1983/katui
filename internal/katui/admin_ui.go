@@ -234,6 +234,7 @@ func (u *ui) topicForm(topic, initial string) {
 	}
 	reviewButton = d.button("Review", "Alt+R", review)
 	discard := d.button("Discard", "Esc", d.close)
+	d.button("Copy name", "Alt+Y", func() { u.copyName(topic) })
 	settingsRequested := false
 	readSettings := func() {
 		if settingsRequested {
@@ -428,6 +429,7 @@ func (u *ui) groupForm(group, scope, topic string, partition int32) {
 	none := d.button("None", "Alt+N", func() { selector.every(false) })
 	reviewButton = d.button("Review", "Alt+R", review)
 	d.button("Cancel", "Esc", d.close)
+	d.button("Copy name", "Alt+Y", func() { u.copyName(group) })
 	render = func() {
 		_, operation := op.GetCurrentOption()
 		reset := operation == opReset
@@ -541,6 +543,8 @@ func (u *ui) adminReview(plan adminPlan, editor *dialog, afterApply func()) {
 		review.phrase, review.field = strings.ToUpper(plan.operation), "Confirmation"
 		review.prompt = review.phrase
 		review.destructive = plan.acl.before != (aclBinding{})
+	} else {
+		review.canCopyName = true
 	}
 	if plan.operation == opDeleteTopic {
 		review.action, review.destructive = opDeleteTopic, true

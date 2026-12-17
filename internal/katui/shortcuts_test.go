@@ -200,13 +200,9 @@ func TestMessageNavigationEntersPayloadBeforeFormatControls(t *testing.T) {
 		if !ok || u.modalDepth != 2 {
 			return false
 		}
-		for i := range list.GetItemCount() {
-			label, _ := list.GetItemText(i)
-			if label == "Toggle color" {
-				return true
-			}
-		}
-		return false
+		return len(list.FindItems("Toggle color", "", false, false)) == 1 &&
+			len(list.FindItems("Toggle terminal text selection", "", false, false)) == 1 &&
+			len(list.FindItems("Copy name", "", false, false)) == 0
 	})
 	clusterKey(t, screen, tcell.KeyRune, ',', 0)
 	wait("comma did not toggle colors from Fullscreen commands", func() bool {
@@ -221,7 +217,8 @@ func TestMessageNavigationEntersPayloadBeforeFormatControls(t *testing.T) {
 		}
 		help := view.GetText(true)
 		return strings.HasPrefix(help, "Navigation") && strings.Contains(help, "Arrows/hjkl") &&
-			strings.Contains(help, "Copy Raw Value") && strings.Contains(help, "Copy and exit Selection")
+			strings.Contains(help, "Copy Raw Value") && strings.Contains(help, "Copy and exit Selection") &&
+			strings.Contains(help, "F2 Select text") && strings.Contains(help, "Alt+Y Copy name")
 	})
 	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
 	wait("closing the keyboard reference did not return to Fullscreen", func() bool { return u.modalDepth == 1 })

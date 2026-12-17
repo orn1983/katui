@@ -49,23 +49,48 @@ func (p *payloadPane) copyText(text string) {
 		p.notice("No text selected. Use Shift+arrows or a mouse drag.")
 		return
 	}
-	p.u.clipboardRequest++
-	go p.sendClipboard(text)
+	go p.u.sendClipboard(p.u.clipboardRequest.Add(1), text, p.notice)
 }
 
-func (p *payloadPane) sendClipboard(text string) {
+func (u *ui) copyName(name string) {
+	if name == "" {
+		u.say("Select a topic or group first")
+		return
+	}
+	if safe(name, false) != name {
+		u.say("Cannot copy a name containing hidden control characters")
+		return
+	}
+	go u.sendClipboard(u.clipboardRequest.Add(1), name, u.say)
+}
+
+// Only workers take this lock. Finish an in-flight pbcopy before writing the
+// next value, and skip queued writes superseded by a newer copy action.
+func (u *ui) sendClipboard(request uint64, text string, notice func(string)) {
+	u.clipboardMu.Lock()
+	defer u.clipboardMu.Unlock()
+	if request != u.clipboardRequest.Load() {
+		return
+	}
 	local := ""
 	if runtime.GOOS == "darwin" && os.Getenv("SSH_CONNECTION") == "" && os.Getenv("SSH_CLIENT") == "" && os.Getenv("SSH_TTY") == "" {
 		local = "/usr/bin/pbcopy"
 	}
-	result, err := deliverClipboard(p.u.ctx, text, local, func(data []byte) bool {
-		return p.u.post(func() { p.u.screen.SetClipboard(data) })
+	result, err := deliverClipboard(u.ctx, text, local, func(data []byte) bool {
+		return u.post(func() {
+			if request == u.clipboardRequest.Load() {
+				u.screen.SetClipboard(data)
+			}
+		})
 	})
-	p.u.post(func() {
+	u.post(func() {
+		if request != u.clipboardRequest.Load() {
+			return
+		}
 		if err != nil {
-			p.notice(err.Error())
+			notice(err.Error())
 		} else {
-			p.notice(result)
+			notice(result)
 		}
 	})
 }
@@ -76,22 +101,21 @@ func (p *payloadPane) copyValue() {
 		return
 	}
 	records := append([]*storedRecord(nil), p.actionRecords()...)
-	p.u.clipboardRequest++
-	request := p.u.clipboardRequest
+	request := p.u.clipboardRequest.Add(1)
 	release := p.u.holdPayloads(records)
 	p.notice("Reading raw value for clipboard…")
 	go func() {
 		text, err := completeValueText(p.u.ctx, records)
 		p.u.post(func() {
 			release()
-			if request != p.u.clipboardRequest {
+			if request != p.u.clipboardRequest.Load() {
 				return
 			}
 			if err != nil {
 				p.notice(err.Error())
 				return
 			}
-			go p.sendClipboard(text)
+			go p.u.sendClipboard(request, text, p.notice)
 		})
 	}()
 }
@@ -139,14 +163,14 @@ func (p *payloadPane) copyView() {
 		return
 	}
 	p.flushPreview()
-	p.u.clipboardRequest++
+	request := p.u.clipboardRequest.Add(1)
 	if p.previewHidden && !p.rendering {
 		p.startRender()
 	}
 	copyingReference := p.pinnedPayloadReady() && !p.pair.rightActive
 	if p.rendering && !p.metadataTab && !copyingReference {
 		if !p.full && !p.comparison {
-			p.renderJob.copyRequest = p.u.clipboardRequest
+			p.renderJob.copyRequest = request
 			p.notice("Copying view when the selected payload is ready…")
 			return
 		}
@@ -158,13 +182,13 @@ func (p *payloadPane) copyView() {
 		viewer, result = p.pair.right, p.pair.result
 	}
 	if p.metadataTab {
-		go p.sendClipboard(viewer.doc.text)
+		go p.u.sendClipboard(request, viewer.doc.text, p.notice)
 		return
 	}
-	p.copyRendered(result)
+	p.copyRendered(request, result)
 }
 
-func (p *payloadPane) copyRendered(result payloadResult) {
+func (p *payloadPane) copyRendered(request uint64, result payloadResult) {
 	if result.incomplete {
 		hint := "Rendered view is incomplete. Use Copy Raw Value or select the displayed text."
 		if !p.full {
@@ -175,7 +199,7 @@ func (p *payloadPane) copyRendered(result payloadResult) {
 		p.notice(hint)
 		return
 	}
-	go p.sendClipboard(result.text)
+	go p.u.sendClipboard(request, result.text, p.notice)
 }
 
 func (u *ui) holdPayloads(records []*storedRecord) func() {

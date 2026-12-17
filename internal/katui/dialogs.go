@@ -362,6 +362,7 @@ func (u *ui) help() {
 		k("Enter") + " Open selection  " + k("Esc") + " Back or cancel",
 		k("/") + " Search  " + k("q") + " Quit  " + k("Alt+Q") + " Quit while typing",
 		k("Ctrl+C") + " Interrupt and exit immediately",
+		k("F2") + " Select text anywhere with your terminal. Drag and use the terminal’s Copy shortcut. Press " + k("F2") + " again to restore mouse controls.",
 		k("?") + " or " + k("Ctrl+P") + " Help & Commands  ·  Press " + k("?") + " again for the keyboard reference",
 		"While typing, use the indicated Alt shortcuts or Tab to a button and press Enter.",
 		"",
@@ -384,6 +385,7 @@ func (u *ui) help() {
 		k("h") + " Show internal / Hide internal  " + k("g") + " Topic consumers",
 		"ISR/Replicas totals in-sync and assigned replicas. Affected P counts partitions with a shortfall or missing leader. Yellow means one missing replica per affected partition. Red means a partition lacks a leader, has zero ISR, or is missing two or more replicas.",
 		k("n") + " Create topic  " + k("a") + " Manage  " + k("d") + " Delete topic",
+		k("y") + " Copy the full topic or group name  " + k("Alt+Y") + " Copy name in Manage and Review",
 		"To create, enter a name, partitions, and replicas. " + k("Alt+O") + " Optional overrides  " + k("Alt+R") + " Review  " + k("Alt+A") + " Create topic",
 		"In Configure topic, " + k("Alt+F") + " filters settings and " + k("Alt+B") + " moves to the results.",
 		k("Enter") + " Edit the selected setting. " + k("Alt+D") + " Use broker default while editing. " + k("Esc") + " Discard or go back from review.",
@@ -458,10 +460,29 @@ func (u *ui) help() {
 	d := u.dialog("Help", text, text)
 	d.button("Back", "Esc", d.close)
 }
-func (u *ui) palette() {
+func (u *ui) commandMenu(title string) (*dialog, *tview.List) {
 	list := u.newList().ShowSecondaryText(false)
-	d := u.dialog("Help & Commands", list, list)
-	d.hint(keyHint("Enter") + " Run selected command  " + keyHint("Esc") + " Back")
+	d := u.dialog(title, list, list)
+	hint := keyHint("Enter") + " Run selected command  " + keyHint("Esc") + " Back"
+	if u.workspace < 2 {
+		hint += "\n" + keyHint("Alt+Y") + " Copy name in Manage and Review"
+	}
+	d.hint(hint)
+	return d, list
+}
+
+func (d *dialog) addHelpCommands(list *tview.List) {
+	// List shortcuts are single runes. F2 is handled globally, even while
+	// the menu is open so its text can also be selected.
+	list.AddItem("Toggle terminal text selection  "+keyHint("F2"), "", 0, func() {
+		d.close()
+		d.u.toggleTerminalSelection()
+	})
+	list.AddItem("Keyboard shortcuts", "", '?', func() { d.close(); d.u.help() })
+}
+
+func (u *ui) palette() {
+	d, list := u.commandMenu("Help & Commands")
 	add := func(label string, key rune, fn func()) { list.AddItem(label, "", key, func() { d.close(); fn() }) }
 	add("Topics", '1', func() { u.changeWorkspace(0) })
 	add("Consumer Groups", '2', func() { u.changeWorkspace(1) })
@@ -474,6 +495,9 @@ func (u *ui) palette() {
 		add("Kafka ACLs", aclBrowserKey, func() { u.changeWorkspace(aclsWorkspace) })
 		add("SCRAM Users", scramBrowserKey, func() { u.changeWorkspace(scramWorkspace) })
 	}
+	if name := u.selectedName(); name != "" {
+		add("Copy name", 'y', func() { u.copyName(name) })
+	}
 	if u.workspace == 2 && len(u.records) > 0 {
 		add("Clear message buffer", 'l', u.clearBuffer)
 	}
@@ -481,16 +505,14 @@ func (u *ui) palette() {
 		d.addPayloadCommands(list, u.inspector)
 	}
 	add("Change color theme", 't', u.theme)
-	add("Keyboard shortcuts", '?', u.help)
+	d.addHelpCommands(list)
 	add("Quit", 'q', u.quit)
 }
 
 func (p *payloadPane) commands() {
-	list := p.u.newList().ShowSecondaryText(false)
-	d := p.u.dialog("Payload Help & Commands", list, list)
+	d, list := p.u.commandMenu("Payload Help & Commands")
 	d.addPayloadCommands(list, p)
-	list.AddItem("Keyboard shortcuts", "", '?', func() { d.close(); p.u.help() })
-	d.hint(keyHint("Enter") + " Run selected command  " + keyHint("Esc") + " Back")
+	d.addHelpCommands(list)
 }
 
 func (d *dialog) addPayloadCommands(list *tview.List, p *payloadPane) {

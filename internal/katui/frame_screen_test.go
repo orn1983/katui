@@ -41,9 +41,17 @@ func (s *observedTerminal) EnableMouse(flags ...tcell.MouseFlags) {
 	s.mouse = true
 	s.SimulationScreen.EnableMouse(flags...)
 }
+func (s *observedTerminal) DisableMouse() {
+	s.mouse = false
+	s.SimulationScreen.DisableMouse()
+}
 func (s *observedTerminal) EnablePaste() {
 	s.paste = true
 	s.SimulationScreen.EnablePaste()
+}
+func (s *observedTerminal) DisablePaste() {
+	s.paste = false
+	s.SimulationScreen.DisablePaste()
 }
 func (s *observedTerminal) SetClipboard(data []byte) {
 	s.clipboard = string(data)

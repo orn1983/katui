@@ -10,6 +10,7 @@ import (
 type writeReview struct {
 	title, preview, action string
 	phrase, field, prompt  string
+	canCopyName            bool
 	destructive            bool
 	backToDraft            bool
 }
@@ -38,7 +39,7 @@ func (u *ui) confirmWrite(review writeReview, run func(context.Context) (string,
 	} else {
 		d.say("Choose " + review.action + " to continue, or press Esc to return to the draft.")
 	}
-	var applyButton, cancelButton *tview.Button
+	var applyButton, cancelButton, copyButton *tview.Button
 	attempted, inFlight := false, false
 	apply := func() {
 		if attempted || d.closed || confirmation != nil && confirmation.GetText() != review.phrase {
@@ -48,6 +49,9 @@ func (u *ui) confirmWrite(review writeReview, run func(context.Context) (string,
 		inFlight = true
 		applyButton.SetDisabled(true)
 		cancelButton.SetDisabled(true)
+		if copyButton != nil {
+			copyButton.SetDisabled(true)
+		}
 		if confirmation != nil {
 			confirmation.SetDisabled(true)
 		}
@@ -83,6 +87,14 @@ func (u *ui) confirmWrite(review writeReview, run func(context.Context) (string,
 	}
 	cancelButton = d.button(cancelLabel, "Esc", d.cancel)
 	if confirmation != nil {
+		if review.canCopyName {
+			copyButton = d.button("Copy name", "Alt+Y", func() {
+				u.copyName(review.phrase)
+				if copyButton.HasFocus() {
+					u.app.SetFocus(confirmation)
+				}
+			})
+		}
 		confirmation.SetChangedFunc(func(value string) {
 			if !attempted {
 				applyButton.SetDisabled(value != review.phrase)

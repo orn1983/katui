@@ -75,6 +75,8 @@ Use the numbered keys from the ACLs and SCRAM Users lists to switch directly to 
 
 Press `q` to quit with confirmation or Ctrl+C to interrupt and exit.
 
+Press `y` to copy the full topic or consumer group name, or `Alt+Y` in Manage and Review. To copy any visible text, press `F2`, drag to select, and use your terminal’s Copy shortcut. Press `F2` again to restore mouse controls. Your terminal’s Paste shortcut works in text fields in either mode.
+
 ### Troubleshoot topic visibility
 
 Kafka can omit topics from the list when your Kafka identity lacks the Topic `Describe` permission. If Topics shows **No topics visible**, check that you are on the intended cluster. To check access to a known topic, run `katui --cluster staging --once -t orders` with your cluster and topic names. If Kafka denies the request, check the Topic `Describe` ACL for that identity. If katui reports **Only internal topics are visible**, press `h` to show them.

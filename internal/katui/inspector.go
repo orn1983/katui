@@ -541,7 +541,7 @@ func (p *payloadPane) cancelRender() {
 	}
 	if job := p.renderJob; job != nil {
 		// An explicit copy still owns its source if the selection changes.
-		if job.copyRequest == 0 || job.copyRequest != p.u.clipboardRequest {
+		if job.copyRequest == 0 || job.copyRequest != p.u.clipboardRequest.Load() {
 			job.cancel()
 		}
 		p.renderJob = nil
@@ -698,8 +698,8 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 			if ctx.Err() != nil {
 				return
 			}
-			if job.copyRequest != 0 && job.copyRequest == p.u.clipboardRequest {
-				p.copyRendered(result)
+			if job.copyRequest != 0 && job.copyRequest == p.u.clipboardRequest.Load() {
+				p.copyRendered(job.copyRequest, result)
 			}
 			if p.revision != revision {
 				return

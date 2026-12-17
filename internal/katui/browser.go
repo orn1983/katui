@@ -550,6 +550,11 @@ func (u *ui) updateStatus() {
 	if u.message != "" {
 		bottom = tview.Escape(u.message) + "  ·  " + bottom
 	}
+	if u.terminalSelection {
+		bottom = k("F2") + " Restore mouse  ·  Terminal selection  ·  " + bottom
+	} else {
+		bottom += "  " + k("F2") + " Select text"
+	}
 	text := summary + "\n" + bottom
 	if u.status.GetText(false) != text {
 		u.status.SetText(text)

@@ -177,8 +177,8 @@ function connectionFields() {
   el("remember-label").textContent = plaintext ? "Save connection on this device" : "Save credentials on this device";
   el("plaintext-warning").hidden = !plaintext;
   el("broker-hint").textContent = plaintext
-    ? "Enter one approved plaintext bootstrap address. Kafka discovers its other brokers."
-    : "Separate multiple host:port pairs with commas. Use brokers approved by your administrator.";
+    ? "Enter one approved plaintext bootstrap address. The default port is 9092."
+    : "Separate approved brokers with commas. The default port is 9092.";
   el("certificates").hidden = plaintext;
   for (const id of ["ca", "cert", "key"]) el(id).disabled = plaintext;
   el("credentials").hidden = !sasl;

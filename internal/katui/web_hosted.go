@@ -23,8 +23,7 @@ var (
 	errNoClientCert  = errors.New("the broker did not request a client certificate")
 )
 
-// Use a positive list of exact destinations. No wildcard, default port, URL,
-// userinfo, IP zone or partial hostname matching.
+// Operator allowlist entries always require an exact host and explicit port.
 func validBrokerAddress(address string) bool {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil || len(host) > 253 || net.JoinHostPort(host, port) != address {
@@ -177,12 +176,30 @@ func hostedConnectError(err error) error {
 	}
 }
 
+// Match the Kafka client's default for user-supplied bootstrap addresses
+// before checking the exact allowlist. Never infer a port from the policy.
+func hostedSeeds(text string) string {
+	seeds := strings.Split(strings.ToLower(text), ",")
+	for i, seed := range seeds {
+		seed = strings.TrimSpace(seed)
+		if seed == "" {
+			continue
+		}
+		if !strings.Contains(seed, ":") || strings.HasSuffix(seed, "]") {
+			seeds[i] = seed + ":9092"
+		} else if ip, err := netip.ParseAddr(seed); err == nil && ip.Is6() {
+			seeds[i] = net.JoinHostPort(seed, "9092")
+		}
+	}
+	return strings.Join(seeds, ",")
+}
+
 func hostedOptions(secure map[string]bool, anonymous map[string]map[string]bool, input webui.Connection) (options, error) {
 	if strings.Count(input.Brokers, ",") >= 32 {
 		return options{}, errors.New("specify at most 32 bootstrap brokers")
 	}
 	o := options{timeout: 10 * time.Second, profileName: input.Name, noCache: true}
-	if err := o.setBrokers(strings.ToLower(input.Brokers)); err != nil {
+	if err := o.setBrokers(hostedSeeds(input.Brokers)); err != nil {
 		return options{}, errors.New("enter Kafka brokers as comma-separated host:port entries")
 	}
 	if input.Plaintext {

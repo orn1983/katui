@@ -14,6 +14,8 @@ your local Katui profiles.
    **Connect**. Select any referenced client config or PEM files separately.
    You can also name a connection, enter comma-separated `host:port` pairs
    and choose SCRAM-SHA-512, SCRAM-SHA-256, PLAIN or mutual TLS.
+   If you omit a port, Katui uses 9092. The server must allow that exact
+   host and port for the selected connection type.
 3. For a private CA, select its PEM bundle under **TLS certificates**. This
    bundle replaces the system roots for this connection. Mutual TLS requires
    a PEM client certificate and matching unencrypted PEM private key.

@@ -68,6 +68,46 @@ func TestHostedBrokerValidation(t *testing.T) {
 	}
 }
 
+func TestHostedDefaultBrokerPort(t *testing.T) {
+	secure := map[string]bool{"kafka.example.org:9092": true, "other:9093": true, "[::1]:9092": true}
+	anonymous := map[string]map[string]bool{"internal:9092": {"internal:9092": true, "node:9092": true}}
+	input := webui.Connection{
+		Brokers: " Kafka.Example.org, other:9093, [::1] ", Mechanism: "SCRAM-SHA-512",
+		Username: "reader", Password: "test-password",
+	}
+	o, err := hostedOptions(secure, anonymous, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(o.brokers, ","); got != "kafka.example.org:9092,other:9093,[::1]:9092" || !o.security.TLS {
+		t.Fatalf("unexpected TLS bootstrap addresses %q", got)
+	}
+	input.Brokers = "::1"
+	if o, err := hostedOptions(secure, anonymous, input); err != nil || o.cluster != "[::1]:9092" {
+		t.Fatalf("bare IPv6 seed: %q, %v", o.cluster, err)
+	}
+	input.Brokers = "kafka.example.org,kafka.example.org:9092"
+	if _, err := hostedOptions(secure, anonymous, input); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Errorf("duplicate after port normalization: %v", err)
+	}
+	for _, seed := range []string{"other", "unknown", "internal", "kafka.example.org:", "kafka.example.org:9093"} {
+		input.Brokers = seed
+		if _, err := hostedOptions(secure, anonymous, input); !errors.Is(err, errBlockedBroker) {
+			t.Errorf("expected blocked TLS seed %q, got %v", seed, err)
+		}
+	}
+	input = webui.Connection{Brokers: "internal", Plaintext: true}
+	if o, err := hostedOptions(secure, anonymous, input); err != nil || o.brokers[0] != "internal:9092" || o.security.TLS {
+		t.Fatalf("invalid plaintext bootstrap: %v", err)
+	}
+	for _, seed := range []string{"node", "kafka.example.org"} {
+		input.Brokers = seed
+		if _, err := hostedOptions(secure, anonymous, input); !errors.Is(err, errBlockedBroker) {
+			t.Errorf("expected blocked plaintext seed %q, got %v", seed, err)
+		}
+	}
+}
+
 func hostedTestConnector(t *testing.T, cluster *kfake.Cluster, caFile string) (webui.Connector, webui.Connection) {
 	t.Helper()
 	addresses := cluster.ListenAddrs()

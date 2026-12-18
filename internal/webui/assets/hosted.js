@@ -179,7 +179,6 @@ function connectionFields() {
   const mechanism = el("mechanism").value;
   const plaintext = mechanism === "plaintext";
   const sasl = !plaintext && !!mechanism;
-  el("transport").textContent = plaintext ? "Anonymous plaintext" : "TLS required";
   el("remember-label").textContent = plaintext ? "Save connection on this device" : "Save credentials on this device";
   el("plaintext-warning").hidden = !plaintext;
   el("broker-hint").textContent = plaintext

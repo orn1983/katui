@@ -21,7 +21,8 @@ async function openPicker(t, session = {}) {
     const url = new URL(request.url());
     if (url.origin === "https://katui.test" && request.method() === "GET") {
       if (url.pathname === "/session") {
-        return route.fulfill({json: {user, name: user, session: "test", kafkaOnly: !user, connection: session.connection, connecting: session.connecting}});
+        return route.fulfill({json: {user, name: user, session: "test", kafkaOnly: !user,
+          allowPlaintext: session.allowPlaintext, connection: session.connection, connecting: session.connecting}});
       }
       const file = url.pathname === "/" ? "hosted.html" : path.basename(url.pathname);
       if (/\.(html|js|css)$/.test(file)) return route.fulfill({path: path.join(__dirname, "assets", file)});
@@ -66,6 +67,19 @@ async function openPicker(t, session = {}) {
   await write(catalog("Original"));
   return {page, profiles, write, manual, catalog, login: name => { user = name; return page.reload(); }};
 }
+
+test("the connection picker warns about plaintext only when selected", async t => {
+  const {page} = await openPicker(t, {allowPlaintext: true});
+  await page.waitForSelector("#connect-form");
+  assert.doesNotMatch(await page.innerText("#connect-form"), /TLS required/i);
+  assert.equal(await page.isVisible("#plaintext-warning"), false);
+  await page.selectOption("#mechanism", "plaintext");
+  assert.equal(await page.isVisible("#plaintext-warning"), true);
+  assert.equal(await page.isVisible("#credentials"), false);
+  await page.selectOption("#mechanism", "SCRAM-SHA-512");
+  assert.equal(await page.isVisible("#plaintext-warning"), false);
+  assert.equal(await page.isVisible("#credentials"), true);
+});
 
 test("a failed switch keeps the current cluster resumable and the imported profile ready to retry", async t => {
   const session = {kafkaOnly: true, connection: {name: "Original", url: "/workspace/old/"}};

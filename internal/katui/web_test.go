@@ -484,6 +484,8 @@ func TestWebRequiresExplicitTargetForNonLocalListeners(t *testing.T) {
 
 func TestHostedStartupIsExclusiveAndFailsClosed(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	const key = "KATUI_ENABLE_PLAINTEXT_WRITES"
+	t.Setenv(key, "")
 	t.Setenv("KATUI_OIDC_CLIENT_SECRET", "fixture-secret")
 	t.Setenv("KATUI_DEVICE_KEY", strings.Repeat("x", 32))
 	var discoveries atomic.Int32
@@ -502,6 +504,7 @@ func TestHostedStartupIsExclusiveAndFailsClosed(t *testing.T) {
 		{"--cluster", "local"}, {"--profiles-file", "profiles.json"}, {"--payload-storage-mib", "1"},
 		{"--inspector-config", "file.json"},
 		{"--allowed-host", "other.example.com"}, {"--allow-broker", "*"}, {"--oidc-role", ""},
+		{"--oidc-admin-role="}, {"--oidc-admin-role", "  "},
 	} {
 		if code := RunWeb(t.Context(), slices.Concat(args, local)); code != 2 {
 			t.Fatalf("accepted %v: %d", local, code)
@@ -513,6 +516,23 @@ func TestHostedStartupIsExclusiveAndFailsClosed(t *testing.T) {
 	if RunWeb(t.Context(), args) != 1 || discoveries.Load() != 1 {
 		t.Fatal("valid repeated broker flags must reach discovery and fail closed when the issuer is offline")
 	}
+	t.Run("plaintext writes", func(t *testing.T) {
+		const plain = "--allow-plaintext-broker=one:9092"
+		t.Setenv(key, "true")
+		for _, extra := range [][]string{{plain}, {"--enable-admin"}} {
+			if RunWeb(t.Context(), slices.Concat(args, extra)) != 2 {
+				t.Fatalf("incomplete plaintext write settings accepted: %v", extra)
+			}
+		}
+		full := slices.Concat(args, []string{plain, "--enable-produce", "--enable-admin", "--oidc-admin-role=Katui.Admin"})
+		if RunWeb(t.Context(), full) != 1 || discoveries.Load() != 2 {
+			t.Fatal("valid settings did not reach OIDC discovery")
+		}
+		t.Setenv(key, "tru")
+		if RunWeb(t.Context(), full) != 2 {
+			t.Fatal("accepted invalid setting")
+		}
+	})
 	t.Setenv("KATUI_OIDC_CLIENT_SECRET", "")
 	if RunWeb(t.Context(), args) != 2 {
 		t.Fatal("empty OIDC secret accepted")
@@ -521,6 +541,7 @@ func TestHostedStartupIsExclusiveAndFailsClosed(t *testing.T) {
 
 func TestKafkaOnlyStartup(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("KATUI_ENABLE_PLAINTEXT_WRITES", "false")
 	env := []string{"KATUI_OIDC_CLIENT_SECRET", "KATUI_DEVICE_KEY"}
 	for _, key := range env {
 		t.Setenv(key, "") // Restore the caller's environment when this test ends.
@@ -552,7 +573,7 @@ func TestKafkaOnlyStartup(t *testing.T) {
 	for _, flag := range []string{
 		"--allow-broker=*.example.org:9093", "--allow-broker=broker.example.org",
 		"--allow-plaintext-broker=*.example.org:9092", "--allow-plaintext-broker=BROKER.example.org:9093",
-		"--oidc-issuer=https://id.example.org", "--oidc-client-id=katui", "--oidc-role=Katui.User",
+		"--oidc-issuer=https://id.example.org", "--oidc-client-id=katui", "--oidc-role=Katui.User", "--oidc-admin-role=Katui.Admin",
 		"--bootstrap-server=local:9092", "-b=local:9092", "--cluster=local", "--profiles-file=profiles.json",
 		"--client-config=settings.json", "--size-client-config=size.json", "--inspector-config=inspectors.json",
 		"--allowed-host=other.example.org", "--payload-storage-mib=1",
@@ -567,6 +588,10 @@ func TestKafkaOnlyStartup(t *testing.T) {
 			check(t, 2, mode, origin, broker)
 		})
 	}
+	t.Run("no anonymous writes without sign-in", func(t *testing.T) {
+		t.Setenv("KATUI_ENABLE_PLAINTEXT_WRITES", "true")
+		check(t, 2, mode, origin, plaintext, "--enable-admin", "--enable-produce")
+	})
 	// Origin validation happens in the HTTP server after flag parsing.
 	for _, invalid := range []string{"http://katui.example.org", "https://katui.example.org/path", "https://user@katui.example.org"} {
 		check(t, 1, mode, broker, "--public-url="+invalid)

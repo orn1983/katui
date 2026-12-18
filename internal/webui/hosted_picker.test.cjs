@@ -75,10 +75,70 @@ test("the connection picker warns about plaintext only when selected", async t =
   assert.equal(await page.isVisible("#plaintext-warning"), false);
   await page.selectOption("#mechanism", "plaintext");
   assert.equal(await page.isVisible("#plaintext-warning"), true);
+  assert.match(await page.innerText("#plaintext-warning"), /unencrypted/i);
+  assert.doesNotMatch(await page.innerText("#plaintext-warning"), /read.only/i);
   assert.equal(await page.isVisible("#credentials"), false);
   await page.selectOption("#mechanism", "SCRAM-SHA-512");
   assert.equal(await page.isVisible("#plaintext-warning"), false);
   assert.equal(await page.isVisible("#credentials"), true);
+});
+
+test("plaintext workspaces show authorized actions and keep password changes TLS-only", async t => {
+  const connection = {name: "Internal", url: "/workspace/test/"};
+  const {page} = await openPicker(t, {allowPlaintext: true, connection});
+  await page.route("https://katui.test/workspace/test/**", route => {
+    const pathName = new URL(route.request().url()).pathname;
+    if (pathName.endsWith("/events")) return route.fulfill({status: 204});
+    if (pathName.includes("/inventory/")) return route.fulfill({json: {columns: ["Name"], rows: [["demo"]]}});
+    const file = pathName.endsWith("/") ? "index.html" : path.basename(pathName);
+    return route.fulfill({path: path.join(__dirname, "assets", file)});
+  });
+  await page.click("#resume");
+  await page.waitForSelector("#switch-cluster");
+  const update = (anonymous, admin, produce) => page.evaluate(([anonymous, admin, produce]) => {
+    receiveMonitoring({connection: "Internal", anonymous, can_admin: admin, can_produce: produce,
+      topics: [{name: "orders", partitions: [0]}], groups: [], topic_state: "ready", group_state: "ready"});
+  }, [anonymous, admin, produce]);
+  await update(true, false, false);
+  await page.click("#topics button[data-row]");
+  assert.equal(await page.isVisible("#produce-button"), false);
+  assert.equal(await page.isVisible("#topic-create"), false);
+  await update(true, false, true);
+  assert.equal(await page.isVisible("#produce-button"), true);
+  assert.equal(await page.innerText("#topic-manage"), "Show info");
+  assert.equal(await page.isVisible("#topic-create"), false);
+  assert.equal(await page.isVisible("#group-manage"), false);
+  await page.check("#tui-shortcuts");
+  await page.focus("#topics button[data-row]");
+  for (const key of ["d", "n"]) {
+    await page.keyboard.press(key);
+    assert.equal(await page.isVisible("#admin-dialog"), false);
+  }
+  await page.keyboard.press("p");
+  assert.equal(await page.isVisible("#produce-dialog"), true);
+  await page.keyboard.press("Escape");
+  await update(true, true, true);
+  assert.match(await page.innerText("#access-mode"), /Admin .* produce .* Anonymous plaintext/);
+  await page.click("#produce-button");
+  assert.equal(await page.isVisible("#produce-dialog"), true);
+  await page.keyboard.press("Escape");
+  await page.click("#topic-create");
+  assert.equal(await page.isVisible("#admin-dialog"), true);
+  await page.keyboard.press("Escape");
+  await page.click("#acls-tab");
+  assert.equal(await page.isVisible("#acls-panel .inventory-create"), true);
+  await page.click("#scram-tab");
+  await page.click("#scram-panel button[data-row]");
+  assert.equal(await page.isVisible("#scram-panel .inventory-create"), false);
+  assert.equal(await page.isVisible("#scram-panel .inventory-edit"), false);
+  assert.equal(await page.isEnabled("#scram-panel .inventory-delete"), true);
+  for (const key of ["n", "e", "Enter"]) {
+    await page.keyboard.press(key);
+    assert.equal(await page.isVisible("#admin-dialog"), false);
+  }
+  await update(false, true, true);
+  assert.equal(await page.isVisible("#scram-panel .inventory-create"), true);
+  assert.equal(await page.isVisible("#scram-panel .inventory-edit"), true);
 });
 
 test("a failed switch keeps the current cluster resumable and the imported profile ready to retry", async t => {

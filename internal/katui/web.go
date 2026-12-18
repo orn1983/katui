@@ -158,12 +158,13 @@ func RunWeb(ctx context.Context, args []string) int {
 	flags.StringVar(&login.Issuer, "oidc-issuer", "", "hosted mode: OpenID Connect issuer URL")
 	flags.StringVar(&login.ClientID, "oidc-client-id", "", "hosted mode: OIDC client ID (set KATUI_OIDC_CLIENT_SECRET)")
 	flags.StringVar(&login.RequiredRole, "oidc-role", "", "hosted mode: require this exact role in the ID token's roles claim")
+	flags.StringVar(&login.AdminRole, "oidc-admin-role", "", "hosted mode: restrict --enable-admin to this exact ID token role (default: all signed-in users). Does not restrict --enable-produce")
 	var allowed, plaintext []string
 	flags.Func("allow-broker", "hosted mode: verified TLS Kafka host:port including advertised brokers (repeatable)", func(value string) error {
 		allowed = append(allowed, value)
 		return nil
 	})
-	flags.Func("allow-plaintext-broker", "hosted mode: permit anonymous reads on bootstrap:port[,advertised:port,...] without encryption (repeatable)", func(value string) error {
+	flags.Func("allow-plaintext-broker", "hosted mode: allow anonymous bootstrap:port[,advertised:port,...] without encryption (repeatable, read-only unless KATUI_ENABLE_PLAINTEXT_WRITES=true)", func(value string) error {
 		plaintext = append(plaintext, value)
 		return nil
 	})
@@ -180,7 +181,12 @@ func RunWeb(ctx context.Context, args []string) int {
 	var secretSet bool
 	login.ClientSecret, secretSet = os.LookupEnv("KATUI_OIDC_CLIENT_SECRET")
 	deviceKey, keySet := os.LookupEnv("KATUI_DEVICE_KEY")
-	hosted := secretSet || keySet || *kafkaOnly
+	plaintextWrites := os.Getenv("KATUI_ENABLE_PLAINTEXT_WRITES")
+	if plaintextWrites != "" && plaintextWrites != "false" && plaintextWrites != "true" {
+		fmt.Fprintln(os.Stderr, "katui-web: KATUI_ENABLE_PLAINTEXT_WRITES must be true or false")
+		return 2
+	}
+	hosted := secretSet || keySet || *kafkaOnly || plaintextWrites == "true"
 	emptyTarget, localFlag := false, false
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -191,7 +197,7 @@ func RunWeb(ctx context.Context, args []string) int {
 			localFlag = true
 		case "allow-broker", "allow-plaintext-broker":
 			hosted = true // Validated as a list by hostedConnector.
-		case "public-url", "oidc-issuer", "oidc-client-id", "oidc-role":
+		case "public-url", "oidc-issuer", "oidc-client-id", "oidc-role", "oidc-admin-role":
 			hosted = true
 			emptyTarget = emptyTarget || strings.TrimSpace(f.Value.String()) == ""
 		}
@@ -202,7 +208,7 @@ func RunWeb(ctx context.Context, args []string) int {
 	}
 	features := webui.Features{Produce: *allowProduce, Admin: *allowAdmin}
 	if hosted {
-		if *kafkaOnly && (secretSet || keySet || login.Issuer != "" || login.ClientID != "" || login.RequiredRole != "") {
+		if *kafkaOnly && (secretSet || keySet || login.Issuer != "" || login.ClientID != "" || login.RequiredRole != "" || login.AdminRole != "") {
 			fmt.Fprintln(os.Stderr, "katui-web: --kafka-only cannot be combined with OIDC settings or KATUI_DEVICE_KEY")
 			return 2
 		}
@@ -215,6 +221,11 @@ func RunWeb(ctx context.Context, args []string) int {
 			return 2
 		}
 		features.AllowPlaintext = len(plaintext) > 0
+		features.AllowPlaintextWrites = plaintextWrites == "true"
+		if features.AllowPlaintextWrites && (*kafkaOnly || !features.AllowPlaintext || (!features.Admin && !features.Produce)) {
+			fmt.Fprintln(os.Stderr, "katui-web: KATUI_ENABLE_PLAINTEXT_WRITES requires OIDC, --allow-plaintext-broker and --enable-admin or --enable-produce")
+			return 2
+		}
 		connect, err := hostedConnector(allowed, plaintext)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "katui-web:", err)

@@ -80,13 +80,18 @@ A host and port can appear in only one transport list. Katui never switches
 to plaintext after a TLS failure.
 
 Choose **Anonymous plaintext (no TLS)** in the picker or import a profile
-without security settings. Katui rejects credentials on these connections
-and disables production, administration and ACL/SCRAM listings. Browser
-traffic still uses HTTPS. Traffic between Katui and the broker is unencrypted.
+without security settings. Browser traffic uses HTTPS. Kafka traffic is
+unencrypted and Katui rejects credentials on these connections.
 
-**With `--kafka-only`, anyone who can reach the site can read any records
-the broker exposes anonymously.** Restrict access to the site accordingly.
-OIDC can limit who can open Katui, but Kafka still sees an anonymous client.
+**Plaintext is read-only by default.** With `--kafka-only`, it stays read-only
+and anyone who can reach the site can read records exposed anonymously.
+
+With OIDC sign-in, set `KATUI_ENABLE_PLAINTEXT_WRITES=true` to extend
+`--enable-produce`, `--enable-admin` or both to the listed plaintext listeners.
+Every signed-in user shares the anonymous Kafka identity on those listeners.
+Use authenticated listeners and Kafka ACLs for individual permissions.
+Listing ACLs or SCRAM credentials on plaintext requires admin access.
+Adding or rotating SCRAM passwords always requires TLS.
 
 ## OpenID Connect sign-in
 
@@ -101,6 +106,13 @@ with value `Katui.User` and assign it to the intended users or groups.
 `--oidc-role` checks for an exact match in the ID token's `roles` array.
 Omitting it admits anyone who can sign in to this application through the
 configured issuer.
+
+With `--enable-admin`, all signed-in users can manage Kafka by default.
+Set `--oidc-admin-role Katui.Admin` to restrict management to users whose ID
+token also includes that exact role. For example, with `--oidc-role Katui.User`
+administrators need both roles. Other users can still produce when
+`--enable-produce` is set. The restriction applies to TLS and plaintext
+connections. Kafka permissions still apply. Sign in again after role changes.
 
 Provide `KATUI_OIDC_CLIENT_SECRET` through the process environment. Use a
 separate, stable random value of at least 32 bytes for `KATUI_DEVICE_KEY`

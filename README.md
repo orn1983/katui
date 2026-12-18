@@ -332,6 +332,8 @@ message type. Comparisons decode each side independently.
 
 - **Write access.** The web app starts read-only. Pass
   `--enable-produce` for reviewed sends or `--enable-admin` for admin writes.
+  Use `--oidc-admin-role` to restrict administration while other users can still produce.
+  [Hosted plaintext listeners](docs/web-sign-in.md#anonymous-plaintext-listeners) require a separate opt-in.
 - **Local connections.** Use `--profiles-file /path/to/connections.json --cluster NAME`
   to offer a separate set of profiles. Supply `--inspector-config` too if they
   should share local inspector settings. Hosted and network listeners keep

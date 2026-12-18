@@ -78,11 +78,13 @@ function shortcutCommands(origin = document.activeElement) {
     );
   } else if (inventories.has(workspace)) {
     commands.push(action("r", "Reload", () => loadInventory(workspace, true)));
-    if (canAdmin && (workspace === "acls" || workspace === "scram")) commands.push(
+    if (canEditInventory(workspace)) commands.push(
       action("n", "Add", () => inventoryAction(workspace, 0)),
       action("e", workspace === "scram" ? "Rotate password" : "Edit", () => inventoryAction(workspace, 1, origin)),
-      action("d", workspace === "scram" ? "Revoke credential" : "Delete", () => inventoryAction(workspace, 2, origin)),
     );
+    if (canAdmin && (workspace === "acls" || workspace === "scram")) {
+      commands.push(action("d", workspace === "scram" ? "Revoke credential" : "Delete", () => inventoryAction(workspace, 2, origin)));
+    }
   }
   if (workspace === "topics" || workspace === "groups") {
     const kind = workspace === "topics" ? "topic" : "group";
@@ -517,7 +519,7 @@ function handleWorkspaceKey(event) {
     }
   }
   if (useTuiKeys && event.key === "Enter" && target.matches("button[data-row]")) {
-    if (canAdmin && (workspace === "acls" || workspace === "scram")) {
+    if (canEditInventory(workspace)) {
       event.preventDefault();
       if (!event.repeat) inventoryAction(workspace, 1, target);
       return;

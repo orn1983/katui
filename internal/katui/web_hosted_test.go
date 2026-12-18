@@ -242,11 +242,6 @@ func TestHostedPlaintextListeners(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	for _, view := range []string{"acls", "scram"} {
-		if _, err := s.Inventory(t.Context(), view); err == nil {
-			t.Errorf("allowed anonymous inventory %s", view)
-		}
-	}
 	if _, err := s.Backend.(*webBroker).hosted.dial(t.Context(), "tcp", "other:9092"); !errors.Is(err, errBlockedBroker) {
 		t.Errorf("unrelated advertised broker was reachable: %v", err)
 	}
@@ -311,6 +306,68 @@ func TestHostedPlaintext(t *testing.T) {
 		if client, err := mixed(ctx, input); client != nil || !errors.Is(err, errBlockedBroker) {
 			t.Fatalf("expected TLS-only broker rejection with seeds %q, got %v", seeds, err)
 		}
+	}
+}
+
+func TestHostedPlaintextReviewedWrites(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(1))
+	t.Cleanup(cluster.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	seed := cluster.ListenAddrs()[0]
+	connect, err := hostedConnector(nil, []string{seed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := connect(ctx, webui.Connection{Brokers: seed, Plaintext: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	for _, action := range []string{"scram-add", "scram-rotate"} {
+		draft := webui.AdminDraft{Action: action, Target: "fixture", Mechanism: "SCRAM-SHA-512", Iterations: scramDefaultIterations}
+		if _, err := session.PrepareAdmin(ctx, draft); !errors.Is(err, errSCRAMRequiresTLS) {
+			t.Errorf("%s over plaintext: expected TLS requirement, got %v", action, err)
+		}
+	}
+
+	const topic = "hosted-plaintext-fixture"
+	apply := func(draft webui.AdminDraft) {
+		t.Helper()
+		review, err := session.PrepareAdmin(ctx, draft)
+		if err != nil {
+			t.Fatalf("review %s: %v", draft.Action, err)
+		}
+		if review.Confirm != topic || review.Password {
+			t.Fatalf("unexpected confirmation for %s", draft.Action)
+		}
+		if result := review.Apply(ctx, ""); !result.Accepted {
+			t.Fatalf("apply %s: %s", draft.Action, result.Message)
+		}
+	}
+	apply(webui.AdminDraft{Action: "topic-create", Target: topic, Partitions: 1, Replicas: 1})
+	draft := webui.Draft{Topic: topic, Value: "synthetic"}
+	review, err := session.PrepareProduce(ctx, draft, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := review.Send(ctx); !result.Acknowledged {
+		t.Fatal(result.Message)
+	}
+
+	var records []webui.Record
+	read := webui.ReadOptions{Topic: topic, Partitions: []int32{0}, Start: "beginning"}
+	err = session.Read(ctx, read, nil, func(update webui.Update) bool {
+		records = append(records, update.Records...)
+		return true
+	})
+	if err != nil || len(records) != 1 || records[0].Value.Text != draft.Value {
+		t.Fatalf("expected one synthetic record, got %v, %v", records, err)
+	}
+	apply(webui.AdminDraft{Action: "topic-delete", Target: topic})
+	if cluster.TopicInfo(topic) != nil {
+		t.Fatal("topic still exists after deletion")
 	}
 }
 

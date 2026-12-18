@@ -9,27 +9,39 @@ const adminNames = {
 const groupActions = ["group-reset", "group-rebalance", "group-delete"];
 const topicActions = ["topic-info", "topic-configure", "topic-delete"];
 let canAdmin = false;
+let anonymousKafka = false;
 let adminBusy = false;
 let adminContext;
 let adminReceipt;
 let readDraft;
 let fieldsRequest;
 
-function showAdminCapability(enabled) {
-  const changed = enabled !== canAdmin;
+function showAdminCapability(enabled, anonymous = false) {
+  const changed = enabled !== canAdmin || anonymous !== anonymousKafka;
   canAdmin = enabled;
+  anonymousKafka = anonymous;
   for (const id of ["topic-create", "group-manage"]) $(id).hidden = !enabled;
-  if (changed) $("topic-manage").textContent = enabled ? "Manage topic" : "Show info";
-  for (const name of ["acls", "scram"]) updateInventoryActions(name);
-  if (changed) drawShortcutGuide();
+  if (changed) {
+    $("topic-manage").textContent = enabled ? "Manage topic" : "Show info";
+    for (const name of ["acls", "scram"]) updateInventoryActions(name);
+    $("scram-panel").querySelector("h2").textContent = canAdmin && anonymousKafka
+      ? "SCRAM credentials · Use TLS to add or rotate passwords" : "SCRAM credentials";
+    drawShortcutGuide();
+  }
 }
 
 function describeAccessMode() {
-  $("access-mode").textContent = canAdmin && canProduce ? "Admin + produce" :
+  const access = canAdmin && canProduce ? "Admin + produce" :
     canAdmin ? "Admin enabled" : canProduce ? "Produce enabled" : "Read only";
+  $("access-mode").textContent = anonymousKafka ? access + " · Anonymous plaintext" : access;
+}
+
+function canEditInventory(name) {
+  return canAdmin && (name === "acls" || (name === "scram" && !anonymousKafka));
 }
 
 function inventoryAction(name, action, origin = document.activeElement) {
+  if (!canAdmin || (action !== 2 && !canEditInventory(name))) return;
   const view = inventories.get(name);
   const actions = name === "acls" ? ["acl-create", "acl-edit", "acl-delete"] : ["scram-add", "scram-rotate", "scram-revoke"];
   if (action === 0) return openAdmin([actions[0]]);

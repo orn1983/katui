@@ -66,11 +66,13 @@ type Backend interface {
 }
 
 type Features struct {
-	Produce          bool
-	Admin            bool
-	AllowPlaintext   bool // Hosted picker only. The connector enforces the exact broker list.
-	OnDemand         bool // Connect on selection and suspend polling without viewers.
-	SharedInspectors bool // Personal loopback servers only.
+	Produce              bool
+	Admin                bool
+	AllowPlaintext       bool // Hosted picker only. The connector enforces the exact broker list.
+	AllowPlaintextWrites bool // Opt in to using the enabled write features on anonymous listeners.
+	anonymous            bool // This workspace uses a hosted, unauthenticated Kafka listener.
+	OnDemand             bool // Connect on selection and suspend polling without viewers.
+	SharedInspectors     bool // Personal loopback servers only.
 }
 
 type server struct {

@@ -168,12 +168,143 @@ func TestHostedPlaintextPicker(t *testing.T) {
 			t.Fatal("expected an anonymous workspace")
 		}
 		checkResponse(t, h, active.request("GET", ws.URL+"connections", ""), 200)
+		for _, view := range []string{"acls", "scram"} {
+			checkResponse(t, h, active.request("GET", ws.URL+"inventory/"+view, ""), 403)
+		}
 		for _, path := range []string{"admin/review", "admin/apply", "produce/review", "produce/send"} {
 			checkResponse(t, h, active.request("POST", ws.URL+path, "{}"), 404)
 		}
 		if !a.features.Admin || !a.features.Produce {
 			t.Fatal("anonymous session changed write settings for other users")
 		}
+	}
+}
+
+func TestHostedWriteAccess(t *testing.T) {
+	idp := localIssuer(t)
+	const admin = "Katui.Admin"
+	user := []string{"Katui.User"}
+	both := []string{"Katui.User", admin}
+	enabled := Features{AllowPlaintext: true, AllowPlaintextWrites: true, Produce: true, Admin: true}
+	for _, tc := range []struct {
+		name                   string
+		features               Features
+		adminRole              string
+		roles                  []string
+		wantProduce, wantAdmin bool
+	}{
+		{"unrestricted", enabled, "", user, true, true},
+		{"user", enabled, admin, user, true, false},
+		{"admin", enabled, admin, both, true, true},
+		{"disabled", Features{AllowPlaintext: true}, admin, both, false, false},
+		{"admin only", Features{AllowPlaintext: true, AllowPlaintextWrites: true, Admin: true}, admin, both, false, true},
+		{"produce only", Features{AllowPlaintext: true, AllowPlaintextWrites: true, Produce: true}, admin, both, true, false},
+		{"TLS only writes", Features{AllowPlaintext: true, Produce: true, Admin: true}, admin, both, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := idp.cfg
+			cfg.AdminRole = tc.adminRole
+			login, err := newOIDC(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := newHostedApp(t.Context(), login, hostedOrigin, "test-key", tc.features,
+				func(context.Context, Connection) (*KafkaSession, error) {
+					return &KafkaSession{Backend: &fixture{}, Close: func() {}}, nil
+				})
+			h := app.routes()
+			cookie, callback := idp.grant(t, login, map[string]any{"roles": tc.roles})
+			var b browserLogin
+			r := b.request("GET", callback, "")
+			r.AddCookie(cookie)
+			w := checkResponse(t, h, r, 303)
+			for _, c := range w.Result().Cookies() {
+				if c.Name == app.cookie.Name {
+					b.cookie = c
+				}
+			}
+			if b.cookie == nil {
+				t.Fatal("missing session")
+			}
+			b.token = app.lookup(b.request("GET", "/", "")).token
+			checkResponse(t, h, b.request("POST", "/connect", `{"name":"bad","adminAllowed":true}`), 400)
+			checkResponse(t, h, b.request("POST", "/connect", `{"name":"bad","plaintext":true,"allowPlaintextWrites":true}`), 400)
+			var ws workspace
+			for _, plain := range []bool{false, true} {
+				body := fmt.Sprintf(`{"name":"broker","plaintext":%t,"replace":%q}`, plain, ws.URL)
+				w := checkResponse(t, h, b.request("POST", "/connect", body), 200)
+				if json.Unmarshal(w.Body.Bytes(), &ws) != nil || ws.URL == "" {
+					t.Fatal("expected workspace")
+				}
+				writes := !plain || tc.features.AllowPlaintextWrites
+				canAdmin, canProduce := writes && tc.wantAdmin, writes && tc.wantProduce
+				checkResponse(t, h, b.request("GET", ws.URL+"admin/fields/topic-info?target=orders", ""), 200)
+				fields, inventory := 404, 200
+				if canAdmin {
+					fields = 200
+				} else if plain {
+					inventory = 403
+				}
+				for _, view := range []string{"settings", "offsets"} {
+					checkResponse(t, h, b.request("GET", ws.URL+"admin/fields/"+view+"?target=orders", ""), fields)
+				}
+				for _, view := range []string{"acls", "scram"} {
+					checkResponse(t, h, b.request("GET", ws.URL+"inventory/"+view, ""), inventory)
+				}
+				checkHostedCommands(t, h, b, ws.URL, canAdmin, canProduce)
+			}
+		})
+	}
+}
+
+// Open an event stream so both review and confirmation run against a live
+// browser tab. An authorized request should succeed, even for a producer
+// who cannot administer the cluster.
+func checkHostedCommands(t *testing.T, h http.Handler, b browserLogin, path string, admin, produce bool) {
+	t.Helper()
+	const tab = "012345678901234567890123456789ab"
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+path+"events?session="+tab, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = strings.TrimPrefix(hostedOrigin, "https://")
+	req.AddCookie(b.cookie)
+	stream, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	if stream.StatusCode != 200 {
+		t.Fatalf("open tab: %s", stream.Status)
+	}
+	for _, op := range []struct {
+		name, confirm, draft string
+		enabled              bool
+	}{
+		{"produce", "send", `{"topic":"orders","value":"demo"}`, produce},
+		{"admin", "apply", `{"action":"topic-delete","target":"orders"}`, admin},
+	} {
+		status := 404
+		if op.enabled {
+			status = 200
+		}
+		post := func(action, body string) *httptest.ResponseRecorder {
+			return checkResponse(t, h, b.request("POST", path+op.name+"/"+action, body), status)
+		}
+		res := post("review", fmt.Sprintf(`{"session":%q,"draft":%s}`, tab, op.draft))
+		var review struct{ Token string }
+		if op.enabled && (json.Unmarshal(res.Body.Bytes(), &review) != nil || review.Token == "") {
+			t.Fatalf("missing %s review token", op.name)
+		}
+		body := fmt.Sprintf(`{"session":%q,"token":%q}`, tab, review.Token)
+		if op.name == "admin" {
+			body = fmt.Sprintf(`{"session":%q,"token":%q,"confirm":"orders"}`, tab, review.Token)
+		}
+		post(op.confirm, body)
 	}
 }
 

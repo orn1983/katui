@@ -59,7 +59,7 @@
           <option value="">Client certificate (mTLS)</option>
         </select>
       </label>
-      <small id="plaintext-warning" role="alert" hidden>Kafka traffic is unencrypted and anonymous. Read-only access is limited to approved brokers.</small>
+      <small id="plaintext-warning" role="alert" hidden>Kafka traffic is unencrypted. Everyone using this listener shares the same anonymous Kafka identity.</small>
       <div id="credentials" class="profile-fields">
         <label>Kafka username <input id="username" type="text" required spellcheck="false" autocapitalize="none"></label>
         <label>Kafka password <input id="password" type="password" required></label>

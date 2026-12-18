@@ -202,6 +202,37 @@ func TestOIDCSignIn(t *testing.T) {
 	}
 }
 
+func TestOIDCAdminRole(t *testing.T) {
+	idp := localIssuer(t)
+	cfg := idp.cfg
+	cfg.AdminRole = "Katui.Admin"
+	login, err := newOIDC(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, path := idp.grant(t, login, map[string]any{"roles": []string{cfg.AdminRole}})
+	if _, err := finishLogin(login, path, cookie); err != errOIDCRole {
+		t.Fatalf("admin must still need the sign-in role, got %v", err)
+	}
+
+	// Without a sign-in role, anyone can sign in but the admin check still applies.
+	cfg.RequiredRole = ""
+	login, err = newOIDC(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, claims := range []map[string]any{
+		{"roles": nil}, {"roles": cfg.AdminRole}, {"Roles": []string{cfg.AdminRole}},
+		{"roles": []string{"katui.admin", "Katui.Admin.Extra"}},
+	} {
+		cookie, path := idp.grant(t, login, claims)
+		id, err := finishLogin(login, path, cookie)
+		if err != nil || id.AdminAllowed {
+			t.Errorf("unexpected access for %v: %+v, %v", claims, id, err)
+		}
+	}
+}
+
 func TestOIDCRejectsInvalidCallbacksBeforeExchanging(t *testing.T) {
 	s := localIssuer(t)
 	l, err := newOIDC(t.Context(), s.cfg)

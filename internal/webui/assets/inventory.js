@@ -124,7 +124,8 @@ function drawInventory(view) {
 function updateInventoryActions(name) {
   const view = inventories.get(name);
   if (!view || name === "clusters") return;
-  for (const button of [view.add, view.edit, view.remove]) button.hidden = !canAdmin;
+  view.add.hidden = view.edit.hidden = !canEditInventory(name);
+  view.remove.hidden = !canAdmin;
   view.edit.disabled = !view.selected;
   view.remove.disabled = !view.selected;
 }

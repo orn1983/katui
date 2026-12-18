@@ -22,12 +22,14 @@ import (
 
 // OIDCConfig identifies one trusted issuer and a confidential web client.
 type OIDCConfig struct {
-	Issuer, ClientID, ClientSecret, Origin, RequiredRole string
+	Issuer, ClientID, ClientSecret, Origin string
+	RequiredRole, AdminRole                string
 }
 
 type loginIdentity struct {
-	User, Name string
-	Expires    time.Time
+	User, Name   string
+	Expires      time.Time
+	AdminAllowed bool
 }
 
 type oidcLogin struct {
@@ -36,6 +38,7 @@ type oidcLogin struct {
 	verify       *oidc.IDTokenVerifier
 	issuer       string
 	requiredRole string
+	adminRole    string
 	flowCookie   http.Cookie
 	stateKey     [32]byte
 }
@@ -112,7 +115,8 @@ func newOIDC(ctx context.Context, cfg OIDCConfig) (*oidcLogin, error) {
 		return nil, errors.New("OIDC provider does not support client secret authentication")
 	}
 	l := &oidcLogin{
-		client: client, issuer: cfg.Issuer, requiredRole: cfg.RequiredRole,
+		client: client, issuer: cfg.Issuer,
+		requiredRole: cfg.RequiredRole, adminRole: cfg.AdminRole,
 		auth: oauth2.Config{
 			ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, Endpoint: endpoint,
 			RedirectURL: cfg.Origin + "/oidc/callback", Scopes: []string{oidc.ScopeOpenID, "profile"},
@@ -188,11 +192,9 @@ func (l *oidcLogin) callback(w http.ResponseWriter, r *http.Request) (loginIdent
 	if party, present := claims["azp"]; present && party != l.auth.ClientID {
 		return loginIdentity{}, errOIDCLogin
 	}
-	if l.requiredRole != "" {
-		roles, _ := claims["roles"].([]any)
-		if !slices.Contains(roles, any(l.requiredRole)) {
-			return loginIdentity{}, errOIDCRole
-		}
+	roles, _ := claims["roles"].([]any)
+	if l.requiredRole != "" && !slices.Contains(roles, any(l.requiredRole)) {
+		return loginIdentity{}, errOIDCRole
 	}
 	name, _ := claims["name"].(string)
 	login, _ := claims["preferred_username"].(string)
@@ -203,5 +205,6 @@ func (l *oidcLogin) callback(w http.ResponseWriter, r *http.Request) (loginIdent
 	return loginIdentity{
 		User: base64.RawURLEncoding.EncodeToString(hash[:]),
 		Name: cmp.Or(name, login, "Signed in"), Expires: id.Expiry,
+		AdminAllowed: l.adminRole == "" || slices.Contains(roles, any(l.adminRole)),
 	}, nil
 }

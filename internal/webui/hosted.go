@@ -467,7 +467,13 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 	context.AfterFunc(ctx, client.Close)
 	path := "/workspace/" + rand.Text() + "/"
 	features := a.features
-	if cfg.Plaintext {
+	if a.login != nil && !s.identity.AdminAllowed {
+		features.Admin = false
+	}
+	features.anonymous = cfg.Plaintext
+	// A server that already allows writes over TLS must opt in separately
+	// before signed-in users can use the same features anonymously.
+	if cfg.Plaintext && (a.login == nil || !features.AllowPlaintextWrites) {
 		features.Admin, features.Produce = false, false
 	}
 	server := newServer(ctx, client.Backend, sampling.Interval, features)

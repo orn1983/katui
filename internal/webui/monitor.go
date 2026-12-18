@@ -103,6 +103,7 @@ type monitoring struct {
 	catalog
 	CanProduce       bool            `json:"can_produce"`
 	CanAdmin         bool            `json:"can_admin"`
+	Anonymous        bool            `json:"anonymous,omitempty"`
 	SharedInspectors bool            `json:"shared_inspectors,omitempty"`
 	Connection       string          `json:"connection"`
 	Topic            *Detail         `json:"topic_detail,omitempty"`
@@ -413,7 +414,7 @@ func (s *server) publish(next Observation, req MonitorRequest) {
 func (s *server) monitoring(active *watch) (monitoring, <-chan struct{}, <-chan struct{}) {
 	s.mu.Lock()
 	out := monitoring{catalog: s.catalog, CanProduce: s.features.Produce, CanAdmin: s.features.Admin,
-		SharedInspectors: s.features.SharedInspectors, Connection: s.profileName}
+		Anonymous: s.features.anonymous, SharedInspectors: s.features.SharedInspectors, Connection: s.profileName}
 	if active.topic != "" && (active.workspace == "topics" || active.workspace == "groups") && s.catalog.GroupState != "connecting" {
 		groups := s.groupsByTopic[active.topic]
 		if groups == nil {

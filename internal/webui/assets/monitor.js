@@ -160,7 +160,7 @@ function catalogStatus(state, hasItems, subject) {
 function receiveMonitoring(update) {
   $("cluster-label").textContent = update.connection || "Kafka browser";
   showProduceCapability(update.can_produce);
-  showAdminCapability(update.can_admin);
+  showAdminCapability(update.can_admin, update.anonymous);
   describeAccessMode();
   if (JSON.stringify(catalog) !== JSON.stringify(update.topics)) {
     catalog = update.topics;

@@ -28,14 +28,18 @@ type ProduceReview struct {
 }
 
 type ProduceResult struct {
-	Acknowledged bool   `json:"acknowledged"`
-	Message      string `json:"message"`
+	Uncertain    bool          `json:"-"`
+	Acknowledged bool          `json:"acknowledged"`
+	Delivered    *PartitionRef `json:"-"`
+	Offset       int64         `json:"-"`
+	Message      string        `json:"message"`
 }
 
 type pendingProduce struct {
 	token   string
 	expires time.Time
 	send    func(context.Context) ProduceResult
+	audit   []any
 }
 
 func (s *server) reviewProduce(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +55,11 @@ func (s *server) reviewProduce(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "use a connected tab and at most 64 headers", http.StatusBadRequest)
 		return
 	}
+	fields := []any{"operation", "produce", "topic", auditText(req.Draft.Topic)}
+	if req.Draft.Partition != nil {
+		fields = append(fields, "requested_partition", *req.Draft.Partition)
+	}
+	auditFields(w, fields...)
 	s.mu.Lock()
 	active := s.watches[req.Session]
 	var schema Schema
@@ -71,7 +80,7 @@ func (s *server) reviewProduce(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	pending := &pendingProduce{token: rand.Text(), expires: time.Now().Add(2 * time.Minute), send: review.Send}
+	pending := &pendingProduce{token: rand.Text(), expires: time.Now().Add(2 * time.Minute), send: review.Send, audit: fields}
 	s.mu.Lock()
 	current := s.watches[req.Session]
 	if current == active {
@@ -97,16 +106,28 @@ func (s *server) sendProduce(w http.ResponseWriter, r *http.Request) {
 	if !decodeCommand(w, r, &req, 1024) {
 		return
 	}
-	send := s.claimProduce(req.Session, req.Token)
-	if send == nil {
+	pending := s.claimProduce(req.Session, req.Token)
+	if pending == nil || pending.send == nil {
 		http.Error(w, "review has expired or was already used; review the record again", http.StatusConflict)
 		return
 	}
+	auditFields(w, pending.audit...)
+	result := pending.send(r.Context())
+	if result.Acknowledged {
+		auditOutcome(w, "acknowledged")
+		if result.Delivered != nil {
+			auditFields(w, "partition", result.Delivered.ID, "offset", result.Offset)
+		}
+	} else if result.Uncertain {
+		auditOutcome(w, "uncertain")
+	} else {
+		auditOutcome(w, "not_acknowledged")
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(send(r.Context()))
+	_ = json.NewEncoder(w).Encode(result)
 }
 
-func (s *server) claimProduce(session, token string) func(context.Context) ProduceResult {
+func (s *server) claimProduce(session, token string) *pendingProduce {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	active := s.watches[session]
@@ -118,5 +139,5 @@ func (s *server) claimProduce(session, token string) func(context.Context) Produ
 	if time.Now().After(pending.expires) {
 		return nil
 	}
-	return pending.send
+	return pending
 }

@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -82,14 +84,79 @@ type AdminReview struct {
 }
 
 type AdminResult struct {
-	Accepted bool   `json:"accepted"`
-	Message  string `json:"message"`
+	Uncertain bool   `json:"-"`
+	Accepted  bool   `json:"accepted"`
+	Message   string `json:"message"`
 }
 
 type pendingAdmin struct {
 	token   string
 	expires time.Time
 	review  AdminReview
+	audit   []any
+}
+
+// Keep only the reviewed operation and its resource identifiers. Never log
+// reviews, confirmation text, settings values or SCRAM passwords.
+func (d AdminDraft) auditFields() []any {
+	fields := []any{"operation", d.Action}
+	switch d.Action {
+	case "topic-create", "topic-configure", "topic-delete":
+		fields = append(fields, "topic", auditText(d.Target))
+		if d.Action == "topic-create" {
+			fields = append(fields, "partitions", d.Partitions, "replicas", d.Replicas)
+		}
+		if d.Action != "topic-delete" {
+			fields = append(fields, "setting_count", len(d.Settings))
+		}
+	case "group-delete", "group-rebalance", "group-reset":
+		fields = append(fields, "group", auditText(d.Target))
+		if d.Action != "group-reset" {
+			break
+		}
+		switch d.Mode {
+		case "absolute", "relative":
+			if offset, err := strconv.ParseInt(strings.TrimSpace(d.Value), 10, 64); err == nil {
+				fields = append(fields, "reset_offset", offset)
+			}
+		case "timestamp":
+			if at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(d.Value)); err == nil {
+				fields = append(fields, "timestamp", at.UTC())
+			}
+		case "earliest", "latest":
+		default:
+			return fields
+		}
+		// Bound the log entry even when resetting thousands of partitions.
+		var selected []string
+		for _, p := range d.Selected[:min(len(d.Selected), 16)] {
+			selected = append(selected, auditText(p.Topic)+":"+strconv.Itoa(int(p.ID)))
+		}
+		fields = append(fields, "reset_mode", d.Mode, "partition_count", len(d.Selected), "partition_sample", auditText(strings.Join(selected, ",")))
+	case "scram-add", "scram-rotate", "scram-revoke":
+		fields = append(fields, "username", auditText(d.Target))
+		if d.Mechanism == "SCRAM-SHA-256" || d.Mechanism == "SCRAM-SHA-512" {
+			fields = append(fields, "mechanism", d.Mechanism)
+		}
+	case "acl-create", "acl-edit", "acl-delete":
+		if d.Before != nil && d.Action != "acl-create" {
+			fields = append(fields, "acl_before", d.Before.auditTarget())
+		}
+		if d.After != nil && d.Action != "acl-delete" {
+			fields = append(fields, "acl_after", d.After.auditTarget())
+		}
+	default:
+		return nil
+	}
+	return fields
+}
+
+func (a *ACLDraft) auditTarget() map[string]string {
+	return map[string]string{
+		"principal": auditText(a.Principal), "kind": auditText(a.Kind), "resource": auditText(a.Resource),
+		"pattern": auditText(a.Pattern), "host": auditText(a.Host),
+		"permission": auditText(a.Permission), "operation": auditText(a.Operation),
+	}
 }
 
 func (s *server) adminFields(view string) http.HandlerFunc {
@@ -102,6 +169,11 @@ func (s *server) adminFields(view string) http.HandlerFunc {
 		if target == "" || len(target) > 1024 {
 			http.Error(w, "invalid target", http.StatusBadRequest)
 			return
+		}
+		if view == "offsets" {
+			auditFields(w, "group", auditText(target))
+		} else {
+			auditFields(w, "topic", auditText(target))
 		}
 		fields, err := s.backend.AdminFields(r.Context(), view, target)
 		if err != nil {
@@ -126,6 +198,8 @@ func (s *server) reviewAdmin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid administration request", http.StatusBadRequest)
 		return
 	}
+	fields := req.Draft.auditFields()
+	auditFields(w, fields...)
 	s.mu.Lock()
 	active := s.watches[req.Session]
 	s.mu.Unlock()
@@ -138,7 +212,7 @@ func (s *server) reviewAdmin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	pending := &pendingAdmin{token: rand.Text(), expires: time.Now().Add(2 * time.Minute), review: review}
+	pending := &pendingAdmin{token: rand.Text(), expires: time.Now().Add(2 * time.Minute), review: review, audit: fields}
 	s.mu.Lock()
 	current := s.watches[req.Session]
 	if current == active {
@@ -176,6 +250,7 @@ func (s *server) applyAdmin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "review has expired or was already used; review the change again", http.StatusConflict)
 		return
 	}
+	auditFields(w, active.admin.audit...)
 	review := active.admin.review
 	if req.Confirm != review.Confirm || (review.Password && req.Password == "") {
 		s.mu.Unlock()
@@ -186,10 +261,15 @@ func (s *server) applyAdmin(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	result := review.Apply(r.Context(), req.Password)
 	if result.Accepted {
+		auditOutcome(w, "accepted")
 		// Pick up catalog changes on the next tick instead of waiting up to 30s.
 		s.mu.Lock()
 		s.refresh = true
 		s.mu.Unlock()
+	} else if result.Uncertain {
+		auditOutcome(w, "uncertain")
+	} else {
+		auditOutcome(w, "not_accepted")
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(result)

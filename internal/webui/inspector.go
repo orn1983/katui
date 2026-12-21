@@ -74,6 +74,12 @@ func (s *server) inspectorPreferences(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid session", http.StatusBadRequest)
 		return
 	}
+	switch req.Action {
+	case "colors", "tree_wrap":
+		auditFields(w, "operation", req.Action)
+	case "get", "header", "delimiter", "columns", "mode", "forget", "schema", "fallback", "framing", "field", "import":
+		auditFields(w, "operation", req.Action, "topic", auditText(req.Topic))
+	}
 	s.mu.Lock()
 	active := s.watches[req.Session]
 	if active == nil {

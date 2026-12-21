@@ -229,12 +229,14 @@ func produceOutcome(record *kgo.Record, attempted bool, err error) string {
 	if !attempted {
 		return "Message not sent. " + err.Error()
 	}
-	// The broker recognizes these as rejections before appending the batch.
-	switch {
-	case errors.Is(err, kerr.MessageTooLarge), errors.Is(err, kerr.TopicAuthorizationFailed),
-		errors.Is(err, kerr.InvalidRecord):
+	if produceRejected(err) {
 		return "Message rejected. " + err.Error()
-	default:
-		return "Delivery unconfirmed. Check the destination before sending again. " + err.Error()
 	}
+	return "Delivery unconfirmed. Check the destination before sending again. " + err.Error()
+}
+
+// The broker recognizes these as rejections before appending the batch.
+func produceRejected(err error) bool {
+	return errors.Is(err, kerr.MessageTooLarge) || errors.Is(err, kerr.TopicAuthorizationFailed) ||
+		errors.Is(err, kerr.InvalidRecord)
 }

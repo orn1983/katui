@@ -48,6 +48,20 @@ same browser profile can access the link. Only link files on sites you trust.
 To revoke site access, use your browser’s file permissions. Separately saved
 connections remain available until you choose **Forget**.
 
+## Audit logs
+
+Katui Web writes one JSON event to stderr per API action, including reads,
+downloads, reviews, writes and denied attempts. Logs include the verified
+OIDC subject and username when available, the Kafka login or certificate
+fingerprint, cluster, resource, status and outcome. Local mode identifies the
+profile. Anonymous Kafka listeners have no individual Kafka identity.
+
+Restrict access to these logs. They can include topic names, group names,
+ACL principals, partitions and offsets. Request bodies, record contents,
+filter text and credentials are excluded. Check Kafka before retrying an
+`uncertain` write. Browser-only actions and background samples are outside the
+audit trail. Configure retention in your log collector.
+
 ## Kafka-only sign-in
 
 On a trusted network, run the same web binary without an external identity

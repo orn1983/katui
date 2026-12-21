@@ -76,6 +76,7 @@ type Features struct {
 }
 
 type server struct {
+	audit                      auditScope
 	backend                    Backend
 	features                   Features
 	profiles                   []profileLink
@@ -94,8 +95,8 @@ type server struct {
 	streams                    chan struct{}
 }
 
-func newServer(ctx context.Context, backend Backend, interval time.Duration, features Features) *server {
-	s := &server{
+func newWorkspaceServer(ctx context.Context, backend Backend, interval time.Duration, features Features, scope auditScope) *server {
+	s := &server{audit: scope,
 		backend: backend, features: features, catalog: catalog{Topics: []Topic{}, Groups: []string{}, TopicState: "connecting", GroupState: "connecting"},
 		watches: make(map[string]*watch), changed: make(chan struct{}), streams: make(chan struct{}, 16),
 		wake: make(chan struct{}, 1),
@@ -229,8 +230,15 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 
 	var reader runningReader
 	defer reader.stop()
+	start := func(id uint32, options ReadOptions) {
+		s.mu.Lock()
+		active.readerTopic, active.readerID = options.Topic, id
+		s.mu.Unlock()
+		reader = s.startReader(ctx, id, options)
+	}
 	if topic != "" {
-		reader = s.startReader(ctx, 0, ReadOptions{Topic: topic, Partitions: []int32{int32(partition)}, Start: "recent", Recent: 20, Follow: true})
+		auditFields(w, "topic", auditText(topic), "partition", partition)
+		start(0, ReadOptions{Topic: topic, Partitions: []int32{int32(partition)}, Start: "recent", Recent: 20, Follow: true})
 	}
 
 	var changed, selection <-chan struct{}
@@ -246,6 +254,9 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	if !pushMonitoring() {
 		return
+	}
+	if a, ok := w.(*auditResponse); ok {
+		s.audit.logger(a.logger).Info("katui-web stream opened", a.fields...)
 	}
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
@@ -266,7 +277,7 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 			case command.Action == "start":
 				reader.stop()
 				s.clearPayloads(active)
-				reader = s.startReader(ctx, command.ID, command.Options)
+				start(command.ID, command.Options)
 			case command.ID != reader.id:
 				continue
 			case command.Action == "stop":
@@ -281,6 +292,9 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				reader.stop()
 				continue
+			}
+			if update.State == "ERROR" {
+				s.audit.logger(auditLog).Warn("katui-web reader failed", "topic", auditText(active.readerTopic))
 			}
 			s.retain(active, update.ID, update.Records)
 			if !send("records", update) {
@@ -305,7 +319,7 @@ func Serve(ctx context.Context, address string, hosts AllowedHosts, features Fea
 
 func serveHTTP(ctx context.Context, address string, handler http.Handler) error {
 	s := &http.Server{
-		Addr: address, Handler: handler,
+		Addr: address, Handler: auditRequests(auditLog, handler),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}

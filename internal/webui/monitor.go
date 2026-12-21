@@ -141,6 +141,8 @@ type watch struct {
 	opened       map[string]bool
 	changed      chan struct{}
 	reader       chan readerCommand
+	readerTopic  string
+	readerID     uint32
 	done         <-chan struct{}
 	produce      *pendingProduce
 	admin        *pendingAdmin
@@ -172,6 +174,13 @@ func (s *server) watch(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "invalid workspace", http.StatusBadRequest)
 		return
+	}
+	auditFields(w, "workspace", req.Workspace, "refresh", req.Refresh)
+	if req.Topic != "" {
+		auditFields(w, "topic", auditText(req.Topic))
+	}
+	if req.Group != "" {
+		auditFields(w, "group", auditText(req.Group))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -345,8 +354,8 @@ func (s *server) observe(ctx context.Context, interval time.Duration) {
 
 func (s *server) publish(next Observation, req MonitorRequest) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.resetHistory {
+		s.mu.Unlock()
 		return // All viewers left while this sample was in flight.
 	}
 	current := catalog{Topics: next.Topics, Groups: next.Groups, TopicState: "ready", GroupState: "ready"}
@@ -401,13 +410,18 @@ func (s *server) publish(next Observation, req MonitorRequest) {
 		}
 	}
 	s.topicPreview = next.TopicPreview
-	if !reflect.DeepEqual(s.catalog, current) ||
+	previous := s.catalog
+	if !reflect.DeepEqual(previous, current) ||
 		!reflect.DeepEqual(s.topicDetails, next.TopicDetails) ||
 		!reflect.DeepEqual(s.groupDetails, next.GroupDetails) {
 		s.catalog = current
 		s.topicDetails, s.groupDetails = next.TopicDetails, next.GroupDetails
 		close(s.changed)
 		s.changed = make(chan struct{})
+	}
+	s.mu.Unlock()
+	if previous.TopicState != current.TopicState || previous.GroupState != current.GroupState {
+		s.monitorChanges(previous, current)
 	}
 }
 

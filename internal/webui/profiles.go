@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/orn1983/katui/internal/sampling"
@@ -41,6 +42,12 @@ func clusterRoutes(ctx context.Context, features Features, clusters []Cluster) h
 		mux.Handle("/", pickerRoutes(links))
 	}
 	for i, cluster := range clusters {
+		scope := auditScope{auth: "profile", cluster: cluster.Name}
+		// An unnamed profile can fall back to an operator-entered broker list.
+		// Never repeat accidental URL userinfo in the audit trail.
+		if strings.Contains(cluster.Name, "@") {
+			scope.cluster = "profile-" + strconv.Itoa(i+1)
+		}
 		// Concurrent tabs share one Kafka client and one sampler per cluster.
 		mount := sync.OnceValue(func() http.Handler {
 			if cluster.Connect != nil {
@@ -51,7 +58,7 @@ func clusterRoutes(ctx context.Context, features Features, clusters []Cluster) h
 					})
 				}
 			}
-			s := newServer(ctx, cluster.Backend, sampling.Interval, features)
+			s := newWorkspaceServer(ctx, cluster.Backend, sampling.Interval, features, scope)
 			s.streams = streams
 			s.profiles = append([]profileLink(nil), links...)
 			s.profiles[i].Active = true
@@ -62,6 +69,7 @@ func clusterRoutes(ctx context.Context, features Features, clusters []Cluster) h
 			mount() // Explicit connections provide readiness before the first visit.
 		}
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			scope.bind(w)
 			mount().ServeHTTP(w, r)
 		})
 		address := links[i].URL

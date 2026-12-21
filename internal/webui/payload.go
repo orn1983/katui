@@ -90,12 +90,17 @@ func releasePayloads(rows []retainedPayload) {
 	}
 }
 
-func (s *server) openPayload(session string, key payloadKey) (io.ReadCloser, int, []string, error) {
+func (s *server) openPayload(w http.ResponseWriter, session string, key payloadKey) (io.ReadCloser, int, []string, error) {
+	auditFields(w, "partition", key.partition)
+	if offset, err := strconv.ParseInt(key.offset, 10, 64); err == nil && offset >= 0 {
+		auditFields(w, "offset", offset)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if active := s.watches[session]; active != nil {
 		for _, row := range active.payloads {
 			if row.key == key && row.payload != nil {
+				auditFields(w, "topic", auditText(active.readerTopic))
 				reader, err := row.payload.Open()
 				return reader, row.size, row.payload.ProtoHints, err
 			}
@@ -117,7 +122,7 @@ func (s *server) downloadPayload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid record", http.StatusBadRequest)
 		return
 	}
-	reader, size, _, err := s.openPayload(query.Get("session"), payloadKey{uint32(id), int32(partition), strconv.FormatInt(offset, 10)})
+	reader, size, _, err := s.openPayload(w, query.Get("session"), payloadKey{uint32(id), int32(partition), strconv.FormatInt(offset, 10)})
 	if err != nil {
 		http.Error(w, "full value unavailable", http.StatusNotFound)
 		return
@@ -127,7 +132,9 @@ func (s *server) downloadPayload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=partition-%d-offset-%d.bin", partition, offset))
 	w.Header().Set("Content-Length", strconv.Itoa(size))
-	_, _ = io.Copy(w, reader)
+	if n, err := io.Copy(w, reader); err != nil || n != int64(size) {
+		auditOutcome(w, "failed")
+	}
 }
 
 func (s *server) inspectPayload(w http.ResponseWriter, r *http.Request) {
@@ -159,7 +166,8 @@ func (s *server) inspectPayload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid inspection options", http.StatusBadRequest)
 		return
 	}
-	reader, size, hints, err := s.openPayload(req.Session, payloadKey{req.Reader, req.Partition, req.Offset})
+	auditFields(w, "format", req.Mode)
+	reader, size, hints, err := s.openPayload(w, req.Session, payloadKey{req.Reader, req.Partition, req.Offset})
 	if err != nil {
 		http.Error(w, "full value unavailable", http.StatusNotFound)
 		return

@@ -27,6 +27,7 @@ type OIDCConfig struct {
 }
 
 type loginIdentity struct {
+	audit        auditScope
 	User, Name   string
 	Expires      time.Time
 	AdminAllowed bool
@@ -192,19 +193,24 @@ func (l *oidcLogin) callback(w http.ResponseWriter, r *http.Request) (loginIdent
 	if party, present := claims["azp"]; present && party != l.auth.ClientID {
 		return loginIdentity{}, errOIDCLogin
 	}
+	// Only attribute a request after token and nonce validation. A missing
+	// app role still produces an attributable denial, never a login.
+	login, _ := claims["preferred_username"].(string)
+	scopeID := auditScope{auth: "oidc", actor: cmp.Or(login, id.Subject), subject: id.Subject}
+	scopeID.bind(w)
 	roles, _ := claims["roles"].([]any)
 	if l.requiredRole != "" && !slices.Contains(roles, any(l.requiredRole)) {
 		return loginIdentity{}, errOIDCRole
 	}
 	name, _ := claims["name"].(string)
-	login, _ := claims["preferred_username"].(string)
 	// Only immutable claims scope the device profile store. A rename must
 	// never give another account access to the previous user's connections.
 	scope, _ := json.Marshal([3]string{id.Issuer, l.auth.ClientID, id.Subject})
 	hash := sha256.Sum256(scope)
 	return loginIdentity{
-		User: base64.RawURLEncoding.EncodeToString(hash[:]),
-		Name: cmp.Or(name, login, "Signed in"), Expires: id.Expiry,
+		audit: scopeID,
+		User:  base64.RawURLEncoding.EncodeToString(hash[:]),
+		Name:  cmp.Or(name, login, "Signed in"), Expires: id.Expiry,
 		AdminAllowed: l.adminRole == "" || slices.Contains(roles, any(l.adminRole)),
 	}, nil
 }

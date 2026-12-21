@@ -169,6 +169,9 @@ func TestHostedKafkaConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reader.Close()
+	if owner.Principal != "owner" || reader.Principal != "reader" {
+		t.Fatal("wrong Kafka audit identity")
+	}
 	if owner.Cluster == "" || owner.Cluster != reader.Cluster {
 		t.Fatal("inconsistent Kafka cluster identity")
 	}
@@ -188,14 +191,14 @@ func TestHostedKafkaConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result := rejected.Send(ctx); result.Acknowledged || !strings.Contains(result.Message, "TOPIC_AUTHORIZATION_FAILED") {
+	if result := rejected.Send(ctx); result.Acknowledged || result.Uncertain || !strings.Contains(result.Message, "TOPIC_AUTHORIZATION_FAILED") {
 		t.Fatalf("expected a Kafka ACL rejection for the reader: %s", result.Message)
 	}
 	plan, err := owner.PrepareProduce(ctx, draft, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result := plan.Send(ctx); !result.Acknowledged {
+	if result := plan.Send(ctx); !result.Acknowledged || result.Uncertain || result.Delivered == nil || result.Delivered.Topic != draft.Topic || result.Delivered.ID != 0 || result.Offset != 0 {
 		t.Fatal(result.Message)
 	}
 	var value string
@@ -242,6 +245,9 @@ func TestHostedPlaintextListeners(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	if s.Principal != "anonymous" {
+		t.Fatalf("plaintext identity = %q", s.Principal)
+	}
 	if _, err := s.Backend.(*webBroker).hosted.dial(t.Context(), "tcp", "other:9092"); !errors.Is(err, errBlockedBroker) {
 		t.Errorf("unrelated advertised broker was reachable: %v", err)
 	}
@@ -419,6 +425,9 @@ func TestHostedMutualTLS(t *testing.T) {
 				t.Fatal(err)
 			} else {
 				conn.Close()
+				if !strings.HasPrefix(conn.Principal, "sha256:") || len(conn.Principal) != len("sha256:")+64 {
+					t.Fatal("missing client certificate fingerprint")
+				}
 			}
 		})
 	}

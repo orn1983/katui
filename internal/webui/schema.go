@@ -64,6 +64,7 @@ func (s *server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 	}
 	session := r.URL.Query().Get("session")
 	preview := r.URL.Query().Get("preview") == "1"
+	auditFields(w, "preview", preview)
 	id := rand.Text()
 	s.mu.Lock()
 	active := s.watches[session]
@@ -119,6 +120,7 @@ func (s *server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 		remaining -= int64(len(value))
 		files[name] = value
 	}
+	auditFields(w, "files", len(files), "bytes", maxBytes-remaining)
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	schema, err := s.backend.LoadSchema(ctx, root, files)
@@ -155,6 +157,7 @@ func (s *server) applySchema(w http.ResponseWriter, r *http.Request) {
 	if !decodeCommand(w, r, &req, 1024) {
 		return
 	}
+	auditFields(w, "producer", req.Producer)
 	if !validSession(req.Session) || req.ID == "" || (req.Producer && !s.features.Produce) {
 		http.Error(w, "invalid schema selection", http.StatusBadRequest)
 		return

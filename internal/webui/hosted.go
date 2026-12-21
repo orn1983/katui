@@ -42,8 +42,9 @@ type Connector func(context.Context, Connection) (*KafkaSession, error)
 
 type KafkaSession struct {
 	Backend
-	Cluster string // Broker-reported cluster ID or normalized bootstrap addresses.
-	Close   func()
+	Principal string // Authenticated SASL user, client certificate fingerprint or anonymous.
+	Cluster   string // Broker-reported cluster ID or normalized bootstrap addresses.
+	Close     func()
 }
 
 type hostedApp struct {
@@ -74,6 +75,7 @@ type browserSession struct {
 }
 
 type workspace struct {
+	audit       auditScope
 	Name        string `json:"name"`
 	URL         string `json:"url"`
 	SchemaScope string `json:"schemaScope"`
@@ -146,7 +148,9 @@ func (a *hostedApp) routes() http.Handler {
 		loginPage(w, http.StatusOK, "Signed out of Katui")
 	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		if !a.kafkaOnly && a.lookup(r) == nil {
+		if s := a.lookup(r); s != nil {
+			s.bindAudit(w, r.URL.Path)
+		} else if !a.kafkaOnly {
 			a.login.start(w, r)
 			return
 		}
@@ -199,6 +203,7 @@ func (a *hostedApp) lookup(r *http.Request) *browserSession {
 func (a *hostedApp) callback(w http.ResponseWriter, r *http.Request) {
 	id, err := a.login.callback(w, r)
 	if errors.Is(err, errOIDCRole) {
+		auditFields(w, "reason", "missing_role")
 		loginPage(w, http.StatusForbidden, "Your account lacks the required Katui application role.")
 		return
 	}
@@ -231,6 +236,7 @@ func (a *hostedApp) begin(w http.ResponseWriter, r *http.Request, id loginIdenti
 		id.Expires = limit
 	}
 	if s := a.register(w, id, ""); s != nil {
+		auditOutcome(w, "signed_in")
 		http.SetCookie(w, &s.cookie)
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	}
@@ -312,6 +318,21 @@ func validCommand(w http.ResponseWriter, r *http.Request, token string) bool {
 	return true
 }
 
+// Stale workspace URLs and unsuccessful switches must not be attributed
+// to the current cluster. Bind the destination only after it is verified.
+func (s *browserSession) bindAudit(w http.ResponseWriter, path string) {
+	scope := s.identity.audit
+	s.mu.Lock()
+	if active := s.active; active != nil {
+		scope = active.audit
+		if path == "/connect" || path == "/disconnect" || strings.HasPrefix(path, "/workspace/") {
+			scope.cluster, scope.principal = "", ""
+		}
+	}
+	s.mu.Unlock()
+	scope.bind(w)
+}
+
 func (a *hostedApp) authenticated(next func(http.ResponseWriter, *http.Request, *browserSession)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s := a.lookup(r)
@@ -327,6 +348,7 @@ func (a *hostedApp) authenticated(next func(http.ResponseWriter, *http.Request, 
 			http.Error(w, "Session expired. Sign in again.", http.StatusUnauthorized)
 			return
 		}
+		s.bindAudit(w, r.URL.Path)
 		// A stale connection form must never submit one user's credentials
 		// into another user's login after a cookie change in a different tab.
 		if r.Method == http.MethodPost && !strings.HasPrefix(r.URL.Path, "/workspace/") && !validCommand(w, r, s.token) {
@@ -383,6 +405,7 @@ func (a *hostedApp) disconnect(w http.ResponseWriter, r *http.Request, s *browse
 		return
 	}
 	if s.active != nil {
+		s.active.audit.bind(w)
 		s.active.cancel()
 		s.active = nil
 	}
@@ -420,6 +443,7 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 		return
 	}
 	cfg.Name = strings.TrimSpace(cfg.Name)
+	auditFields(w, "plaintext", cfg.Plaintext, "switch", cfg.Replace != "")
 	if cfg.Plaintext && !a.features.AllowPlaintext {
 		http.Error(w, "Plaintext connections are disabled.", http.StatusForbidden)
 		return
@@ -435,6 +459,9 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 		s.mu.Unlock()
 		http.Error(w, "Another tab is connecting or changed the connection. Reload Katui.", http.StatusConflict)
 		return
+	}
+	if s.active != nil {
+		auditFields(w, "previous_cluster", auditText(s.active.audit.cluster))
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.pending = cancel
@@ -455,6 +482,7 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 		if client != nil {
 			client.Close()
 		}
+		auditOutcome(w, "cancelled")
 		http.Error(w, "Connection cancelled.", http.StatusUnauthorized)
 		return
 	}
@@ -476,7 +504,14 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 	if cfg.Plaintext && (a.login == nil || !features.AllowPlaintextWrites) {
 		features.Admin, features.Produce = false, false
 	}
-	server := newServer(ctx, client.Backend, sampling.Interval, features)
+	scope := s.identity.audit
+	scope.cluster, scope.principal = client.Cluster, client.Principal
+	if a.kafkaOnly {
+		scope.auth, scope.actor = "kafka", client.Principal
+	}
+	scope.bind(w)
+	auditFields(w, "admin", features.Admin, "produce", features.Produce)
+	server := newWorkspaceServer(ctx, client.Backend, sampling.Interval, features, scope)
 	server.profileName = cfg.Name
 	server.profiles = []profileLink{{Name: cfg.Name, URL: path, Active: true}}
 	// Display names are user-supplied. Scope saved schema lookups to the
@@ -486,9 +521,10 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 		// Scope remembered schemas to the Kafka identity across reconnects.
 		subject = cfg.Mechanism + "\x00" + cfg.Username + "\x00" + cfg.Cert
 	}
-	scope := sha256.Sum256([]byte(subject + "/" + client.Cluster))
+	schemaScope := sha256.Sum256([]byte(subject + "/" + client.Cluster))
 	active := &workspace{
-		Name: cfg.Name, URL: path, SchemaScope: base64.RawURLEncoding.EncodeToString(scope[:]),
+		audit: scope,
+		Name:  cfg.Name, URL: path, SchemaScope: base64.RawURLEncoding.EncodeToString(schemaScope[:]),
 		ctx: ctx, cancel: cancel, handler: http.StripPrefix(strings.TrimSuffix(path, "/"), server.routes()),
 	}
 	// Only retire the previous workspace after the new handshake succeeds.
@@ -516,6 +552,7 @@ func (a *hostedApp) workspace(w http.ResponseWriter, r *http.Request, s *browser
 		http.Error(w, "Connection closed. Return to Katui to connect.", http.StatusUnauthorized)
 		return
 	}
+	active.audit.bind(w)
 	r, done := until(r, active.ctx)
 	defer done()
 	active.handler.ServeHTTP(w, r)

@@ -332,7 +332,16 @@ func (b *webBroker) PrepareProduce(ctx context.Context, input webui.Draft, schem
 		ctx, cancel := context.WithTimeout(ctx, b.timeout)
 		defer cancel()
 		record, attempted, err := b.sendProduce(ctx, plan)
-		return webui.ProduceResult{Acknowledged: err == nil, Message: produceOutcome(record, attempted, err)}
+		result := webui.ProduceResult{
+			Acknowledged: err == nil,
+			Uncertain:    err != nil && attempted && !produceRejected(err),
+			Message:      produceOutcome(record, attempted, err),
+		}
+		if err == nil {
+			result.Delivered = &webui.PartitionRef{Topic: record.Topic, ID: record.Partition}
+			result.Offset = record.Offset
+		}
+		return result
 	}}, nil
 }
 

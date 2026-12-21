@@ -245,5 +245,5 @@ func webAdminOutcome(sent bool, err error, accepted string) webui.AdminResult {
 	if sent {
 		prefix = "Kafka may have changed some state. Reload and check before trying again. "
 	}
-	return webui.AdminResult{Message: prefix + err.Error()}
+	return webui.AdminResult{Uncertain: sent, Message: prefix + err.Error()}
 }

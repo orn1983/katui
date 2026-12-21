@@ -13,14 +13,14 @@ type Inventory struct {
 func (s *server) inventory(w http.ResponseWriter, r *http.Request) {
 	view := r.PathValue("view")
 	switch view {
-	case "clusters":
-	case "acls", "scram":
-		if s.features.anonymous && !s.features.Admin {
-			http.Error(w, "ACL and SCRAM listings require administrative access on anonymous Kafka connections.", http.StatusForbidden)
-			return
-		}
+	case "clusters", "acls", "scram":
+		auditFields(w, "view", view)
 	default:
 		http.NotFound(w, r)
+		return
+	}
+	if view != "clusters" && s.features.anonymous && !s.features.Admin {
+		http.Error(w, "ACL and SCRAM listings require administrative access on anonymous Kafka connections.", http.StatusForbidden)
 		return
 	}
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {

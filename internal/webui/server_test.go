@@ -13,6 +13,10 @@ import (
 	"time"
 )
 
+func newServer(ctx context.Context, backend Backend, interval time.Duration, features Features) *server {
+	return newWorkspaceServer(ctx, backend, interval, features, auditScope{auth: "test"})
+}
+
 type fixture struct {
 	topicAdded atomic.Bool
 	publish    chan Record
@@ -140,7 +144,7 @@ func TestEventStreamPushesMetadataAndRecords(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	f := &fixture{publish: make(chan Record, 1), stopped: make(chan struct{})}
-	h := httptest.NewServer(newServer(ctx, f, 5*time.Millisecond, Features{}).routes())
+	h := httptest.NewServer(auditRequests(auditLog, newServer(ctx, f, 5*time.Millisecond, Features{}).routes()))
 	defer h.Close()
 	const id = "01234567890123456789012345678901"
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, h.URL+"/events?session="+id, nil)

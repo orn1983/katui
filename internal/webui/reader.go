@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 )
 
 type ReadOptions struct {
@@ -80,17 +81,35 @@ func (s *server) readCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	switch command.Action {
 	case "start":
-		if err := command.Options.validate(); err != nil {
+		auditFields(w, "operation", command.Action)
+		opts := &command.Options
+		if err := opts.validate(); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		auditFields(w, "topic", auditText(opts.Topic), "partitions", slices.Clone(opts.Partitions), "start", opts.Start,
+			"limit", opts.Limit, "follow", opts.Follow)
+		switch opts.Start {
+		case "recent":
+			auditFields(w, "recent", opts.Recent)
+		case "offset":
+			auditFields(w, "offset", opts.Offset)
+		case "timestamp":
+			if at, err := time.Parse(time.RFC3339Nano, opts.Timestamp); err == nil {
+				auditFields(w, "timestamp", at.UTC())
+			}
+		}
 	case "pause", "resume", "stop":
+		auditFields(w, "operation", command.Action)
 	default:
 		http.Error(w, "unknown reader command", http.StatusBadRequest)
 		return
 	}
 	s.mu.Lock()
 	active := s.watches[command.Session]
+	if active != nil && command.Action != "start" && command.ID == active.readerID {
+		auditFields(w, "topic", auditText(active.readerTopic))
+	}
 	s.mu.Unlock()
 	if active == nil {
 		http.Error(w, "event stream unavailable", http.StatusConflict)
@@ -98,10 +117,12 @@ func (s *server) readCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	select {
 	case active.reader <- command:
+		auditOutcome(w, "submitted")
 		w.WriteHeader(http.StatusNoContent)
 	case <-active.done:
 		http.Error(w, "event stream unavailable", http.StatusConflict)
 	case <-r.Context().Done():
+		auditOutcome(w, "cancelled")
 	}
 }
 

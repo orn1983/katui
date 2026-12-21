@@ -3,8 +3,10 @@ package katui
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"net"
 	"net/netip"
@@ -153,8 +155,18 @@ func hostedConnector(allowed, plaintext []string) (webui.Connector, error) {
 				return nil, errBlockedBroker
 			}
 		}
+		principal := input.Username
+		if input.Plaintext {
+			principal = "anonymous"
+		} else if principal == "" {
+			// For mTLS the broker controls the principal mapping. Identify
+			// the authenticated leaf certificate without logging its contents.
+			fingerprint := sha256.Sum256(o.hosted.config.Certificates[0].Certificate[0])
+			principal = "sha256:" + hex.EncodeToString(fingerprint[:])
+		}
 		return &webui.KafkaSession{
-			Backend: &webBroker{broker: b}, Cluster: cmp.Or(md.Cluster, o.cluster), Close: b.close,
+			Principal: principal,
+			Backend:   &webBroker{broker: b}, Cluster: cmp.Or(md.Cluster, o.cluster), Close: b.close,
 		}, nil
 	}, nil
 }

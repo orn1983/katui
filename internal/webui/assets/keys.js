@@ -10,6 +10,10 @@ function action(key, label, run) {
   return {key, label, run};
 }
 
+function inspectorVisible() {
+  return workspace === "messages" && $("messages-panel").dataset.zoom !== "records";
+}
+
 function shortcutCommands(origin = document.activeElement) {
   const catalogRow = (workspace === "topics" || workspace === "groups") &&
     origin?.parentElement === $(workspace) && origin.matches("button[data-row]") ? origin : null;
@@ -71,7 +75,9 @@ function shortcutCommands(origin = document.activeElement) {
       action("w", "Compare checked", () => { flushRecordDraw(); $("compare-record").click(); }),
       action("Escape", "Back", backFromMessages),
     );
-    if (!$("toggle-tree-wrap").hidden) commands.push(action("W", "Toggle tree word wrap", () => $("toggle-tree-wrap").click()));
+    if (inspectorVisible() && !$("toggle-tree-wrap").hidden) {
+      commands.push(action("W", "Toggle tree word wrap", () => $("toggle-tree-wrap").click()));
+    }
     if (!$("csv-options").hidden) commands.push(
       action("d", "Delimiter", () => $("csv-delimiter").focus()),
       action("o", "CSV columns", () => $("csv-columns-open").click()),
@@ -501,6 +507,14 @@ function handleWorkspaceKey(event) {
     if (!event.repeat) target.click();
     return;
   }
+  if (useTuiKeys && !$("tree-actions").hidden && target.closest("#structured-payload, #tree-actions") && window.getSelection().isCollapsed) {
+    const command = treeCommands.find(item => item.key === event.key);
+    if (command) {
+      event.preventDefault();
+      if (!event.repeat) command.run();
+      return;
+    }
+  }
   if (event.shiftKey && event.key !== "T" && event.key !== "N" && event.key !== "W") return;
   if (useTuiKeys && event.key === " " && target.matches("#records button")) {
     event.preventDefault();
@@ -570,6 +584,7 @@ function toggleShortcuts() {
   const entries = [
     ...workspaces.map((name, index) => action(String(index + 1), workspaceLabels[index], () => showWorkspace(name))),
     ...shortcutCommands(),
+    ...(inspectorVisible() && !$("tree-actions").hidden ? treeCommands : []),
     action("?", "Keyboard shortcuts", showKeyboardReference),
     action("t", "Change theme", () => $("theme").focus()),
   ];
@@ -618,6 +633,8 @@ function showKeyboardReference() {
       ["w", "Compare checked records"], ["1 / 2", "Payloads / metadata in comparison"],
       ["← / →", "Previous / next comparison"], ["f", "Pin or unpin the left record in comparison"],
       ["Arrows / hjkl", "Scroll text or navigate the tree"], ["Enter", "Inspect record or return from Find"],
+      ["o / O", "Expand / collapse immediate child branches in a tree"],
+      ["r / R", "Expand / collapse the selected subtree"], ["+ / -", "Expand / collapse the entire tree"],
       ["n / N", "Next / previous match"], ["Alt+B", "Browse Protobuf files in Protobuf view"],
       ["Alt+M / T", "Protobuf fallback / override"],
       ["F / Enter", "Format the selected Protobuf bytes field"],

@@ -2,6 +2,7 @@ package katui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
@@ -117,13 +118,13 @@ func (u *ui) dialogReturnFocus() func() {
 	focus := u.app.GetFocus()
 	p := u.activePayloadPane()
 	if p != nil {
-		switch focus {
-		case p.viewer, p.tree:
+		if focus == p.viewer || focus == p.tree {
 			return p.focusViewer
-		case p.nodeView:
+		}
+		if focus == p.nodeView || p.treeBar.HasFocus() {
 			return func() {
-				if p.showingTree() {
-					u.app.SetFocus(p.nodeView)
+				if slices.Contains(p.focusables(), focus) {
+					u.app.SetFocus(focus)
 				} else {
 					p.focusViewer()
 				}
@@ -445,6 +446,8 @@ func (u *ui) help() {
 		k("Shift+arrows") + " Extend selection  " + k("Ctrl+A") + " Select all",
 		k("y") + " Copy and exit Selection",
 		"In the tree, " + k("←/→") + " Collapse or expand nodes",
+		"Expand / collapse " + k("o/O") + " Children  " + k("r/R") + " Selected subtree  " + k("+/-") + " Entire tree",
+		"Use Children for one level or Subtree for all levels. On a leaf, both act on its parent.",
 		k("/") + " Search payload in Fullscreen  " + k("Enter") + " Return to payload  " + k("n") + " Next  " + k("p") + " Previous",
 		k("Alt+L") + " Load full if available  " + k("Enter") + " Confirm  " + k("Esc") + " Cancel",
 		"",
@@ -489,7 +492,11 @@ func (u *ui) palette() {
 	add("Consumer Groups", '2', func() { u.changeWorkspace(1) })
 	add("Messages", '3', func() { u.changeWorkspace(2) })
 	if u.workspace < clustersWorkspace {
-		add("Refresh monitoring", 'r', u.requestRefresh)
+		key := 'r'
+		if u.workspace == 2 && u.inspector != nil && u.inspector.hasTreeActions() {
+			key = 0 // The tree's Expand subtree command uses r in this menu.
+		}
+		add("Refresh monitoring", key, u.requestRefresh)
 	}
 	add("Kafka clusters", '4', u.showClusters)
 	if u.b.client != nil {
@@ -527,6 +534,13 @@ func (d *dialog) addPayloadCommands(list *tview.List, p *payloadPane) {
 	}
 	if p.showingTree() {
 		list.AddItem("Toggle word wrap", "", toggleWrapKey, func() { d.close(); p.shortcut(toggleWrapKey) })
+	}
+	if p.hasTreeActions() {
+		for _, action := range treeActions {
+			scope := strings.ToLower(action.scope)
+			list.AddItem("Expand "+scope, "", action.open, func() { d.close(); p.treeAction(action.open) })
+			list.AddItem("Collapse "+scope, "", action.close, func() { d.close(); p.treeAction(action.close) })
+		}
 	}
 }
 

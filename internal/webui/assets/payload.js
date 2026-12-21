@@ -105,6 +105,12 @@ function drawInspector(record) {
   if (sameOptions && (record === lastInspection.record || (inspection && record && $("follow-records").checked))) {
     return;
   }
+  // Keep the previous frame while decoding, but release its shortcuts when changing format.
+  if (lastInspection?.mode !== mode) {
+    const actions = $("tree-actions");
+    if (actions.contains(document.activeElement)) payloadPane().focus({preventScroll: true});
+    actions.hidden = true;
+  }
   lastInspection = {...options, record};
   inspection?.abort();
   if ((structured && record?.can_download) || (mode === "auto" && autoCandidate(record, options))) {
@@ -129,7 +135,8 @@ function showInspection({record, mode}, content, notice, format) {
   const view = mode === "raw" ? record?.raw || record?.value : record?.value;
   const encoding = {json: "JSON", tree: "JSON", xml: "XML", "xml-tree": "XML", proto: "Protobuf", "proto-tree": "Protobuf"}[format];
   drawRecordMetadata(record, content && encoding ? {encoding} : view);
-  const focused = payloadPane().contains(document.activeElement);
+  const expandable = content?.matches("details");
+  const focused = payloadPane().contains(document.activeElement) || (!expandable && $("tree-actions").contains(document.activeElement));
   $("payload").hidden = structured;
   $("payload").textContent = !structured && view && !record.value_missing ? view.text : "";
   $("payload").classList.toggle("json", !structured && mode !== "raw" && view?.encoding === "json");
@@ -137,6 +144,8 @@ function showInspection({record, mode}, content, notice, format) {
   container.hidden = !structured;
   if (content) container.replaceChildren(content);
   else container.replaceChildren();
+  treeRow = null;
+  $("tree-actions").hidden = !expandable;
   $("toggle-tree-wrap").hidden = !content?.matches("details, .tree-leaf");
   $("field-hint").hidden = !container.querySelector("button.tree-leaf");
   $("field-tree-hint").hidden = mode !== "proto" || !content || !fieldFormats.size;
@@ -547,6 +556,64 @@ function payloadPane() {
   return $("payload").hidden ? $("structured-payload") : $("payload");
 }
 
+// Keep the selected row when focus moves to the toolbar or command palette.
+let treeRow;
+const treeCommands = [];
+
+function selectTreeRow(row) {
+  if (treeRow === row) return;
+  treeRow?.removeAttribute("data-current");
+  treeRow = row;
+  row?.setAttribute("data-current", "");
+}
+
+function setTreeOpen(scope, expand) {
+  if ($("tree-actions").hidden) return;
+  const root = $("structured-payload").firstElementChild;
+  const row = treeRow || root.firstElementChild;
+  const branch = scope === "All" ? root : row.closest("details");
+  const childrenOnly = scope === "Children";
+  branch.open = childrenOnly || expand;
+  for (const child of branch.querySelectorAll(childrenOnly ? ":scope > details" : "details")) {
+    if (child.open !== expand) child.open = expand;
+  }
+  const visible = branch.open ? row : branch.firstElementChild;
+  visible.focus({preventScroll: true});
+  const match = matchedRanges[matchIndex];
+  if (visible.contains(match?.startContainer)) revealPayloadMatch(match);
+  else visible.scrollIntoView({block: "nearest", inline: "nearest"});
+}
+
+function initTreeActions() {
+  const pane = $("structured-payload");
+  const select = event => selectTreeRow(event.target.closest("summary, .tree-leaf"));
+  pane.addEventListener("focusin", select);
+  pane.addEventListener("click", select);
+  for (const [scope, open, close] of [["Children", "o", "O"], ["Subtree", "r", "R"], ["All", "+", "-"]]) {
+    const group = span(scope);
+    for (const key of [open, close]) {
+      const expand = key === open;
+      const label = (expand ? "Expand " : "Collapse ") + scope.toLowerCase();
+      const button = document.createElement("button");
+      button.type = "button";
+      button.title = label;
+      button.setAttribute("aria-label", label);
+      button.setAttribute("aria-keyshortcuts", key === "+" ? "Plus" : key === key.toLowerCase() ? key : "Shift+" + open);
+      button.textContent = expand ? "+" : "−";
+      if (scope !== "All") {
+        const hint = document.createElement("kbd");
+        hint.className = "tui-hint";
+        hint.textContent = key;
+        button.append(" ", hint);
+      }
+      button.onclick = () => setTreeOpen(scope, expand);
+      treeCommands.push(action(key, label, button.onclick));
+      group.append(button);
+    }
+    $("tree-actions").append(group);
+  }
+}
+
 // Each branch is a details element whose first child is its summary. Walk just
 // the path to the next visible node, even when the tree has thousands of rows.
 function moveTreeNode(pane, target, direction) {
@@ -671,6 +738,9 @@ function movePayloadMatch(direction) {
     selection.removeAllRanges();
     selection.addRange(range);
   }
+  const row = range.startContainer.parentElement.closest("summary, .tree-leaf");
+  selectTreeRow(row);
+  if (payloadPane().contains(document.activeElement)) row?.focus({preventScroll: true});
   revealPayloadMatch(range);
   $("payload-search-result").textContent = (matchIndex + 1) + " / " + matchedRanges.length;
 }
@@ -793,6 +863,7 @@ function initCSV() {
 function initPayload() {
   $("download-payload").onclick = flushRecordDraw;
   initCSV();
+  initTreeActions();
   let enabled = true;
   try { enabled = localStorage.getItem("katui-json-colors") !== "off"; } catch {}
   showColors(enabled);
@@ -828,8 +899,8 @@ function initPayload() {
       event.preventDefault();
       const pane = payloadPane();
       if ($("tui-shortcuts").checked && !event.shiftKey && !pane.hidden) {
-        const match = matchedRanges[matchIndex]?.startContainer.parentElement;
-        (match?.closest("summary, .tree-leaf") || pane).focus({preventScroll: true});
+        pane.focus({preventScroll: true});
+        movePayloadMatch(0); // Reopen the path if this match was collapsed.
       } else {
         movePayloadMatch(event.shiftKey ? -1 : 1);
       }

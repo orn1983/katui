@@ -21,7 +21,7 @@ type payloadRenderJob struct {
 
 type payloadPane struct {
 	u                                        *ui
-	root, bar, content                       *tview.Flex
+	root, bar, content, treeBar              *tview.Flex
 	dialog                                   *dialog
 	metadata, navigation, status             *tview.TextView
 	viewer, nodeView                         *payloadText
@@ -93,6 +93,7 @@ func (u *ui) newPayloadPane(full, comparison bool, records []*storedRecord) *pay
 		p.viewer.onSelect, p.nodeView.onSelect = u.stopFollowing, u.stopFollowing
 	}
 	p.tree = p.newTreeView()
+	p.treeBar = p.newTreeBar()
 	p.mode = tview.NewButton("").SetSelectedFunc(p.chooseFormat)
 	p.delimButton = tview.NewButton(buttonLabel("Delimiter", "d")).SetSelectedFunc(p.delimiterDialog)
 	p.headerButton = tview.NewButton(buttonLabel("Header", "Alt+H")).SetSelectedFunc(p.toggleHeader)
@@ -127,7 +128,15 @@ func (p *payloadPane) newTreeView() *payloadTree {
 	tree.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
 		// Deep connector columns can run outside the viewport and stall
 		// tview's drawing loop. Align labels when indentation crowds them out.
-		clipped := width == 0 || p.deepestWidget*3 >= max(1, width-12)
+		clipped := width <= 12
+		if !clipped && p.deepestWidget*3 >= width-12 {
+			// A collapsed deep branch should no longer flatten visible siblings.
+			tree.GetRoot().Walk(func(w, _ *tview.TreeNode) bool {
+				clipped = clipped || w.GetReference().(*payloadNode).widgetDepth*3 >= width-12
+				return !clipped && w.IsExpanded()
+			})
+		}
+		tree.flat = clipped
 		tree.SetGraphics(!clipped).SetAlign(clipped)
 		return x, y, width, height
 	})
@@ -135,8 +144,21 @@ func (p *payloadPane) newTreeView() *payloadTree {
 	tree.SetInputCapture(func(e *tcell.EventKey) *tcell.EventKey {
 		current := tree.GetCurrentNode()
 		if current != nil {
+			// tview's Home/End scroll without moving the current node. Keep
+			// the target for tree actions visible, as in the wrapped view.
+			if !p.u.treeWrap && (e.Key() == tcell.KeyHome || e.Key() == tcell.KeyEnd || shortcutRune(e) == 'G') {
+				n := tree.GetRoot()
+				if e.Key() != tcell.KeyHome {
+					for n.IsExpanded() && len(n.GetChildren()) > 0 {
+						n = n.GetChildren()[len(n.GetChildren())-1]
+					}
+				}
+				tree.selectNode(n.GetReference().(*payloadNode))
+				return nil
+			}
 			if e.Key() == tcell.KeyLeft {
 				if current.IsExpanded() && len(current.GetChildren()) > 0 {
+					tree.cancelExpansion()
 					current.Collapse()
 				} else if n, ok := current.GetReference().(*payloadNode); ok && n.parent != nil {
 					tree.SetCurrentNode(n.parent.widget)
@@ -172,6 +194,7 @@ func (p *payloadPane) newTreeView() *payloadTree {
 			return
 		}
 		if n.IsExpanded() {
+			tree.cancelExpansion()
 			n.Collapse()
 		} else {
 			n.Expand()
@@ -203,7 +226,15 @@ func (p *payloadPane) updateNavigation() {
 		}
 		schemaHint += "\n"
 	}
+	if p.treeBar.HasFocus() {
+		p.navigation.SetText(k("Tab/Shift+Tab") + " Choose tree action   " + k("Enter") + " Apply")
+		return
+	}
 	if p.tree.HasFocus() {
+		if p.tree.expanding != nil {
+			p.navigation.SetText("Expanding tree…   " + k("-") + " Collapse all")
+			return
+		}
 		p.navigation.SetText(schemaHint + colorsHint + "[::b]Tree[-:-:-]  " + k("Arrows/hjkl") + " Navigate   " +
 			k("←/h") + " Collapse or parent   " + k("→/l") + " Expand or child")
 		return
@@ -288,8 +319,15 @@ func (p *payloadPane) sizeViewerFooter(frame *tview.Flex, notice *tview.TextView
 			lastWidth = width
 		}
 		maxFooterRows := height / 2
-		if notice == nil {
-			// Leave room for the split inspector's metadata, format, status and payload.
+		treeBar := notice == nil && p.hasTreeActions()
+		if treeBar {
+			// Keep the toolbar still between mouse-down and click, even if
+			// the new focus changes how many lines the footer needs.
+			room := max(0, height-5) // Format, status, toolbar, tree and preview.
+			metadata := min(3, room, max(1, room-2))
+			frame.ResizeItem(p.metadata, metadata, 0)
+			maxFooterRows = min(maxFooterRows, room-metadata)
+		} else if notice == nil {
 			maxFooterRows = min(maxFooterRows, height-4)
 		}
 		lines := len(tview.WordWrap(p.navigation.GetText(false), width-2))
@@ -299,9 +337,9 @@ func (p *payloadPane) sizeViewerFooter(frame *tview.Flex, notice *tview.TextView
 			rows = lines + 1 // Include the divider.
 		}
 		frame.ResizeItem(p.navigation, rows, 0)
-		if notice == nil {
+		if notice == nil && !treeBar {
 			frame.ResizeItem(p.metadata, min(3, max(0, height-3-rows)), 0)
-		} else {
+		} else if notice != nil {
 			rows := 0
 			if text := notice.GetText(false); text != "" {
 				rows = min(2, len(tview.WordWrap(text, width)))
@@ -379,6 +417,9 @@ func (p *payloadPane) layout() {
 	} else if !p.showingTree() {
 		p.content.AddItem(p.viewer, 0, 1, true)
 	} else {
+		if p.hasTreeActions() {
+			p.content.AddItem(p.treeBar, 1, 0, false)
+		}
 		p.content.AddItem(p.tree, 0, 2, true).AddItem(p.nodeView, 0, 1, false)
 	}
 }
@@ -408,6 +449,13 @@ func (p *payloadPane) focusables() []tview.Primitive {
 			controls = append(controls, p.protoType)
 		}
 		controls = append(controls, p.profileButton)
+	}
+	if p.hasTreeActions() {
+		for i := range p.treeBar.GetItemCount() {
+			if b, ok := p.treeBar.GetItem(i).(*tview.Button); ok {
+				controls = append(controls, b)
+			}
+		}
 	}
 	return controls
 }
@@ -554,6 +602,7 @@ func (p *payloadPane) notice(text string) {
 	}
 }
 func (p *payloadPane) cancelRender() {
+	p.tree.expanding = nil
 	if p.previewTimer != nil {
 		p.previewTimer.Stop()
 		p.previewTimer = nil
@@ -589,7 +638,7 @@ func (p *payloadPane) refresh() {
 func (p *payloadPane) clearRender() {
 	p.cancelRender()
 	p.loadCanceled = false
-	hadTreeFocus := p.tree.HasFocus() || p.nodeView.HasFocus()
+	hadTreeFocus := p.tree.HasFocus() || p.nodeView.HasFocus() || p.treeBar.HasFocus()
 	if p.tree.GetRoot() != nil {
 		// The widget caches visible nodes with references to the decoded payload.
 		p.tree = p.newTreeView()
@@ -906,7 +955,7 @@ func (p *payloadPane) showMetadata(on bool) {
 		p.updatePair()
 		return
 	}
-	hadFocus := p.viewer.HasFocus() || p.tree.HasFocus() || p.nodeView.HasFocus()
+	hadFocus := p.viewer.HasFocus() || p.tree.HasFocus() || p.nodeView.HasFocus() || p.treeBar.HasFocus()
 	p.metadataTab = on
 	if on {
 		var out strings.Builder

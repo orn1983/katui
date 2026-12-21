@@ -15,6 +15,8 @@ type payloadTree struct {
 	*tview.TreeView
 	pane          *payloadPane
 	preview       *tview.TreeNode
+	expanding     *treeExpansion
+	flat          bool
 	nodes         []*payloadNode // expanded tree in logical order
 	rows          []treeRow      // screen rows for drawing and mouse hit testing
 	top, skip     int            // first logical node and lines skipped within it
@@ -59,7 +61,7 @@ func (t *payloadTree) label(n *payloadNode, lines int) *wrappedLabel {
 }
 
 func (t *payloadTree) indent(n *payloadNode) int {
-	if t.pane.deepestWidget*3 >= t.width-12 {
+	if t.flat {
 		return 0
 	}
 	return n.widgetDepth * 3

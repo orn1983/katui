@@ -179,6 +179,7 @@ The demo uses a previously configured Protobuf schema. It sets the **Value filte
 - **Decode.** Press `m` for Auto, Raw, JSON, XML, CSV or Protobuf. XML supports UTF-8 documents without DTDs or custom entities. For CSV, use `d` for delimiters, `o` for columns and Alt+H for the header row.
 - **Auto.** Both clients check each record for a matching Protobuf type header, then JSON or XML, then the configured Protobuf fallback. Protobuf detection needs a loaded schema. The fallback must decode a known field. Other records show as text or Base64.
 - **Colors.** Press comma (`,`) to toggle colors in trees and formatted JSON or Protobuf. The **Toggle color** label appears in multiple colors when enabled and in gray when disabled. The setting is saved across topics and clusters.
+- **Tree controls.** In both clients, expand or collapse **Children** (`o`/`O`) one level, the selected **Subtree** (`r`/`R`) recursively, or **All** (`+`/`-`). On a leaf, Children and Subtree act on its parent. Web shortcuts require TUI shortcuts to be enabled.
 - **Word wrap.** Press Shift+W in a Protobuf, JSON or XML tree to wrap long fields and the selected node’s preview. Use Page Up/Down to read a field taller than the pane. Wrapping leaves copied text unchanged.
 - **Search and copy.** In the inspector, `/` opens fullscreen search. Use `n` and `p` for matches. Use `g` to copy the complete raw text, `.` for the rendered view, or `s` to save the retained value, including binary data. In a tree, use Up/Down or `k`/`j` to select a node.
 

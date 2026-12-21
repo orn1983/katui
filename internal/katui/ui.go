@@ -647,6 +647,9 @@ func (u *ui) keys(ev *tcell.EventKey) *tcell.EventKey {
 		u.quit()
 		return nil
 	}
+	if p := u.activePayloadPane(); p != nil && (p.tree.HasFocus() || p.treeBar.HasFocus()) && p.treeAction(shortcutRune(ev)) {
+		return nil
+	}
 	if key := shortcutRune(ev); key == 'h' || key == 'l' {
 		switch u.app.GetFocus().(type) {
 		case *payloadText, *payloadTree:

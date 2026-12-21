@@ -158,4 +158,9 @@ func TestDeepFullTreeVisibleAfterResize(t *testing.T) {
 	if tree.GetCurrentNode() != root.widget {
 		t.Fatal("could not navigate back to root")
 	}
+	root.widget.CollapseAll().Expand()
+	tree.Draw(screen)
+	if tree.flat {
+		t.Fatal("a collapsed deep branch still hides the remaining tree's indentation")
+	}
 }

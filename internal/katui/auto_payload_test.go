@@ -115,7 +115,16 @@ func TestAutoInspectorTransitions(t *testing.T) {
 	waitKeyboardState(t, u, "Auto did not focus the Protobuf tree", func() bool {
 		return u.inspector.tree.HasFocus() && treeContains(u.inspector.result.tree, "ip")
 	})
-	u.post(func() { u.inspector.setRecord(xml) })
+	// While the palette is open, Follow can replace the tree with text.
+	// Closing it must not restore focus to a button that is no longer visible.
+	u.post(func() {
+		u.followLatest = true
+		u.app.SetFocus(u.inspector.treeBar.GetItem(1))
+		u.palette()
+		xml.id.offset = 1
+		u.buffer(xml)
+	})
+	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
 	waitKeyboardState(t, u, "stale Protobuf tree after switching to XML", func() bool {
 		p := u.inspector
 		return p.viewer.HasFocus() && p.result.tree == nil && strings.Contains(p.result.text, "\n  <child>sample</child>")

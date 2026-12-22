@@ -3,6 +3,7 @@ package webui
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 )
 
 type Inventory struct {
@@ -27,7 +28,9 @@ func (s *server) inventory(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "use the same origin", http.StatusForbidden)
 		return
 	}
+	started := time.Now()
 	out, err := s.backend.Inventory(r.Context(), view)
+	kafkaAuditFor(w).record(r.Context(), started, "inventory", kafkaReadOutcome(err), "view", view, "result_count", len(out.Rows))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return

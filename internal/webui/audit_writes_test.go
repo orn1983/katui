@@ -46,8 +46,25 @@ func TestWriteAuditUsesReviewedTargetsAndKafkaOutcomes(t *testing.T) {
 		if strings.Contains(line, "secret") || strings.Contains(line, tab) || token != "" && strings.Contains(line, token) {
 			t.Fatalf("%s leaked confidential data: %s", path, line)
 		}
-		if !json.Valid(log.Bytes()) {
-			t.Fatalf("expected one event for %s, got %q", path, line)
+		events := decodeAudit(t, line)
+		action := events[len(events)-1]
+		expected := 1
+		if status == 200 && !strings.HasSuffix(path, "/review") {
+			expected = 2
+		}
+		if len(events) != expected || action["msg"] != "katui-web action" {
+			t.Fatalf("unexpected events for %s: %q", path, line)
+		}
+		if expected == 2 {
+			operation := events[0]
+			if operation["msg"] != "katui-web kafka operation" || operation["request_id"] != action["request_id"] || operation["outcome"] != action["outcome"] {
+				t.Fatalf("Kafka and HTTP outcomes are not correlated for %s: %s", path, line)
+			}
+			for _, target := range []string{"topic", "group", "username", "requested_partition", "partition", "offset"} {
+				if operation[target] != action[target] {
+					t.Fatalf("Kafka operation missing %s: %s", target, line)
+				}
+			}
 		}
 		for _, part := range want {
 			if !strings.Contains(line, part) {

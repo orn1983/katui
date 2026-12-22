@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -140,11 +141,26 @@ func TestGroupSummaryDistinguishesPartialTotalsFromMissingSamples(t *testing.T) 
 	}
 }
 
+type auditLines chan string
+
+func (lines auditLines) Write(p []byte) (int, error) {
+	lines <- string(p)
+	return len(p), nil
+}
+
 func TestEventStreamPushesMetadataAndRecords(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	f := &fixture{publish: make(chan Record, 1), stopped: make(chan struct{})}
-	h := httptest.NewServer(auditRequests(auditLog, newServer(ctx, f, 5*time.Millisecond, Features{}).routes()))
+	lines := make(auditLines, 32)
+	log := slog.New(slog.NewJSONHandler(lines, nil))
+	s := newWorkspaceServer(ctx, f, 5*time.Millisecond, Features{},
+		auditScope{auth: "test", clusterName: "test-cluster", bootstrap: "kafka.test:9092"})
+	routes := s.routes()
+	h := httptest.NewServer(auditRequests(log, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.audit.bind(w)
+		routes.ServeHTTP(w, r)
+	})))
 	defer h.Close()
 	const id = "01234567890123456789012345678901"
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, h.URL+"/events?session="+id, nil)
@@ -197,7 +213,7 @@ func TestEventStreamPushesMetadataAndRecords(t *testing.T) {
 		return true
 	})
 	command, err := http.NewRequestWithContext(ctx, http.MethodPut, h.URL+"/reader",
-		strings.NewReader(`{"session":"`+id+`","id":1,"action":"start","options":{"topic":"orders","partitions":[1],"start":"recent","recent":"20","follow":true}}`))
+		strings.NewReader(`{"session":"`+id+`","id":1,"action":"start","options":{"topic":"orders","partitions":[1],"start":"recent","recent":"20","follow":true,"key":"private-filter"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,17 +246,48 @@ func TestEventStreamPushesMetadataAndRecords(t *testing.T) {
 	})
 	f.topicAdded.Store(true)
 	read("monitor", func(s string) bool { return strings.Contains(s, "events") })
-	f.publish <- Record{Offset: "9007199254740993", Value: Preview{Text: "<script>\n", Encoding: "text"}}
+	f.publish <- Record{Offset: "9007199254740993", Value: Preview{Text: "<script>private-payload\n", Encoding: "text"}}
 	read("records", func(s string) bool {
 		var update Update
 		return json.Unmarshal([]byte(s), &update) == nil && len(update.Records) == 1 &&
-			update.ID == 1 && update.Records[0].Offset == "9007199254740993" && update.Records[0].Value.Text == "<script>\n"
+			update.ID == 1 && update.Records[0].Offset == "9007199254740993" && update.Records[0].Value.Text == "<script>private-payload\n"
 	})
 	response.Body.Close()
 	select {
 	case <-f.stopped:
 	case <-ctx.Done():
 		t.Fatal("closing the browser stream did not cancel the tail")
+	}
+	var requestID string
+	var operations []map[string]any
+	for requestID == "" || len(operations) < 3 {
+		select {
+		case line := <-lines:
+			if strings.Contains(line, "private-") || strings.Contains(line, id) {
+				t.Fatalf("unexpected sensitive data in audit: %s", line)
+			}
+			events := decodeAudit(t, line)
+			if len(events) != 1 {
+				t.Fatalf("expected one audit event: %s", line)
+			}
+			event := events[0]
+			switch {
+			case event["route"] == "/reader":
+				requestID, _ = event["request_id"].(string)
+			case event["operation"] == "read_records":
+				operations = append(operations, event)
+			}
+		case <-ctx.Done():
+			t.Fatalf("reader audit: command=%q operations=%+v", requestID, operations)
+		}
+	}
+	for i, want := range []string{"started", "reading", "cancelled"} {
+		got := operations[i]
+		if got["outcome"] != want || got["request_id"] != requestID ||
+			got["cluster_name"] != "test-cluster" || got["topic"] != "orders" ||
+			got["duration_ms"] == nil {
+			t.Fatalf("wrong reader audit (wanted %s): %+v", want, got)
+		}
 	}
 }
 

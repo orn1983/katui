@@ -55,6 +55,17 @@ downloads, reviews, writes and denied attempts. Logs include the verified
 OIDC subject and username when available, the Kafka login or certificate
 fingerprint, cluster, resource, status and outcome. Local mode identifies the
 profile. Anonymous Kafka listeners have no individual Kafka identity.
+Connection events include the selected `cluster_name` and safe bootstrap
+`host:port` values even if the connection fails. `cluster_id` is recorded
+only when the broker reports it.
+
+Separate `katui-web kafka operation` events describe connection results,
+inventory and configuration lookups, reader lifecycles, and confirmed
+produce/admin submissions. Match them to HTTP actions by `request_id`.
+For example, HTTP `submitted` on a reader command means it was queued for
+execution; the Kafka events show whether that reader started reading,
+completed, failed or was cancelled. These events describe logical
+operations, not individual Kafka wire requests.
 
 Restrict access to these logs. They can include topic names, group names,
 ACL principals, partitions and offsets. Request bodies, record contents,

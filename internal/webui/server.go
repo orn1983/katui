@@ -230,15 +230,15 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 
 	var reader runningReader
 	defer reader.stop()
-	start := func(id uint32, options ReadOptions) {
+	start := func(id uint32, options ReadOptions, audit kafkaAudit) {
 		s.mu.Lock()
 		active.readerTopic, active.readerID = options.Topic, id
 		s.mu.Unlock()
-		reader = s.startReader(ctx, id, options)
+		reader = s.startReader(ctx, id, options, audit)
 	}
 	if topic != "" {
 		auditFields(w, "topic", auditText(topic), "partition", partition)
-		start(0, ReadOptions{Topic: topic, Partitions: []int32{int32(partition)}, Start: "recent", Recent: 20, Follow: true})
+		start(0, ReadOptions{Topic: topic, Partitions: []int32{int32(partition)}, Start: "recent", Recent: 20, Follow: true}, kafkaAuditFor(w))
 	}
 
 	var changed, selection <-chan struct{}
@@ -277,7 +277,7 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 			case command.Action == "start":
 				reader.stop()
 				s.clearPayloads(active)
-				start(command.ID, command.Options)
+				start(command.ID, command.Options, command.audit)
 			case command.ID != reader.id:
 				continue
 			case command.Action == "stop":
@@ -292,9 +292,6 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				reader.stop()
 				continue
-			}
-			if update.State == "ERROR" {
-				s.audit.logger(auditLog).Warn("katui-web reader failed", "topic", auditText(active.readerTopic))
 			}
 			s.retain(active, update.ID, update.Records)
 			if !send("records", update) {

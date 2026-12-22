@@ -166,7 +166,7 @@ func hostedConnector(allowed, plaintext []string) (webui.Connector, error) {
 		}
 		return &webui.KafkaSession{
 			Principal: principal,
-			Backend:   &webBroker{broker: b}, Cluster: cmp.Or(md.Cluster, o.cluster), Close: b.close,
+			Backend:   &webBroker{broker: b}, Cluster: cmp.Or(md.Cluster, o.cluster), ClusterID: md.Cluster, Close: b.close,
 		}, nil
 	}, nil
 }

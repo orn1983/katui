@@ -44,6 +44,7 @@ type KafkaSession struct {
 	Backend
 	Principal string // Authenticated SASL user, client certificate fingerprint or anonymous.
 	Cluster   string // Broker-reported cluster ID or normalized bootstrap addresses.
+	ClusterID string // Set only when the broker returns an ID.
 	Close     func()
 }
 
@@ -326,7 +327,7 @@ func (s *browserSession) bindAudit(w http.ResponseWriter, path string) {
 	if active := s.active; active != nil {
 		scope = active.audit
 		if path == "/connect" || path == "/disconnect" || strings.HasPrefix(path, "/workspace/") {
-			scope.cluster, scope.principal = "", ""
+			scope = s.identity.audit
 		}
 	}
 	s.mu.Unlock()
@@ -443,6 +444,13 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 		return
 	}
 	cfg.Name = strings.TrimSpace(cfg.Name)
+	scope := s.identity.audit
+	if scope.auth == "" {
+		scope.auth = "unauthenticated"
+	}
+	scope.clusterName = auditClusterName(cfg.Name)
+	scope.bootstrap = strings.Join(auditBootstrapBrokers(cfg.Brokers), ",")
+	scope.bind(w)
 	auditFields(w, "plaintext", cfg.Plaintext, "switch", cfg.Replace != "")
 	if cfg.Plaintext && !a.features.AllowPlaintext {
 		http.Error(w, "Plaintext connections are disabled.", http.StatusForbidden)
@@ -471,8 +479,20 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 	defer done()
 	var client *KafkaSession
 	var err error
+	started := time.Now()
 	if r.Context().Err() == nil {
 		client, err = a.connect(r.Context(), cfg.Connection)
+		if client != nil && err == nil {
+			scope.cluster, scope.clusterID, scope.principal = client.Cluster, client.ClusterID, client.Principal
+			if a.kafkaOnly {
+				scope.auth, scope.actor = "kafka", client.Principal
+			}
+			scope.bind(w)
+		}
+		if r.Context().Err() != nil {
+			err = r.Context().Err()
+		}
+		kafkaAuditFor(w).record(r.Context(), started, "connect", kafkaReadOutcome(err))
 	}
 	s.mu.Lock()
 	s.pending = nil
@@ -504,12 +524,6 @@ func (a *hostedApp) open(w http.ResponseWriter, r *http.Request, s *browserSessi
 	if cfg.Plaintext && (a.login == nil || !features.AllowPlaintextWrites) {
 		features.Admin, features.Produce = false, false
 	}
-	scope := s.identity.audit
-	scope.cluster, scope.principal = client.Cluster, client.Principal
-	if a.kafkaOnly {
-		scope.auth, scope.actor = "kafka", client.Principal
-	}
-	scope.bind(w)
 	auditFields(w, "admin", features.Admin, "produce", features.Produce)
 	server := newWorkspaceServer(ctx, client.Backend, sampling.Interval, features, scope)
 	server.profileName = cfg.Name

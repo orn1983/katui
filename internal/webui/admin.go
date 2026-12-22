@@ -170,12 +170,18 @@ func (s *server) adminFields(view string) http.HandlerFunc {
 			http.Error(w, "invalid target", http.StatusBadRequest)
 			return
 		}
+		resource := "topic"
 		if view == "offsets" {
-			auditFields(w, "group", auditText(target))
-		} else {
-			auditFields(w, "topic", auditText(target))
+			resource = "group"
 		}
+		auditFields(w, resource, auditText(target))
+		started := time.Now()
 		fields, err := s.backend.AdminFields(r.Context(), view, target)
+		outcome := kafkaReadOutcome(err)
+		if err == nil && fields.TopicInfo != nil && fields.SettingsError != "" {
+			outcome = "partial"
+		}
+		kafkaAuditFor(w).record(r.Context(), started, "admin_fields", outcome, "view", view, resource, auditText(target))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -250,7 +256,8 @@ func (s *server) applyAdmin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "review has expired or was already used; review the change again", http.StatusConflict)
 		return
 	}
-	auditFields(w, active.admin.audit...)
+	fields := active.admin.audit
+	auditFields(w, fields...)
 	review := active.admin.review
 	if req.Confirm != review.Confirm || (review.Password && req.Password == "") {
 		s.mu.Unlock()
@@ -259,18 +266,21 @@ func (s *server) applyAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	active.admin = nil
 	s.mu.Unlock()
+	started := time.Now()
 	result := review.Apply(r.Context(), req.Password)
+	outcome := "not_accepted"
 	if result.Accepted {
-		auditOutcome(w, "accepted")
+		outcome = "accepted"
 		// Pick up catalog changes on the next tick instead of waiting up to 30s.
 		s.mu.Lock()
 		s.refresh = true
 		s.mu.Unlock()
 	} else if result.Uncertain {
-		auditOutcome(w, "uncertain")
-	} else {
-		auditOutcome(w, "not_accepted")
+		outcome = "uncertain"
 	}
+	auditOutcome(w, outcome)
+	// The reviewed fields already contain an allowlisted operation and target.
+	kafkaAuditFor(w).record(r.Context(), started, "admin_apply", outcome, kafkaTargetFields(fields)...)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(result)
 }

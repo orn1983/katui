@@ -64,6 +64,7 @@ func (o *ReadOptions) validate() error {
 }
 
 type readerCommand struct {
+	audit   kafkaAudit
 	Session string      `json:"session"`
 	Action  string      `json:"action"`
 	ID      uint32      `json:"id"`
@@ -82,6 +83,7 @@ func (s *server) readCommand(w http.ResponseWriter, r *http.Request) {
 	switch command.Action {
 	case "start":
 		auditFields(w, "operation", command.Action)
+		command.audit = kafkaAuditFor(w)
 		opts := &command.Options
 		if err := opts.validate(); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -146,14 +148,28 @@ type runningReader struct {
 	updates <-chan Update
 }
 
-func (s *server) startReader(parent context.Context, id uint32, options ReadOptions) runningReader {
+func (s *server) startReader(parent context.Context, id uint32, options ReadOptions, audit kafkaAudit) runningReader {
 	ctx, cancel := context.WithCancel(parent)
 	updates := make(chan Update)
 	pause := make(chan bool, 1)
 	go func() {
 		defer cancel()
 		defer close(updates)
+		started := time.Now()
+		fields := []any{"topic", auditText(options.Topic), "partitions", options.Partitions, "start", options.Start, "follow", options.Follow, "limit", options.Limit}
+		audit.record(ctx, started, "read_records", "started", fields...)
+		var last Update
+		var reading, reconnecting bool
 		emit := func(update Update) bool {
+			last.State, last.Scanned, last.Matched = update.State, update.Scanned, update.Matched
+			switch {
+			case update.State == "READING" && !reading:
+				reading = true
+				audit.record(ctx, started, "read_records", "reading", fields...)
+			case update.State == "RECONNECTING" && !reconnecting:
+				reconnecting = true
+				audit.record(ctx, started, "read_records", "reconnecting", fields...)
+			}
 			update.ID = id
 			select {
 			case updates <- update:
@@ -162,7 +178,20 @@ func (s *server) startReader(parent context.Context, id uint32, options ReadOpti
 				return false
 			}
 		}
-		if err := s.backend.Read(ctx, options, pause, emit); err != nil && ctx.Err() == nil {
+		err := s.backend.Read(ctx, options, pause, emit)
+		outcome := kafkaReadOutcome(err)
+		switch {
+		case last.State == "ERROR":
+			outcome = "failed"
+		case last.State == "COMPLETE":
+			outcome = "completed"
+		case ctx.Err() != nil && err == nil:
+			outcome = kafkaReadOutcome(ctx.Err())
+		case err == nil:
+			outcome = "completed"
+		}
+		audit.record(ctx, started, "read_records", outcome, append(fields, "scanned", last.Scanned, "matched", last.Matched)...)
+		if err != nil && ctx.Err() == nil {
 			emit(Update{State: "ERROR", Info: err.Error()})
 		}
 	}()

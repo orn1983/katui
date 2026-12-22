@@ -1,11 +1,19 @@
 package webui
 
 import (
+	"context"
+	"crypto/rand"
+	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var auditLog = slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -13,6 +21,8 @@ var auditLog = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 // Audit identities are independent of cookies, device keys and workspace URLs.
 type auditScope struct {
 	auth, actor, subject, cluster, principal string
+	clusterID, clusterName                   string
+	bootstrap                                string
 }
 
 func (scope auditScope) bind(w http.ResponseWriter) {
@@ -31,6 +41,15 @@ func (scope auditScope) logger(log *slog.Logger) *slog.Logger {
 	}
 	if scope.cluster != "" {
 		log = log.With("cluster", auditText(scope.cluster))
+	}
+	if scope.clusterID != "" {
+		log = log.With("cluster_id", auditText(scope.clusterID))
+	}
+	if scope.clusterName != "" {
+		log = log.With("cluster_name", scope.clusterName)
+	}
+	if scope.bootstrap != "" {
+		log = log.With("bootstrap_brokers", strings.Split(scope.bootstrap, ","))
 	}
 	if scope.principal != "" {
 		log = log.With("kafka_principal", auditText(scope.principal))
@@ -70,11 +89,12 @@ func auditRoute(path string) string {
 
 type auditResponse struct {
 	http.ResponseWriter
-	logger  *slog.Logger
-	scope   auditScope
-	status  int
-	outcome string
-	fields  []any
+	logger    *slog.Logger
+	requestID string
+	scope     auditScope
+	status    int
+	outcome   string
+	fields    []any
 }
 
 // ResponseController must still reach the real stream's Flush and deadlines.
@@ -109,7 +129,7 @@ func auditOutcome(w http.ResponseWriter, outcome string) {
 func auditRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		a := &auditResponse{ResponseWriter: w, logger: logger, scope: auditScope{auth: "unauthenticated"}}
+		a := &auditResponse{ResponseWriter: w, logger: logger, requestID: rand.Text(), scope: auditScope{auth: "unauthenticated"}}
 		finished := false
 		defer func() {
 			route := auditRoute(r.URL.Path)
@@ -145,7 +165,7 @@ func auditRequests(logger *slog.Logger, next http.Handler) http.Handler {
 			default:
 				a.outcome = "ok"
 			}
-			log := a.scope.logger(logger).With("route", route, "method", method, "status", a.status,
+			log := a.scope.logger(logger).With("request_id", a.requestID, "route", route, "method", method, "status", a.status,
 				"outcome", a.outcome, "duration_ms", time.Since(start).Milliseconds())
 			level := slog.LevelInfo
 			switch a.outcome {
@@ -162,6 +182,104 @@ func auditRequests(logger *slog.Logger, next http.Handler) http.Handler {
 		}
 		finished = true
 	})
+}
+
+// A Kafka event describes a logical operation, not the HTTP response or an
+// individual protocol packet. Snapshot the logger before passing it to a reader.
+type kafkaAudit struct {
+	logger    *slog.Logger
+	requestID string
+}
+
+func kafkaAuditFor(w http.ResponseWriter) kafkaAudit {
+	if a, ok := w.(*auditResponse); ok {
+		return kafkaAudit{a.scope.logger(a.logger), a.requestID}
+	}
+	return kafkaAudit{}
+}
+
+func (a kafkaAudit) record(ctx context.Context, start time.Time, operation, outcome string, fields ...any) {
+	if a.logger == nil {
+		return
+	}
+	level := slog.LevelInfo
+	switch outcome {
+	case "failed", "partial", "timed_out", "not_accepted", "not_acknowledged", "reconnecting":
+		level = slog.LevelWarn
+	case "uncertain":
+		level = slog.LevelError
+	}
+	a.logger.With("request_id", a.requestID, "operation", operation, "outcome", outcome,
+		"duration_ms", time.Since(start).Milliseconds()).Log(ctx, level, "katui-web kafka operation", fields...)
+}
+
+// Reviewed fields are immutable and may also be used by the HTTP audit.
+func kafkaTargetFields(review []any) []any {
+	fields := append([]any(nil), review...)
+	for i := 0; i < len(fields); i += 2 {
+		if fields[i] == "operation" {
+			fields[i] = "reviewed_action"
+		}
+	}
+	return fields
+}
+
+func kafkaReadOutcome(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timed_out"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	default:
+		return "failed"
+	}
+}
+
+var auditDNSHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
+
+// Log only plausible host:port values, never a URL, userinfo or arbitrary text.
+// Omitted ports use Kafka's default, matching the hosted connector.
+func auditBootstrapBrokers(raw string) []string {
+	var brokers []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if len(brokers) == 32 {
+			break
+		}
+		address := strings.ToLower(strings.TrimSpace(part))
+		if address == "" || len(address) > 260 {
+			continue
+		}
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			ip, ipErr := netip.ParseAddr(strings.Trim(address, "[]"))
+			if ipErr == nil && ip.Is6() {
+				host, port = ip.String(), "9092"
+			} else if !strings.Contains(address, ":") {
+				host, port = address, "9092"
+			} else {
+				continue
+			}
+		}
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 || strconv.FormatUint(n, 10) != port {
+			continue
+		}
+		ip, err := netip.ParseAddr(host)
+		if (err != nil && !auditDNSHost.MatchString(host)) || (err == nil && (ip.Zone() != "" || ip.IsUnspecified())) {
+			continue
+		}
+		brokers = append(brokers, net.JoinHostPort(host, port))
+	}
+	return brokers
+}
+
+func auditClusterName(name string) string {
+	if len(name) > 128 || strings.ContainsAny(name, "@:/\\?#=&%") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return ""
+	}
+	return name
 }
 
 func (s *server) monitorChanges(previous, current catalog) {

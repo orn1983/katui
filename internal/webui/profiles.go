@@ -16,6 +16,7 @@ import (
 // or config path. Connect optionally defers initialization until selection.
 type Cluster struct {
 	Name    string
+	Brokers []string
 	Backend Backend
 	Connect func() error
 }
@@ -42,7 +43,8 @@ func clusterRoutes(ctx context.Context, features Features, clusters []Cluster) h
 		mux.Handle("/", pickerRoutes(links))
 	}
 	for i, cluster := range clusters {
-		scope := auditScope{auth: "profile", cluster: cluster.Name}
+		scope := auditScope{auth: "profile", cluster: cluster.Name, clusterName: auditClusterName(cluster.Name),
+			bootstrap: strings.Join(auditBootstrapBrokers(strings.Join(cluster.Brokers, ",")), ",")}
 		// An unnamed profile can fall back to an operator-entered broker list.
 		// Never repeat accidental URL userinfo in the audit trail.
 		if strings.Contains(cluster.Name, "@") {

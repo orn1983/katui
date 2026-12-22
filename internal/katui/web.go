@@ -283,7 +283,7 @@ func RunWeb(ctx context.Context, args []string) int {
 		if name == "" {
 			name = b.cluster
 		}
-		connection := webui.Cluster{Name: name, Backend: &webBroker{broker: b, store: store}}
+		connection := webui.Cluster{Name: name, Brokers: b.brokers, Backend: &webBroker{broker: b, store: store}}
 		if automatic {
 			connection.Connect = b.open
 		} else if err := b.open(); err != nil {

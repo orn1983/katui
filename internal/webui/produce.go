@@ -112,17 +112,21 @@ func (s *server) sendProduce(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auditFields(w, pending.audit...)
+	started := time.Now()
 	result := pending.send(r.Context())
+	outcome := "not_acknowledged"
+	fields := kafkaTargetFields(pending.audit)
 	if result.Acknowledged {
-		auditOutcome(w, "acknowledged")
+		outcome = "acknowledged"
 		if result.Delivered != nil {
 			auditFields(w, "partition", result.Delivered.ID, "offset", result.Offset)
+			fields = append(fields, "partition", result.Delivered.ID, "offset", result.Offset)
 		}
 	} else if result.Uncertain {
-		auditOutcome(w, "uncertain")
-	} else {
-		auditOutcome(w, "not_acknowledged")
+		outcome = "uncertain"
 	}
+	auditOutcome(w, outcome)
+	kafkaAuditFor(w).record(r.Context(), started, "produce", outcome, fields...)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(result)
 }

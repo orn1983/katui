@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -24,7 +25,7 @@ func TestHostedAudit(t *testing.T) {
 			if !c.Plaintext {
 				return nil, errors.New("private-broker-error")
 			}
-			return &KafkaSession{Backend: &fixture{}, Cluster: "cluster-1", Principal: "anonymous", Close: func() {}}, nil
+			return &KafkaSession{Backend: &fixture{}, Cluster: "cluster-1", ClusterID: "cluster-1", Principal: "anonymous", Close: func() {}}, nil
 		})
 	var logs bytes.Buffer
 	h := auditRequests(slog.New(slog.NewJSONHandler(&logs, nil)), app.routes())
@@ -36,12 +37,21 @@ func TestHostedAudit(t *testing.T) {
 		r.Header.Set("Authorization", "private-bearer")
 		r.Header.Set("X-Forwarded-User", "private-forged")
 		w := checkResponse(t, h, r, status)
-		var event map[string]any
-		if err := json.Unmarshal(logs.Bytes(), &event); err != nil || event["status"] != float64(status) || event["duration_ms"] == nil {
-			t.Fatalf("expected one audit record for HTTP %d, got %q", status, logs.String())
+		events := decodeAudit(t, logs.String())
+		event := events[len(events)-1]
+		if event["msg"] != "katui-web action" || event["status"] != float64(status) || event["duration_ms"] == nil || event["request_id"] == "" {
+			t.Fatalf("missing HTTP audit record for %d: %q", status, logs.String())
+		}
+		if r.URL.Path == "/connect" && (status == 200 || status == 502) {
+			if len(events) != 2 || events[0]["msg"] != "katui-web kafka operation" ||
+				events[0]["operation"] != "connect" || events[0]["request_id"] != event["request_id"] ||
+				events[0]["cluster_name"] != event["cluster_name"] || events[0]["cluster_id"] != event["cluster_id"] ||
+				!reflect.DeepEqual(events[0]["bootstrap_brokers"], event["bootstrap_brokers"]) {
+				t.Fatalf("wrong Kafka connect audit: %q", logs.String())
+			}
 		}
 		for key, value := range want {
-			if event[key] != value {
+			if !reflect.DeepEqual(event[key], value) {
 				t.Fatalf("expected %s=%v, got %s", key, value, logs.String())
 			}
 		}
@@ -84,21 +94,21 @@ func TestHostedAudit(t *testing.T) {
 	}
 	b.token = s.token
 	forbidden = append(forbidden, s.token, b.cookie.Value, s.identity.User)
-	w := request(b.request("POST", "/connect", `{"name":"private-alias","plaintext":true}`), 200,
-		map[string]any{"auth": "oidc", "actor": "alice@example.org", "cluster": "cluster-1", "kafka_principal": "anonymous", "admin": false})
+	w := request(b.request("POST", "/connect", `{"name":"dev","brokers":"DEV-01.example.org:9092","plaintext":true}`), 200,
+		map[string]any{"auth": "oidc", "actor": "alice@example.org", "cluster": "cluster-1", "cluster_id": "cluster-1", "cluster_name": "dev", "bootstrap_brokers": []any{"dev-01.example.org:9092"}, "kafka_principal": "anonymous", "admin": false})
 	var ws workspace
 	if err := json.Unmarshal(w.Body.Bytes(), &ws); err != nil || ws.URL == "" {
 		t.Fatal("missing workspace")
 	}
 	forbidden = append(forbidden, ws.SchemaScope, ws.URL)
 	request(b.request("GET", ws.URL+"admin/fields/topic-info?target=orders&ignored=private-value", ""), 200,
-		map[string]any{"subject": "subject1", "actor": "alice@example.org", "cluster": "cluster-1", "topic": "orders", "route": "/admin/fields/topic-info"})
+		map[string]any{"subject": "subject1", "actor": "alice@example.org", "cluster": "cluster-1", "cluster_name": "dev", "topic": "orders", "route": "/admin/fields/topic-info"})
 	request(b.request("POST", ws.URL+"admin/apply", `{"password":"private-scram"}`), 404,
 		map[string]any{"actor": "alice@example.org", "outcome": "denied", "cluster": "cluster-1"})
 	request(b.request("GET", "/workspace/private-stale/events", ""), 401,
 		map[string]any{"actor": "alice@example.org", "cluster": nil, "kafka_principal": nil})
-	request(b.request("POST", "/connect", fmt.Sprintf(`{"name":"private-alias","username":"private-user","password":"private-password","cert":"private-pem","key":"private-key","replace":%q}`, ws.URL)), 502,
-		map[string]any{"actor": "alice@example.org", "cluster": nil, "previous_cluster": "cluster-1", "outcome": "failed"})
+	request(b.request("POST", "/connect", fmt.Sprintf(`{"name":"other-dev","brokers":"DEV-02.example.org, kafka://private-user:private-password@broker:9092","username":"private-user","password":"private-password","cert":"private-pem","key":"private-key","replace":%q}`, ws.URL)), 502,
+		map[string]any{"actor": "alice@example.org", "cluster": nil, "previous_cluster": "cluster-1", "cluster_name": "other-dev", "bootstrap_brokers": []any{"dev-02.example.org:9092"}, "outcome": "failed"})
 	request(b.request("POST", "/logout", "{}"), 204, map[string]any{"actor": "alice@example.org", "cluster": "cluster-1"})
 	request(b.request("GET", ws.URL+"inventory/acls", ""), 401, map[string]any{"actor": nil, "subject": nil})
 }
@@ -143,17 +153,38 @@ func TestKafkaOnlyAuditUsesVerifiedPrincipal(t *testing.T) {
 	b.cookie = form.Result().Cookies()[0]
 	b.token = b.cookie.Value
 	logs.Reset()
-	checkResponse(t, h, b.request("POST", "/connect", `{"name":"private-alias","username":"unverified"}`), 502)
+	checkResponse(t, h, b.request("POST", "/connect", `{"name":"https://private-user:private-pw@host","username":"unverified"}`), 502)
 	if strings.Contains(logs.String(), "actor") || strings.Contains(logs.String(), "unverified") || strings.Contains(logs.String(), "private-") {
 		t.Fatalf("attributed an unverified identity: %s", logs.String())
 	}
 	logs.Reset()
-	w := checkResponse(t, h, b.request("POST", "/connect", `{"name":"private-alias","password":"private-password"}`), 200)
+	w := checkResponse(t, h, b.request("POST", "/connect", `{"name":"dev","password":"private-password"}`), 200)
 	b.cookie = w.Result().Cookies()[0]
 	ws := app.lookup(b.request("GET", "/", "")).active
 	checkResponse(t, h, b.request("GET", ws.URL+"inventory/clusters", ""), 200)
-	if strings.Count(logs.String(), `"actor":"verified-user"`) != 2 ||
+	if strings.Count(logs.String(), `"actor":"verified-user"`) != 4 ||
 		strings.Contains(logs.String(), "private-") || strings.Contains(logs.String(), b.cookie.Value) {
 		t.Fatalf("missing or unsafe Kafka identity: %s", logs.String())
+	}
+}
+
+func decodeAudit(t *testing.T, log string) []map[string]any {
+	t.Helper()
+	var events []map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(log), "\n") {
+		var event map[string]any
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("invalid audit JSON: %v: %s", err, line)
+		}
+		events = append(events, event)
+	}
+	return events
+}
+
+func TestAuditBootstrapBrokers(t *testing.T) {
+	got := auditBootstrapBrokers("Dev.Example:9094, dev-2, [2001:db8::1]:9093, 2001:db8::2, invalid:0, user:secret@dev:9092, https://dev:9092, bad:0092")
+	want := []string{"dev.example:9094", "dev-2:9092", "[2001:db8::1]:9093", "[2001:db8::2]:9092"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }

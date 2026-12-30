@@ -28,7 +28,11 @@ async function startPicker() {
     event.preventDefault();
     moveRow(rows, rowMovement[event.key]);
   };
-  rows[0].focus();
+  focusRow(rows.find(row => row.hasAttribute("data-last-used")) || rows[0], rows);
 }
 
+// Back can restore the old picker without fetching the updated preference.
+window.addEventListener("pageshow", event => {
+  if (event.persisted) location.reload();
+});
 startPicker();

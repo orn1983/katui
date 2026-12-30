@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/orn1983/katui/internal/topicconfig"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kmsg"
@@ -50,13 +51,8 @@ func (s setting) displayValues(key string) (display, raw string) {
 	if !s.available {
 		return "unavailable", "?"
 	}
-	if duration := humanConfigDuration(key, s.value); duration != "" {
-		return duration, s.value
-	}
-	if strings.HasSuffix(key, ".bytes") {
-		if n, err := strconv.ParseInt(s.value, 10, 64); err == nil && n >= 0 {
-			return binarySize(&n), s.value
-		}
+	if label := topicconfig.Human(key, s.value); label != "" {
+		return label, s.value
 	}
 	return s.value, s.value
 }
@@ -462,7 +458,7 @@ func (b *broker) prepareAdmin(ctx context.Context, in adminInput) (adminPlan, er
 			preview.WriteString("Settings use broker defaults.\n")
 		}
 		for _, key := range sortedKeys(p.settings) {
-			fmt.Fprintf(&preview, "%s = %s\n", key, describeConfigValue(key, *p.settings[key]))
+			fmt.Fprintf(&preview, "%s = %s\n", key, topicconfig.Describe(key, *p.settings[key]))
 		}
 	case opConfig, opDeleteTopic:
 		identity, err := b.identity(ctx, p.target)
@@ -485,20 +481,30 @@ func (b *broker) prepareAdmin(ctx context.Context, in adminInput) (adminPlan, er
 		if err != nil {
 			return p, err
 		}
+		p.settings = maps.Clone(in.settings)
 		for _, key := range sortedKeys(p.settings) {
 			old := current[key]
 			if err := modifiable(key, old); err != nil {
 				return p, err
 			}
+			// A different spelling of the same duration or size must not pin
+			// an inherited value. A nil request explicitly removes an override.
+			if value := p.settings[key]; value != nil && *value == old.value {
+				delete(p.settings, key)
+				continue
+			}
 			p.oldSettings[key] = old
 			target := "inherit broker default"
 			if p.settings[key] != nil {
-				target = describeConfigValue(key, *p.settings[key])
+				target = topicconfig.Describe(key, *p.settings[key])
 			}
-			fmt.Fprintf(&preview, "%s\n  %s (%s) → %s\n", key, describeConfigValue(key, old.value), old.source, target)
+			fmt.Fprintf(&preview, "%s\n  %s (%s) → %s\n", key, topicconfig.Describe(key, old.value), old.source, target)
 			if strings.HasPrefix(key, "retention.") || key == "cleanup.policy" {
 				preview.WriteString("  This change can remove retained records.\n")
 			}
+		}
+		if len(p.settings) == 0 {
+			return p, errors.New("no topic setting changes to review")
 		}
 		if err = b.configure(ctx, brokerID, p, true); err != nil {
 			return p, err

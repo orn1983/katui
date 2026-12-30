@@ -245,6 +245,8 @@ func TestHostedWriteAccess(t *testing.T) {
 				} else if plain {
 					inventory = 403
 				}
+				checkResponse(t, h, b.request("GET", ws.URL+"admin/fields/catalog", ""), fields)
+				checkResponse(t, h, b.request("POST", ws.URL+"admin/fields/preview", `{"name":"retention.ms","value":"1d"}`), fields)
 				for _, view := range []string{"settings", "offsets"} {
 					checkResponse(t, h, b.request("GET", ws.URL+"admin/fields/"+view+"?target=orders", ""), fields)
 				}

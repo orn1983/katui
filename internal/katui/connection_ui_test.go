@@ -28,6 +28,11 @@ func startClusterUIWithScreen(t *testing.T, profiles map[string]connectionProfil
 	if err := saveConnectionProfiles(profiles); err != nil {
 		t.Fatal(err)
 	}
+	return startConfiguredClusterUI(t, screen, args...)
+}
+
+func startConfiguredClusterUI(t *testing.T, screen tcell.Screen, args ...string) (*ui, <-chan struct{}) {
+	t.Helper()
 	opts, err := arguments(append([]string{"--no-cache"}, args...), io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -200,6 +205,53 @@ func TestStartupOpensSoleSavedCluster(t *testing.T) {
 		list, ok := u.app.GetFocus().(*tview.List)
 		return u.workspace == clustersWorkspace && ok && list.GetItemCount() == 1
 	})
+}
+
+func TestLastClusterPicker(t *testing.T) {
+	cluster := kfake.MustCluster(kfake.NumBrokers(1))
+	t.Cleanup(cluster.Close)
+	address := cluster.ListenAddrs()[0]
+	u, _, _ := startClusterUI(t, map[string]connectionProfile{
+		"Alpha": {Brokers: []string{"127.0.0.1:1"}},
+		"Zeta":  {Brokers: []string{address}},
+	}, "--cluster", "Zeta")
+	waitKeyboardState(t, u, "successful connection was not remembered", func() bool {
+		return !u.metadataAt.IsZero() && lastCluster().Last() == "Zeta"
+	})
+	original, err := os.ReadFile(connectionProfilesPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A new process should preselect the saved choice without dialing.
+	screen := tcell.NewSimulationScreen("UTF-8")
+	picker, done := startConfiguredClusterUI(t, screen)
+	waitKeyboardState(t, picker, "last successful profile was not selected", func() bool {
+		list, ok := picker.app.GetFocus().(*tview.List)
+		return ok && picker.b.client == nil && list.GetCurrentItem() == 1
+	})
+	clusterKey(t, screen, tcell.KeyEnter, 0, 0)
+	waitClusterSelection(t, picker, done, "Zeta", address)
+
+	broken, _ := startConfiguredClusterUI(t, tcell.NewSimulationScreen("UTF-8"), "--cluster", "Alpha", "--timeout", "0.25")
+	waitKeyboardState(t, broken, "explicit connection was not attempted", func() bool {
+		return broken.b.profileName == "Alpha" && broken.errors["metadata"] != ""
+	})
+	if lastCluster().Last() != "Zeta" {
+		t.Fatal("a failed connection replaced the default")
+	}
+	lastCluster().Remember("Removed")
+	u.profileConnected()
+	if lastCluster().Last() != "Removed" {
+		t.Fatal("background polling reclaimed a newer choice")
+	}
+	fallback, _ := startConfiguredClusterUI(t, tcell.NewSimulationScreen("UTF-8"))
+	waitKeyboardState(t, fallback, "missing preference should fall back to the first profile", func() bool {
+		list, ok := fallback.app.GetFocus().(*tview.List)
+		return ok && list.GetCurrentItem() == 0
+	})
+	if after, err := os.ReadFile(connectionProfilesPath()); err != nil || string(original) != string(after) {
+		t.Fatal("remembering the last cluster modified the profile catalog")
+	}
 }
 
 func TestSavedClusterQuickConnect(t *testing.T) {

@@ -58,8 +58,9 @@ function openAdmin(actions, target = "", row = null, initial = actions[0]) {
   }
   adminContext = {target, row};
   const action = $("admin-action");
-  $("admin-title").textContent = canAdmin ? "Kafka administration" : "Topic info";
-  action.parentElement.hidden = !canAdmin;
+  const create = initial === "topic-create";
+  $("admin-title").textContent = create ? adminNames[initial] : canAdmin ? "Kafka administration" : "Topic info";
+  action.parentElement.hidden = !canAdmin || create;
   action.replaceChildren(...actions.map(key => new Option(adminNames[key], key)));
   if (actions.length > 1) action.dataset.alt = "o";
   else delete action.dataset.alt;
@@ -98,22 +99,118 @@ function appendField(container, alt, label, initial = "", choices, options = {})
   return input;
 }
 
-function chooseSettings(container, choices) {
-  const controls = document.createElement("div");
-  controls.className = "setting-controls";
-  const catalog = choices ? new Map(choices.map(row => [row.name, row])) : null;
+function bindSettingPreview(name, value, output, signal) {
+  let timer, pending;
+  function cancel() {
+    clearTimeout(timer);
+    pending?.abort();
+    output.textContent = "";
+  }
+  signal.addEventListener("abort", cancel);
+  value.oninput = () => {
+    cancel();
+    if (signal.aborted || !canAdmin || value.disabled || !value.value.trim()) return;
+    timer = setTimeout(async () => {
+      const request = new AbortController();
+      pending = request;
+      try {
+        const response = await fetch("./admin/fields/preview", {
+          method: "POST", headers: {"Content-Type": "application/json"}, signal: request.signal,
+          body: JSON.stringify({name, value: value.value}),
+        });
+        const display = response.ok ? (await response.json()).display : (await response.text()).trim();
+        if (request.signal.aborted) return;
+        output.classList.toggle("critical", !response.ok);
+        output.textContent = display;
+      } catch {
+        if (request.signal.aborted) return;
+        output.classList.add("critical");
+        output.textContent = "Preview unavailable. Review will check the value.";
+      }
+    }, 250);
+  };
+  return () => {
+    cancel();
+    signal.removeEventListener("abort", cancel);
+  };
+}
+
+function settingPicker(choices, create, add) {
+  const filter = $("setting-filter");
+  filter.previousElementSibling.textContent = create ? "Add a setting (optional)" : "Choose a setting to edit";
+  filter.dataset.alt = create ? "o" : "b";
+  filter.placeholder = create ? "Search " + choices.length + " settings or enter a custom key" :
+    "Search names, descriptions or examples";
+  if (create && !choices.length) filter.placeholder = "Enter a custom key";
+  const results = $("setting-choices");
+  const status = $("setting-status");
+  bindChoiceList(results, "button");
+  results.addEventListener("focusin", event => {
+    const previous = results.querySelector("[data-alt]");
+    if (previous === event.target) return;
+    if (previous) delete previous.dataset.alt;
+    event.target.dataset.alt = "s";
+    updateDialogHints($("admin-dialog"));
+  });
+  function showMatches() {
+    const key = filter.value.trim();
+    const term = key.toLowerCase();
+    const matches = choices.filter(s => [s.name, s.help, ...(s.examples || [])].join(" ").toLowerCase().includes(term));
+    // Prefer an exact name over suffix matches like delete.retention.ms.
+    const rank = s => s.name.toLowerCase() === term ? 0 : s.name.toLowerCase().startsWith(term) ? 1 : 2;
+    matches.sort((a, b) => rank(a) - rank(b));
+    if (create && key && !matches.some(s => s.name === key)) matches.push({name: key, custom: true});
+    results.replaceChildren();
+    for (const setting of matches) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.setting = setting.name;
+      button.tabIndex = results.childElementCount ? -1 : 0;
+      if (button.tabIndex === 0) button.dataset.alt = "s";
+      const name = document.createElement("strong");
+      name.textContent = setting.name;
+      const detail = document.createElement("span");
+      detail.textContent = setting.custom ? "Add custom setting" : setting.help || setting.display || "";
+      button.append(name, detail);
+      button.onclick = () => {
+        filter.value = "";
+        showMatches();
+        add(setting);
+      };
+      results.append(button);
+    }
+    results.scrollTop = 0;
+    results.hidden = !matches.length;
+    status.hidden = matches.length > 0;
+    status.textContent = key ? "No matching editable settings." : create ?
+      "Type a custom setting name." : "Kafka reported no editable settings.";
+    updateDialogHints($("admin-dialog"));
+  }
+  filter.oninput = showMatches;
+  filter.onkeydown = event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (!event.repeat) results.firstElementChild?.click();
+    } else if (event.key === "ArrowDown" && results.firstElementChild) {
+      event.preventDefault();
+      results.firstElementChild.focus();
+    }
+  };
+  showMatches();
+}
+
+function updateAdminReview() {
+  const editing = $("admin-action").value === "topic-configure";
+  $("admin-review").disabled = adminBusy || !readDraft || (editing && !Object.keys(readDraft().settings).length);
+}
+
+function chooseSettings(container, choices, signal, {create = false, initial} = {}) {
+  container.append($("setting-picker-template").content.cloneNode(true));
+  const list = container.querySelector(".admin-setting-list");
+  const available = create ? choices : choices.filter(row => row.editable);
   const rows = [];
-  const key = catalog ? appendField(controls, "b", "Setting", "", [["", "Choose a setting"],
-    ...choices.filter(row => row.editable).map(row => row.name)]) :
-    appendField(controls, "o", "Setting name");
-  const add = document.createElement("button");
-  add.type = "button";
-  add.dataset.alt = "s";
-  add.textContent = "Add setting";
-  const list = document.createElement("div");
-  list.className = "admin-setting-list";
-  controls.append(add);
-  container.append(controls, list);
+  const changed = row => create || row.defaultBox.checked || row.value.value !== row.original;
   // Only the last focused setting owns the value and default shortcuts.
   let active;
   function activate(row) {
@@ -124,63 +221,88 @@ function chooseSettings(container, choices) {
     active = row;
     if (row) {
       row.value.dataset.alt = "v";
-      if (row.current) row.defaultBox.dataset.alt = "d";
+      if (!create) row.defaultBox.dataset.alt = "d";
     }
     updateDialogHints($("admin-dialog"));
   }
-  add.onclick = () => {
-    const name = key.value.trim();
-    if (!name) return;
+  function add(setting) {
+    if (!canAdmin || adminBusy || signal.aborted) return;
+    const {name, help, examples = []} = setting;
     const existing = rows.find(row => row.name === name);
     if (existing) {
       (existing.value.disabled ? existing.defaultBox : existing.value).focus();
       return;
     }
-    const line = document.createElement("fieldset");
-    const title = document.createElement("legend");
-    title.textContent = name;
-    line.append(title);
-    const current = catalog?.get(name);
-    if (current) {
-      const caption = document.createElement("p");
-      caption.textContent = "Current " + current.display + " · " + current.source;
-      line.append(caption);
+    const line = $("setting-editor-template").content.firstElementChild.cloneNode(true);
+    line.querySelector("legend").textContent = name;
+    if (help) {
+      const description = line.querySelector(".setting-help");
+      description.textContent = help;
+      description.hidden = false;
     }
-    const value = appendField(line, "", "New value", current?.value ?? "");
-    const defaultBox = document.createElement("input");
-    if (current) {
-      defaultBox.type = "checkbox";
+    const value = line.querySelector("input[type=text]");
+    value.addEventListener("input", updateAdminReview);
+    const defaultBox = line.querySelector("input[type=checkbox]");
+    const options = line.querySelector(".setting-examples");
+    let cancelPreview;
+    if (name.endsWith(".ms") || name.endsWith(".bytes")) {
+      value.placeholder = name.endsWith(".ms") ? "Milliseconds or duration, e.g. 1h30m, 1mo (30 days)" :
+        "Bytes or size, e.g. 100MB, 1.5GiB";
+      cancelPreview = bindSettingPreview(name, value, line.querySelector(".setting-preview"), signal);
+    }
+    if (!create) {
+      const caption = line.querySelector(".setting-current");
+      caption.textContent = "Current " + setting.display + " · " + setting.source;
+      caption.hidden = false;
+      value.value = setting.value;
+      defaultBox.parentElement.hidden = false;
       defaultBox.onchange = () => {
         value.disabled = defaultBox.checked;
+        for (const button of options.children) button.disabled = defaultBox.checked;
+        value.dispatchEvent(new Event("input"));
         updateDialogHints($("admin-dialog"));
       };
-      const label = document.createElement("label");
-      label.className = "inline-control";
-      label.append(defaultBox, "Use broker default");
-      line.append(label);
     }
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.textContent = "Remove setting";
-    const row = {name, value, current, defaultBox};
+    for (const example of examples) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = example;
+      button.onclick = () => {
+        value.value = example;
+        value.dispatchEvent(new Event("input"));
+        value.focus();
+      };
+      options.append(button);
+      options.hidden = false;
+    }
+    const row = {name, value, original: setting.value, defaultBox};
     line.addEventListener("focusin", () => { if (row !== active) activate(row); });
-    remove.onclick = () => {
+    line.querySelector(".setting-actions button").onclick = () => {
+      cancelPreview?.();
       rows.splice(rows.indexOf(row), 1);
       line.remove();
+      updateAdminReview();
       activate(row === active ? rows.at(-1) : active);
-      key.focus();
+      $("setting-filter").focus();
     };
-    line.append(remove);
     list.append(line);
     rows.push(row);
     value.focus();
-  };
-  return () => Object.fromEntries(rows.filter(row => !row.current || row.defaultBox.checked || row.value.value !== row.current.value)
+    value.select();
+  }
+  settingPicker(available, create, add);
+  if (initial) {
+    const selected = available.find(s => s.name === initial);
+    if (selected) add(selected);
+    else setAdminError("admin-error", initial + " is no longer editable on this topic.");
+  }
+  return () => Object.fromEntries(rows.filter(changed)
     .map(row => [row.name, row.defaultBox.checked ? null : row.value.value]));
 }
 
 async function loadAdminFields(view, target, signal) {
-  const response = await fetch("./admin/fields/" + view + "?" + new URLSearchParams({target}), {signal});
+  const query = target ? "?" + new URLSearchParams({target}) : "";
+  const response = await fetch("./admin/fields/" + view + query, {signal});
   if (!response.ok) throw new Error((await response.text()).trim());
   return response.json();
 }
@@ -203,6 +325,10 @@ function showTopicInfo(container, {topic_id, internal, partitions = [], settings
     setAdminError("admin-error", "Could not read settings. " + settings_error);
   }
   function select(showSettings) {
+    const editable = canAdmin && settings.some(s => s.editable);
+    $("info-access").hidden = !showSettings || editable;
+    $("info-access").textContent = canAdmin ? "Kafka reported no editable settings." :
+      "Topic settings are read-only in this session. Editing requires --enable-admin and admin access.";
     settingsButton.setAttribute("aria-pressed", String(showSettings));
     partitionsButton.setAttribute("aria-pressed", String(!showSettings));
     filter.value = "";
@@ -210,6 +336,7 @@ function showTopicInfo(container, {topic_id, internal, partitions = [], settings
     table.setAttribute("aria-label", showSettings ? "Topic settings" : "Partition assignments");
     const headings = showSettings ? ["Setting", "Display", "Current raw", "Source"] :
       ["Partition", "Leader", "Replicas", "In sync", "Offline"];
+    if (showSettings && editable) headings.splice(1, 0, "Action");
     const head = table.createTHead().insertRow();
     for (const label of headings) {
       const th = document.createElement("th");
@@ -221,9 +348,26 @@ function showTopicInfo(container, {topic_id, internal, partitions = [], settings
       const row = body.insertRow();
       row.className = style;
       for (const value of values) row.insertCell().textContent = value;
+      return row;
     }
     if (showSettings) {
-      for (const s of settings) addRow([s.name, s.display, s.raw, s.source + (s.editable ? "" : " · read-only")]);
+      for (const s of settings) {
+        const row = addRow([s.name, s.display, s.raw, s.source + (s.editable ? "" : " · read-only")]);
+        if (!editable) continue;
+        const cell = row.insertCell(1);
+        cell.className = "info-action";
+        if (!s.editable) continue;
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.textContent = "Edit";
+        edit.setAttribute("aria-label", "Edit " + s.name);
+        edit.onclick = () => {
+          if (!canAdmin || adminBusy) return;
+          $("admin-action").value = "topic-configure";
+          renderAdminFields(s.name);
+        };
+        cell.append(edit);
+      }
     } else {
       const brokers = ids => ids?.length ? ids.join(", ") : "—";
       for (const p of partitions) {
@@ -306,13 +450,13 @@ function chooseResetPartitions(container, offsets) {
     controls.append(button);
   }
   list.onchange = updateCount;
-  bindPartitionList(list);
+  bindChoiceList(list, "input");
   updateCount();
   container.append(controls, list);
   return () => selected().map(({topic, id}) => ({topic, id}));
 }
 
-async function renderAdminFields() {
+async function renderAdminFields(initialSetting) {
   fieldsRequest?.abort();
   const request = new AbortController();
   fieldsRequest = request;
@@ -331,10 +475,25 @@ async function renderAdminFields() {
   readDraft = info ? null : () => ({action, target});
   if (action === "topic-create") {
     const name = appendField(box, "n", "Topic name", "", null, {required: true});
-    const partitions = appendField(box, "p", "Partitions", "1", null, {type: "number", required: true, min: 1, max: 2147483647});
-    const replicas = appendField(box, "f", "Replication factor", "1", null, {type: "number", required: true, min: 1, max: 32767});
-    const settings = chooseSettings(box);
+    const layout = document.createElement("div");
+    layout.className = "topic-layout";
+    box.append(layout);
+    const partitions = appendField(layout, "p", "Partitions", "1", null, {type: "number", required: true, min: 1, max: 2147483647});
+    const replicas = appendField(layout, "f", "Replication factor", "1", null, {type: "number", required: true, min: 1, max: 32767});
+    $("admin-review").disabled = true;
+    updateDialogHints($("admin-dialog"));
+    let choices = [];
+    try {
+      const data = await loadAdminFields("catalog", "", request.signal);
+      choices = data.settings || [];
+    } catch {
+      if (request.signal.aborted) return;
+      setAdminError("admin-error", "Suggestions unavailable. You can still add custom settings.");
+    }
+    if (request.signal.aborted) return;
+    const settings = chooseSettings(box, choices, request.signal, {create: true});
     readDraft = () => ({action, target: name.value, partitions: Number(partitions.value), replicas: Number(replicas.value), settings: settings()});
+    $("admin-review").disabled = false;
   } else if (info || action === "topic-configure" || action === "group-reset") {
     $("admin-review").disabled = true;
     updateDialogHints($("admin-dialog"));
@@ -349,7 +508,7 @@ async function renderAdminFields() {
       if (info) {
         showTopicInfo(box, data);
       } else if (action === "topic-configure") {
-        const settings = chooseSettings(box, data.settings || []);
+        const settings = chooseSettings(box, data.settings || [], request.signal, {initial: initialSetting});
         readDraft = () => ({action, target, settings: settings()});
       } else {
         const mode = appendField(box, "m", "Reset mode", "relative", [["relative", "Relative offset"], ["absolute", "Exact offset"],
@@ -363,7 +522,7 @@ async function renderAdminFields() {
         const selected = chooseResetPartitions(box, data.offsets || []);
         readDraft = () => ({action, target, mode: mode.value, value: value.value, selected: selected()});
       }
-      $("admin-review").disabled = info;
+      if (action === "group-reset") $("admin-review").disabled = false;
     } catch (error) {
       if (request.signal.aborted) return;
       loading.remove();
@@ -401,7 +560,7 @@ function initAdmin() {
   $("topic-create").onclick = () => openAdmin(["topic-create"]);
   $("topic-manage").onclick = () => openAdmin(topicActions, selectedTopic);
   $("group-manage").onclick = () => openAdmin(groupActions, selectedGroup);
-  $("admin-action").onchange = renderAdminFields;
+  $("admin-action").onchange = () => renderAdminFields();
   $("admin-cancel").onclick = () => { if (!adminBusy) $("admin-dialog").close(); };
   $("admin-edit").onclick = () => {
     if (adminBusy) return;
@@ -432,7 +591,14 @@ function initAdmin() {
     $("admin-action").disabled = true;
     setAdminError("admin-error", "");
     try {
-      adminReceipt = await adminCommand("review", {draft: readDraft()});
+      const draft = readDraft();
+      const receipt = await adminCommand("review", {draft});
+      // The form stays editable while Kafka validates the submitted snapshot.
+      if (!readDraft || JSON.stringify(readDraft()) !== JSON.stringify(draft)) {
+        setAdminError("admin-error", "Draft changed. Review the current values.");
+        return;
+      }
+      adminReceipt = receipt;
       $("admin-summary").textContent = adminReceipt.summary;
       $("admin-phrase").textContent = adminReceipt.confirm;
       $("admin-form").hidden = true;
@@ -447,9 +613,9 @@ function initAdmin() {
     } catch (error) {
       setAdminError("admin-error", error.message);
     } finally {
-      $("admin-review").disabled = false;
       $("admin-action").disabled = false;
       adminBusy = false;
+      updateAdminReview();
     }
   };
   // Confirmation input can advance focus, but only explicit Apply can write.
@@ -465,7 +631,7 @@ function initAdmin() {
     else $("admin-apply").focus();
   };
   $("admin-apply").onclick = async () => {
-    if (adminBusy || !adminReceipt || $("admin-confirm-form").hidden) return;
+    if (!canAdmin || adminBusy || !adminReceipt || $("admin-confirm-form").hidden) return;
     const confirm = $("admin-confirm").value;
     const password = adminReceipt.password ? $("admin-password").value : "";
     if (confirm !== adminReceipt.confirm || (adminReceipt.password && (!password || password !== $("admin-repeat").value))) {

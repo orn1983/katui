@@ -23,6 +23,10 @@ your local Katui profiles.
    On a private device, check **Save credentials on this device** before
    connecting to reuse the profile after signing in again.
 
+The picker remembers your last successful saved profile in this browser.
+For imported or linked profiles, it preselects the matching entry when the
+file is available. You still choose when to connect.
+
 Choose **Switch cluster** in the header or press **4**, then **c** with TUI
 shortcuts enabled. Opening the picker stops this tab’s reader and clears
 its buffered records. Pick another connection or use **Resume** to return.

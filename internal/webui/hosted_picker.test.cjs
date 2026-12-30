@@ -89,6 +89,7 @@ test("plaintext workspaces show authorized actions and keep password changes TLS
   await page.route("https://katui.test/workspace/test/**", route => {
     const pathName = new URL(route.request().url()).pathname;
     if (pathName.endsWith("/events")) return route.fulfill({status: 204});
+    if (pathName.endsWith("/admin/fields/catalog")) return route.fulfill({json: {settings: []}});
     if (pathName.includes("/inventory/")) return route.fulfill({json: {columns: ["Name"], rows: [["demo"]]}});
     const file = pathName.endsWith("/") ? "index.html" : path.basename(pathName);
     return route.fulfill({path: path.join(__dirname, "assets", file)});
@@ -330,4 +331,131 @@ test("a delayed linked reload cannot overwrite a one-time import", async t => {
   await page.waitForSelector("#link-config");
   assert.equal(await profiles.inputValue(), "Manual");
   assert.equal(await page.inputValue("#password"), "test-only");
+});
+
+async function recentPicker(t, session = {}) {
+  const picker = await openPicker(t, session);
+  const {page} = picker;
+  const attempts = [];
+  const url = "/workspace/connected/";
+  await page.route("https://katui.test/connect", route => {
+    const {name} = route.request().postDataJSON();
+    attempts.push(name);
+    if (session.reject) return route.fulfill({status: 502, body: "Broker unavailable"});
+    session.connection = {name, url};
+    return route.fulfill({json: session.connection});
+  });
+  await page.route("https://katui.test" + url, route => route.fulfill({contentType: "text/html", body: "Connected"}));
+  const reopen = async () => {
+    await page.waitForURL("https://katui.test" + url);
+    session.connection = null;
+    await page.goto("https://katui.test/");
+    await page.waitForSelector("#remember:enabled");
+  };
+  return {...picker, attempts, reopen};
+}
+
+test("the last successful saved profile comes first and stays scoped to the signed-in account", async t => {
+  const session = {};
+  const {page, login, attempts, reopen} = await recentPicker(t, session);
+  for (const name of ["Alpha", "Bravo"]) {
+    await page.fill("#profile-name", name);
+    await page.fill("#brokers", "broker.test:9093");
+    await page.fill("#username", "demo");
+    await page.fill("#password", "test-only");
+    await page.check("#remember");
+    await page.click("#connect-submit");
+    await reopen();
+  }
+  const first = page.locator("#saved-profiles button[data-row]").first();
+  assert.match(await first.innerText(), /^Bravo/);
+  assert.equal(await first.evaluate(el => el === document.activeElement), true);
+  await page.getByRole("button", {name: /Connect to Alpha/}).click();
+  await reopen();
+  assert.match(await first.innerText(), /^Alpha/);
+  await page.fill("#profile-name", "One-off");
+  await page.fill("#brokers", "manual.test:9093");
+  await page.fill("#username", "demo");
+  await page.fill("#password", "not-persisted");
+  await page.click("#connect-submit");
+  await page.waitForURL("https://katui.test/workspace/connected/");
+  await page.goto("https://katui.test/");
+  await page.waitForSelector("#remember:enabled");
+  assert.equal(await page.innerText("#current-name"), "One-off");
+  assert.match(await first.innerText(), /^Alpha/);
+  assert.equal(await first.evaluate(el => el === document.activeElement), true);
+  await page.route("https://katui.test/disconnect", route => {
+    session.connection = null;
+    return route.fulfill({status: 204});
+  });
+  await page.click("#disconnect");
+  await page.waitForSelector("#current-profile", {state: "hidden"});
+  await page.waitForSelector("#remember:enabled");
+  assert.equal(await first.evaluate(el => el === document.activeElement), true);
+  session.reject = true;
+  await page.getByRole("button", {name: /Connect to Bravo/}).click();
+  await page.getByText("Broker unavailable").waitFor();
+  await login("bob");
+  await page.waitForSelector("#remember:enabled");
+  assert.equal(await page.isVisible("#saved"), false);
+  await login("alice");
+  await page.waitForSelector("#remember:enabled");
+  assert.match(await first.innerText(), /^Alpha/);
+  assert.equal(await first.evaluate(el => el === document.activeElement), true);
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", {name: /Forget Alpha/}).click();
+  await page.getByText("Last used").waitFor({state: "hidden"});
+  assert.match(await first.innerText(), /^Bravo/);
+  assert.deepEqual(attempts, ["Alpha", "Bravo", "Alpha", "One-off", "Bravo"]);
+});
+
+test("Kafka-only preselects the linked profile after a successful connection without resubmitting", async t => {
+  const {page, profiles, write, catalog, attempts, reopen} = await recentPicker(t, {kafkaOnly: true});
+  const entries = {...JSON.parse(catalog("First")), ...JSON.parse(catalog("Last"))};
+  await write(JSON.stringify(entries));
+  await page.click("#link-config");
+  await profiles.selectOption("Last");
+  await page.click("#connect-submit");
+  await reopen();
+  await page.waitForFunction(() => document.getElementById("import-profile").value === "Last");
+  assert.equal(await page.inputValue("#username"), "demo");
+  assert.equal(await page.isChecked("#remember"), false);
+  assert.equal(await page.isVisible("#saved"), false);
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /broker\.test|test-only|demo|workspace|Last/);
+  entries.Last.brokers = ["changed.test:9093"];
+  await write(JSON.stringify(entries));
+  await page.reload();
+  await page.waitForSelector("#reload-config:enabled");
+  assert.equal(await profiles.inputValue(), "");
+  assert.equal(await page.inputValue("#password"), "");
+  assert.deepEqual(attempts, ["Last"]);
+});
+
+test("one-time imports preselect only when reimported by the same user and tolerate blocked storage", async t => {
+  const {page, profiles, manual, login, reopen, attempts} = await recentPicker(t);
+  await manual();
+  await profiles.selectOption("Manual");
+  await page.click("#connect-submit");
+  await reopen();
+  assert.equal(await profiles.isVisible(), false);
+  assert.equal(await page.inputValue("#password"), "");
+  await manual();
+  await page.waitForFunction(() => document.getElementById("import-profile").value === "Manual");
+  await login("bob");
+  await page.waitForSelector("#remember:enabled");
+  await manual();
+  await profiles.waitFor();
+  assert.equal(await profiles.inputValue(), "");
+  await page.addInitScript(() => Object.defineProperty(window, "localStorage", {
+    get() { throw new Error("Storage disabled"); },
+  }));
+  await login("alice");
+  await page.waitForSelector("#remember:enabled");
+  await manual();
+  await profiles.waitFor();
+  assert.equal(await profiles.inputValue(), "");
+  await profiles.selectOption("Manual");
+  await page.click("#connect-submit");
+  await reopen();
+  assert.deepEqual(attempts, ["Manual", "Manual"]);
 });

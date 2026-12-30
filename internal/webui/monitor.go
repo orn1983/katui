@@ -97,6 +97,7 @@ type catalog struct {
 	GroupMetrics     map[string]groupSummary            `json:"group_metrics,omitempty"`
 	TopicState       string                             `json:"topic_state"`
 	GroupState       string                             `json:"group_state"`
+	RememberProfile  bool                               `json:"remember_profile,omitempty"`
 }
 
 type monitoring struct {
@@ -133,6 +134,7 @@ type watchRequest struct {
 	Topic     string `json:"topic"`
 	Group     string `json:"group"`
 	Refresh   bool   `json:"refresh,omitempty"`
+	Remember  bool   `json:"remember,omitempty"`
 }
 
 type watch struct {
@@ -183,9 +185,9 @@ func (s *server) watch(w http.ResponseWriter, r *http.Request) {
 		auditFields(w, "group", auditText(req.Group))
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	active := s.watches[req.Session]
 	if active == nil {
+		s.mu.Unlock()
 		http.Error(w, "monitor stream unavailable", http.StatusConflict)
 		return
 	}
@@ -203,6 +205,11 @@ func (s *server) watch(w http.ResponseWriter, r *http.Request) {
 		s.lastManualRefresh = time.Now()
 		s.refresh = true
 		s.wakeObserver()
+	}
+	remember := req.Remember && s.catalog.RememberProfile
+	s.mu.Unlock()
+	if remember && s.features.ProfileHistory != nil {
+		s.features.ProfileHistory.Remember(s.profileName)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -366,6 +373,16 @@ func (s *server) publish(next Observation, req MonitorRequest) {
 		current.GroupState = "unavailable"
 	} else if next.GroupDetails == nil && next.Groups == nil {
 		current.GroupState = "connecting"
+	}
+	// Catalog rows can come from cached or idle readiness checks. Require a
+	// successful live listing, then keep that result between catalog polls.
+	if !req.Idle && s.features.ProfileHistory != nil {
+		if req.RefreshMetadata || req.RefreshGroups {
+			current.RememberProfile = req.RefreshMetadata && current.TopicState == "ready" ||
+				req.RefreshGroups && current.GroupState == "ready"
+		} else {
+			current.RememberProfile = s.catalog.RememberProfile
+		}
 	}
 	if !slices.Equal(current.Groups, s.catalog.Groups) {
 		// Keep the watch set bounded by groups that still exist.

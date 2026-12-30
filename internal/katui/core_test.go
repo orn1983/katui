@@ -91,20 +91,6 @@ func TestRateChartLabelsVisibleScale(t *testing.T) {
 	}
 }
 
-func TestConfigDurationExact(t *testing.T) {
-	for input, want := range map[string]string{"1h30m": "5400000", "1.5s": "1500", "1w2d": "777600000", "-1": "-1", "9223372036854775807ms": "9223372036854775807", "0.5ms0.5ms": "1"} {
-		got, err := configValue("retention.ms", input)
-		if err != nil || got != want {
-			t.Errorf("%q → %q (%v), want %q", input, got, err, want)
-		}
-	}
-	for _, input := range []string{"1.1ms", "9223372036854775808ms", "-2", "."} {
-		if got, err := configValue("retention.ms", input); err == nil {
-			t.Errorf("%q accepted as %q", input, got)
-		}
-	}
-}
-
 func TestCSVAndFullTree(t *testing.T) {
 	d, warnings, err := parseCSV(context.Background(), "id;値;empty\n1;\"a\nb\";\n2;b\n", profile{Delimiter: ";", Header: true}, false, 200, maxPreviewOutput)
 	if err != nil || len(warnings) != 0 {

@@ -20,10 +20,18 @@ type Cluster struct {
 	Connect func() error
 }
 
+// ProfileHistory is set only when the local server uses the terminal user's
+// saved profiles. Hosted sessions keep their choice in the browser.
+type ProfileHistory interface {
+	Last() string
+	Remember(name string)
+}
+
 type profileLink struct {
-	Name   string `json:"name"`
-	URL    string `json:"url"`
-	Active bool   `json:"active"`
+	Name     string `json:"name"`
+	URL      string `json:"url"`
+	Active   bool   `json:"active"`
+	LastUsed bool   `json:"last_used,omitempty"`
 }
 
 func clusterRoutes(ctx context.Context, features Features, clusters []Cluster) http.Handler {
@@ -39,7 +47,7 @@ func clusterRoutes(ctx context.Context, features Features, clusters []Cluster) h
 		links[i] = profileLink{Name: cluster.Name, URL: address}
 	}
 	if picker {
-		mux.Handle("/", pickerRoutes(links))
+		mux.Handle("/", pickerRoutes(links, features.ProfileHistory))
 	}
 	for i, cluster := range clusters {
 		scope := auditScope{auth: "profile", cluster: cluster.Name}
@@ -82,12 +90,12 @@ func clusterRoutes(ctx context.Context, features Features, clusters []Cluster) h
 	return mux
 }
 
-func pickerRoutes(links []profileLink) http.Handler {
+func pickerRoutes(links []profileLink, history ProfileHistory) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "assets/picker.html")
 	})
-	mux.HandleFunc("GET /connections", listProfiles(links))
+	mux.HandleFunc("GET /connections", listProfiles(links, history))
 	files := staticFiles()
 	for _, file := range []string{"style.css", "themes.css", "keys.js", "inventory.js", "picker.js"} {
 		mux.Handle("GET /"+file, files)
@@ -95,9 +103,19 @@ func pickerRoutes(links []profileLink) http.Handler {
 	return withHeaders(mux)
 }
 
-func listProfiles(links []profileLink) http.HandlerFunc {
+func listProfiles(links []profileLink, history ProfileHistory) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
+		rows := links
+		if history != nil {
+			// Read on each visit so a choice made in another tab or the TUI
+			// takes effect without restarting the server or renumbering URLs.
+			last := history.Last()
+			rows = append([]profileLink(nil), links...)
+			for i := range rows {
+				rows[i].LastUsed = rows[i].Name == last
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(links)
+		_ = json.NewEncoder(w).Encode(rows)
 	}
 }

@@ -24,7 +24,7 @@ Run `make portable` (alias for `make linux-portable`) to build a static Linux AM
 
 ## Connect
 
-Run `katui` without connection flags to open **Connect to Kafka** when you have no saved profiles. With one saved profile, katui opens that cluster directly and prompts for its session password if needed. With multiple saved profiles, it opens the cluster picker. Press `4` to open Clusters from a connected workspace.
+Run `katui` without connection flags to open **Connect to Kafka** when you have no saved profiles. With one saved profile, katui opens that cluster directly and prompts for its session password if needed. With several, the picker highlights the last profile that connected successfully. Press Enter to reconnect or `4` to open Clusters from a connected workspace.
 
 Press Alt+C to connect from the connection editor or password prompt. **Save profile** stores your settings in `$XDG_CONFIG_HOME/katui/connections.json` (default `~/.config/katui/connections.json`). For a SASL password entered in the editor, katui prompts again on reconnect unless you select **Remember password**, which stores the password unencrypted in that file. A profile that uses a client JSON file saves the path to that file.
 
@@ -89,13 +89,17 @@ Kafka can omit topics from the list when your Kafka identity lacks the Topic `De
 
 ### Create a topic
 
-From Topics, press `n` and enter a name. Katui pre-fills one partition and one replica. Use Alt+O to add or edit optional setting overrides. Unspecified settings inherit the broker defaults.
+From Topics, press `n` and enter a name. Katui pre-fills one partition and one replica. Unspecified settings inherit the broker defaults.
+
+For an override, press Alt+O then `n`. Search common settings with Alt+F, move to the list with Alt+B and press Enter to select. Alt+K lets you type a custom key. Type a value or pick an example with Alt+E, then press Alt+S to save it to the draft.
 
 Press Alt+R to validate with Kafka and review the cluster, name, partition count, replica count, and overrides. Esc returns to the draft. Press Alt+A on the review to create the topic.
 
 ### Configure topic retention
 
 From Topics, press `a` and choose **Configure topic**. Press Alt+B, select `retention.ms`, then press Enter. Enter `2w` to set the draft value to 1,209,600,000 milliseconds. **Current raw** shows the value from Kafka, and an arrow in **Display** marks the edit. You can also enter `90s`, `1h30m`, `1.2d`, or `6.5w`. Use `m` for minutes and `mo` for fixed 30-day months.
+
+For `.bytes` settings, both clients accept exact byte counts or sizes such as `1.5GiB` (1,610,612,736 bytes) and `100MB` (100,000,000 bytes). The preview shows the exact value. Kafka validates settings during review.
 
 You can edit several settings before pressing Alt+R to review them together. In the review, press Esc to return to your edits, or type the topic name and press Alt+A to apply. Press Esc in the editor to discard the draft.
 
@@ -242,7 +246,8 @@ make web
 Open [Katui in your browser](http://127.0.0.1:8080). By default it reads the
 terminal client's saved clusters from `~/.config/katui/connections.json`
 (or `$XDG_CONFIG_HOME/katui/connections.json`). One usable profile opens
-directly. With several, choose a cluster before Katui connects. Automatic
+directly. With several, the picker and the TUI share the last successful
+selection in `last-cluster.json`. Press Enter to connect. Automatic
 discovery is limited to loopback without additional allowed hosts.
 
 Local Katui Web and the terminal share `inspectors.json` alongside `connections.json`.
@@ -296,8 +301,12 @@ in the current workspace and `?` again for the keyboard reference.
 - Use `1`–`6` to switch workspaces, `/` to search, and `j`/`k` or the arrow
   keys to move. In Topics, `g` shows consumer groups and `a` opens **Show info**
   for topic settings and replica assignments, including in read-only mode.
+  With admin access, choose **Edit** beside a setting to change it or restore
+  the broker default. In **Create topic**, search by name, description or
+  example value, or enter a custom key. Click an example to fill the draft.
 - On a topic, `c` opens **Consume** with all partitions selected the first time.
   It remembers the last selection you started for that topic in this tab.
+  Opening **Messages** for an idle topic with no records opens **Consume** too.
   **Start tail** reads only the selected tail partition.
 - Open a topic or group with Enter, then Tab to its partitions. Press `z` to
   zoom or restore the details and `c` to consume from the highlighted partition.
@@ -343,12 +352,14 @@ message type. Comparisons decode each side independently.
   TUI shortcuts enabled. JSON and Protobuf use the same colors for each data
   type in formatted text and trees.
 - **Word wrap.** Use **Word wrap** in a tree or press Shift+W with TUI shortcuts enabled. Trees start wrapped in the browser and unwrapped in the terminal. The local clients share your choice once you change it.
-- **Inspection.** The web app compares previews two at a time. Unsaved schemas
-  last for the active connection. Use the terminal interface for full-payload
-  comparison or inline Protobuf editing.
-  The web app retains up to 64 KiB per value in memory. In local mode, set
-  `--payload-storage-mib` to share a temporary disk quota across sessions
-  for larger values. The default of zero disables disk storage.
+- **Inspection.** Web streams 8 KiB previews and keeps up to 64 KiB per value
+  in memory. It retrieves larger values from Kafka on demand while the original
+  record is still available. **JSON formatted** and **View full raw value**
+  support up to 8 MiB of input. Other decoders accept up to 1 MiB.
+  Use **Download value** for larger records. Local servers can also retain
+  larger values on disk with `--payload-storage-mib` (off by default).
+  Unsaved schemas last for the active connection. Use the terminal for inline
+  Protobuf editing.
 
 ### Screenshots
 

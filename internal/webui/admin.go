@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/orn1983/katui/internal/topicconfig"
 )
 
 type ACLDraft struct {
@@ -63,12 +65,14 @@ type TopicPartition struct {
 }
 
 type ConfigRow struct {
-	Name     string `json:"name"`
-	Display  string `json:"display"`
-	Raw      string `json:"raw"`
-	Value    string `json:"value"`
-	Source   string `json:"source"`
-	Editable bool   `json:"editable"`
+	Name     string   `json:"name"`
+	Display  string   `json:"display"`
+	Raw      string   `json:"raw"`
+	Value    string   `json:"value"`
+	Source   string   `json:"source"`
+	Editable bool     `json:"editable"`
+	Help     string   `json:"help,omitempty"`
+	Examples []string `json:"examples,omitempty"`
 }
 
 type OffsetRow struct {
@@ -77,10 +81,11 @@ type OffsetRow struct {
 }
 
 type AdminReview struct {
-	Summary  string
-	Confirm  string
-	Password bool
-	Apply    func(context.Context, string) AdminResult
+	Summary      string
+	Confirm      string
+	Password     bool
+	SettingCount int
+	Apply        func(context.Context, string) AdminResult
 }
 
 type AdminResult struct {
@@ -98,7 +103,7 @@ type pendingAdmin struct {
 
 // Keep only the reviewed operation and its resource identifiers. Never log
 // reviews, confirmation text, settings values or SCRAM passwords.
-func (d AdminDraft) auditFields() []any {
+func (d AdminDraft) auditFields(settingCount int) []any {
 	fields := []any{"operation", d.Action}
 	switch d.Action {
 	case "topic-create", "topic-configure", "topic-delete":
@@ -107,7 +112,7 @@ func (d AdminDraft) auditFields() []any {
 			fields = append(fields, "partitions", d.Partitions, "replicas", d.Replicas)
 		}
 		if d.Action != "topic-delete" {
-			fields = append(fields, "setting_count", len(d.Settings))
+			fields = append(fields, "setting_count", settingCount)
 		}
 	case "group-delete", "group-rebalance", "group-reset":
 		fields = append(fields, "group", auditText(d.Target))
@@ -159,10 +164,38 @@ func (a *ACLDraft) auditTarget() map[string]string {
 	}
 }
 
+// The preview and catalog never contact Kafka. Review still validates every
+// submitted setting against the selected cluster.
+func previewSetting(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}
+	if !decodeCommand(w, r, &input, 2048) {
+		return
+	}
+	if !strings.HasSuffix(input.Name, ".ms") && !strings.HasSuffix(input.Name, ".bytes") {
+		http.Error(w, "select a duration or size setting", http.StatusBadRequest)
+		return
+	}
+	raw, err := topicconfig.Parse(input.Name, input.Value)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"display": topicconfig.Describe(input.Name, raw)})
+}
+
 func (s *server) adminFields(view string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
 			http.Error(w, "use the same origin", http.StatusForbidden)
+			return
+		}
+		if view == "catalog" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string][]topicconfig.Hint{"settings": topicconfig.Settings})
 			return
 		}
 		target := r.URL.Query().Get("target")
@@ -198,8 +231,7 @@ func (s *server) reviewAdmin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid administration request", http.StatusBadRequest)
 		return
 	}
-	fields := req.Draft.auditFields()
-	auditFields(w, fields...)
+	auditFields(w, req.Draft.auditFields(len(req.Draft.Settings))...)
 	s.mu.Lock()
 	active := s.watches[req.Session]
 	s.mu.Unlock()
@@ -212,7 +244,8 @@ func (s *server) reviewAdmin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	pending := &pendingAdmin{token: rand.Text(), expires: time.Now().Add(2 * time.Minute), review: review, audit: fields}
+	// Apply only logs the settings left in the reviewed plan after normalization.
+	pending := &pendingAdmin{token: rand.Text(), expires: time.Now().Add(2 * time.Minute), review: review, audit: req.Draft.auditFields(review.SettingCount)}
 	s.mu.Lock()
 	current := s.watches[req.Session]
 	if current == active {

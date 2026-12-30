@@ -6,6 +6,7 @@ let matchedRanges = [];
 let matchIndex = -1;
 let csvColumns = [];
 let csvDelimiter = "";
+const maxRawBytes = 8 << 20;
 
 // Color the visible, already formatted text. Keep a single text node so
 // searches and selections can span tokens without changing the copied text.
@@ -70,12 +71,6 @@ function autoCandidate(record, options) {
   return /^[<{\["]/.test(prefix) || (!!value.truncated && (!prefix || /^[-\dtfn]/.test(prefix)));
 }
 
-function previewNotice(mode, error) {
-  if (mode === "auto" || mode === "auto-compare" || mode === "json" || mode === "xml") {
-    return "Showing preview · " + error.message;
-  }
-}
-
 async function fetchInspection(options, signal) {
   const {record, reader, mode, delimiter, header, columns, type, fallback, framing, schema_id, field_formats} = options;
   if (mode.startsWith("proto") && !schema_id) throw new Error("Load a Protobuf schema in the inspector first.");
@@ -101,7 +96,8 @@ function drawInspector(record) {
   const options = inspectionOptions(mode);
   // A busy live stream can outpace the decoder. Let the current sample finish
   // and skip straight to the newest row. Manual navigation still cancels it.
-  const sameOptions = lastInspection && Object.keys(options).every(key => options[key] === lastInspection[key]);
+  const sameOptions = lastInspection && !(lastInspection.deferred && inspectorVisible()) &&
+    Object.keys(options).every(key => options[key] === lastInspection[key]);
   if (sameOptions && (record === lastInspection.record || (inspection && record && $("follow-records").checked))) {
     return;
   }
@@ -114,6 +110,13 @@ function drawInspector(record) {
   lastInspection = {...options, record};
   inspection?.abort();
   if ((structured && record?.can_download) || (mode === "auto" && autoCandidate(record, options))) {
+    // Don't re-read live values from Kafka while another tab or a zoomed
+    // record list hides the inspector. Keep shortcuts on the current row.
+    if (!inspectorVisible()) {
+      lastInspection.deferred = true;
+      showInspection(lastInspection);
+      return;
+    }
     inspectRecord(lastInspection);
     return;
   }
@@ -124,16 +127,20 @@ function drawInspector(record) {
 
 // Commit metadata, actions and payload together. The last complete frame stays
 // visible during decoding, including its scroll position and search matches.
-function showInspection({record, mode}, content, notice, format) {
+function showInspection({record, mode, deferred = false}, content, notice, format) {
   inspection = undefined;
   $("inspector").removeAttribute("aria-busy");
   const download = $("download-payload");
   download.hidden = !record?.can_download;
   if (!download.hidden) download.href = "./payload?" + new URLSearchParams(payloadQuery(record));
   else download.removeAttribute("href");
-  const structured = !!content || (mode !== "auto" && mode !== "raw" && format !== "preview");
+  // The requested decoder may fail or the original record may have expired.
+  // Keep the buffered preview searchable and copyable in either case.
+  const hasValue = !!record && !record.value_missing;
+  const structured = !!content || (!hasValue && mode !== "auto" && mode !== "raw");
   const view = mode === "raw" ? record?.raw || record?.value : record?.value;
-  const encoding = {json: "JSON", tree: "JSON", xml: "XML", "xml-tree": "XML", proto: "Protobuf", "proto-tree": "Protobuf"}[format];
+  const encoding = {json: "JSON", tree: "JSON", xml: "XML", "xml-tree": "XML", proto: "Protobuf", "proto-tree": "Protobuf",
+    text: "text", base64: "base64"}[format];
   drawRecordMetadata(record, content && encoding ? {encoding} : view);
   const expandable = content?.matches("details");
   const focused = payloadPane().contains(document.activeElement) || (!expandable && $("tree-actions").contains(document.activeElement));
@@ -152,9 +159,16 @@ function showInspection({record, mode}, content, notice, format) {
   const pane = payloadPane();
   pane.scrollTo(0, 0);
   if (focused) pane.focus({preventScroll: true});
-  inspectStatus(notice || "");
+  const preview = !structured && hasValue;
+  $("open-full-value").hidden = !(preview && view.truncated && record.can_download && record.value_bytes <= maxRawBytes);
+  if (preview && view.truncated && record.can_download && record.value_bytes > maxRawBytes && !notice) {
+    notice = "Download the full value to open records over 8 MiB.";
+  }
+  inspectStatus(preview && notice ? "Showing preview · " + notice : notice || "");
   if (!$("comparison").open) refreshPayloadColors();
-  $("copy").disabled = $("find-payload").disabled = !record || !!record.value_missing || (structured && !content);
+  // A deferred decoder hasn't built the requested view. In particular, "."
+  // must never copy a hidden, truncated preview in its place.
+  $("copy").disabled = $("find-payload").disabled = !hasValue || deferred;
   refreshPayloadSearch();
 }
 
@@ -163,16 +177,17 @@ function inspectStatus(text) {
   $("inspection-state").hidden = !text;
 }
 
-async function inspectRecord(options) {
+async function inspectRecord(options, fullRaw = false) {
   const request = new AbortController();
   inspection = request;
   $("inspector").setAttribute("aria-busy", "true");
   $("download-payload").removeAttribute("href");
+  $("open-full-value").hidden = true;
   $("toggle-tree-wrap").hidden = true;
   $("copy").disabled = $("find-payload").disabled = true;
   let content, notice, format;
   try {
-    const view = await fetchInspection(options, request.signal);
+    const view = fullRaw ? await fetchRawValue(options.record, request.signal) : await fetchInspection(options, request.signal);
     if (request.signal.aborted) return;
     format = view.format || options.mode;
     if (view.tree) content = treeElement(view.tree, true);
@@ -180,14 +195,13 @@ async function inspectRecord(options) {
     else if (view.text) {
       content = document.createElement("pre");
       content.textContent = view.text;
-      content.className = format === "xml" ? "xml" : "json";
+      if (!fullRaw) content.className = format === "xml" ? "xml" : "json";
     }
-    notice = view.notice || (content || options.mode === "auto" ? "" : "No structured data to show.");
+    notice = fullRaw ? "Showing the complete raw value." :
+      view.notice || (content || options.mode === "auto" ? "" : "No structured data to show.");
   } catch (error) {
     if (request.signal.aborted) return;
-    notice = previewNotice(options.mode, error);
-    if (notice) format = "preview";
-    else notice = error.message;
+    notice = error.message;
   }
   flushRecordDraw();
   if (request.signal.aborted) return;
@@ -440,14 +454,13 @@ function comparisonPreview(record, mode, notice) {
 async function decodeComparisonRecord(record, options, signal) {
   if (options.mode === "auto-compare" && !autoCandidate(record, options)) return;
   if (record.value_missing) return {text: "Null value"};
-  if (!record.can_download) return {text: "The full value was unavailable to decode."};
+  if (!record.can_download) return comparisonPreview(record, options.mode, "Showing preview · Full value unavailable.");
   try {
     const view = await fetchInspection({...options, record}, signal);
     if (options.mode === "auto-compare" && !view.format) return;
     return {text: view.text, notice: view.notice, format: view.format === "xml" ? "xml" : "json"};
   } catch (error) {
-    const notice = previewNotice(options.mode, error);
-    return notice ? comparisonPreview(record, options.mode, notice) : {text: error.message};
+    return comparisonPreview(record, options.mode, "Showing preview · " + error.message);
   }
 }
 
@@ -753,6 +766,22 @@ function revealPayloadMatch(range) {
   if (match.left < bounds.left || match.right > bounds.left + pane.clientWidth) pane.scrollLeft += match.left - bounds.left - 16;
 }
 
+async function fetchRawValue(record, signal) {
+  const response = await fetch("./payload?" + new URLSearchParams(payloadQuery(record)), {signal});
+  if (!response.ok) throw new Error((await response.text()).trim() || "The full value is unavailable.");
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length !== record.value_bytes) throw new Error("The full value could not be read.");
+  try {
+    return {format: "text", text: new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes)};
+  } catch {
+    // Use whole triples to avoid padding between Base64 chunks.
+    const chunks = [];
+    const step = 3 * 8192;
+    for (let i = 0; i < bytes.length; i += step) chunks.push(btoa(String.fromCharCode(...bytes.subarray(i, i + step))));
+    return {format: "base64", text: chunks.join("")};
+  }
+}
+
 async function copyRawPayload() {
   flushRecordDraw();
   if (inspection) return;
@@ -761,11 +790,11 @@ async function copyRawPayload() {
   try {
     let raw = record.raw || record.value;
     if (raw.truncated) {
-      if (!record.can_download || record.value_bytes > 8 * 1024 * 1024) throw new Error("Download the retained value to copy it.");
-      const response = await fetch($("download-payload").href);
-      if (!response.ok) throw new Error("The retained value is unavailable.");
-      raw = {text: new TextDecoder("utf-8", {fatal: true}).decode(await response.arrayBuffer())};
-    } else if (raw.encoding === "base64") {
+      if (!record.can_download) throw new Error("Only the preview is available. Use Copy view to copy it.");
+      if (record.value_bytes > maxRawBytes) throw new Error("Download the full value to copy it.");
+      raw = await fetchRawValue(record);
+    }
+    if (raw.encoding === "base64" || raw.format === "base64") {
       throw new Error("Download binary values to keep their original bytes.");
     }
     await navigator.clipboard.writeText(raw.text);
@@ -861,6 +890,10 @@ function initCSV() {
 }
 
 function initPayload() {
+  $("open-full-value").onclick = () => {
+    flushRecordDraw();
+    if (!inspection && !$("open-full-value").hidden) inspectRecord(lastInspection, true);
+  };
   $("download-payload").onclick = flushRecordDraw;
   initCSV();
   initTreeActions();

@@ -222,6 +222,7 @@
             <div class="inspector-actions">
               <button id="toggle-color" type="button" aria-pressed="true"><span>Toggle color</span></button>
               <button id="toggle-tree-wrap" type="button" aria-pressed="true" aria-keyshortcuts="Shift+w" hidden>Word wrap <kbd class="tui-hint" aria-hidden="true">Shift+W</kbd></button>
+              <button id="open-full-value" type="button" hidden>View full raw value</button>
               <a id="download-payload" class="action-link" download hidden>Download value</a>
               <button id="copy" type="button" disabled>Copy view</button>
               <button id="find-payload" type="button" disabled>Find</button>
@@ -283,10 +284,35 @@
       <button id="info-partitions" type="button" data-alt="p">Partitions</button>
       <label>Filter <input id="info-filter" type="search" data-alt="f" autocomplete="off"></label>
     </div>
+    <p id="info-access" class="muted" hidden></p>
     <div class="metrics-scroll" role="region" aria-label="Topic information" tabindex="0">
       <table id="info-table"></table>
       <p id="info-empty" class="muted" role="status" hidden></p>
     </div>
+  </template>
+  <template id="setting-picker-template">
+    <div class="setting-picker">
+      <label><span></span>
+        <input id="setting-filter" type="search" autocomplete="off" spellcheck="false" aria-controls="setting-choices">
+      </label>
+      <div id="setting-choices" role="group" aria-label="Matching settings"></div>
+      <p class="muted" id="setting-status" role="status" hidden></p>
+    </div>
+    <div class="admin-setting-list"></div>
+  </template>
+  <template id="setting-editor-template">
+    <fieldset>
+      <legend></legend>
+      <p class="setting-current muted" hidden></p>
+      <p class="setting-help" hidden></p>
+      <label>New value <input type="text" autocomplete="off" spellcheck="false"></label>
+      <div class="setting-preview" role="status"></div>
+      <div class="setting-examples" hidden>Examples</div>
+      <div class="setting-actions">
+        <label class="inline-control" hidden><input type="checkbox"> Use broker default</label>
+        <button type="button">Remove setting</button>
+      </div>
+    </fieldset>
   </template>
   <dialog id="admin-dialog" aria-labelledby="admin-title">
     <div class="pane-head"><h2 id="admin-title">Kafka administration</h2></div>

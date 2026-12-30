@@ -2,6 +2,7 @@ package webui
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -23,7 +24,7 @@ func TestReadAudit(t *testing.T) {
 	tab.readerTopic, tab.readerID = "orders", 7
 	const data = "private-record"
 	s.retain(tab, 7, []Record{{Partition: 1, Offset: "9007199254740993", ValueBytes: len(data), Payload: &Payload{
-		Open:    func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(data)), nil },
+		Open:    func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(data)), nil },
 		Release: func() {},
 	}}})
 	var logs bytes.Buffer
@@ -67,10 +68,42 @@ func TestReadAudit(t *testing.T) {
 
 	// HTTP 200 has already been committed if the retained value is truncated during transfer.
 	s.retain(tab, 7, []Record{{Offset: "0", ValueBytes: 10, Payload: &Payload{
-		Open:    func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("short")), nil },
+		Open:    func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("short")), nil },
 		Release: func() {},
 	}}})
 	check("GET", "/payload?reader=7&partition=0&offset=0&session="+schemaTab, "", 200, `"outcome":"failed"`)
+}
+
+type stalledPayloadWriter struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (w *stalledPayloadWriter) SetWriteDeadline(deadline time.Time) error {
+	w.deadline = deadline
+	return nil
+}
+
+func (*stalledPayloadWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestInspectionBoundsSlowWritesAndAuditsFailure(t *testing.T) {
+	s := newServer(t.Context(), &fixture{}, time.Minute, Features{})
+	tab, leave := s.register(t.Context(), schemaTab)
+	defer leave()
+	const size = 128 << 10
+	s.retain(tab, 7, []Record{{Offset: "0", ValueBytes: size, Payload: &Payload{
+		Open: func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(strings.Repeat(" ", size))), nil
+		},
+	}}})
+	w := &stalledPayloadWriter{ResponseRecorder: httptest.NewRecorder()}
+	var logs bytes.Buffer
+	handler := auditRequests(slog.New(slog.NewJSONHandler(&logs, nil)), s.routes())
+	body := `{"session":"` + schemaTab + `","reader":7,"partition":0,"offset":"0","mode":"json"}`
+	handler.ServeHTTP(w, httptest.NewRequest("POST", "/payload/inspect", strings.NewReader(body)))
+	if time.Until(w.deadline) <= 0 || time.Until(w.deadline) > 2*time.Minute || !strings.Contains(logs.String(), `"outcome":"failed"`) {
+		t.Fatalf("expected bounded failed inspection, deadline=%v logs=%s", w.deadline, logs.String())
+	}
 }
 
 func TestSchemaAuditOmitsFilenamesAndContents(t *testing.T) {

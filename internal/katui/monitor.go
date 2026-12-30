@@ -114,6 +114,14 @@ func (u *ui) resetGroupPoll() {
 	u.nextWatchTick.Store(0)
 }
 
+// Opening a Kafka client is lazy. Only a successful live sample establishes
+// that the profile works. Subsequent polls must not overwrite a newer choice.
+func (u *ui) profileConnected() {
+	if !u.b.temporaryProfile && u.b.profileName != "" {
+		u.rememberProfile.Do(func() { lastCluster().Remember(u.b.profileName) })
+	}
+}
+
 func (u *ui) pollWatchedGroups() {
 	if u.monitorPaused || u.groupPoll != nil || len(u.watchedGroups) == 0 || len(u.b.brokers) == 0 {
 		return
@@ -145,6 +153,12 @@ func (u *ui) pollWatchedGroups() {
 	go func() {
 		defer cancel()
 		snapshots := u.b.groupSnapshots(ctx, names)
+		for _, g := range snapshots {
+			if g.Error == "" && ctx.Err() == nil {
+				u.profileConnected()
+				break
+			}
+		}
 		u.post(func() {
 			if u.groupPoll != poll {
 				return
@@ -250,6 +264,9 @@ func (u *ui) sample(kind string, interval time.Duration, work func(context.Conte
 	go func() {
 		defer cancel()
 		apply, err := work(ctx, deliver)
+		if err == nil && ctx.Err() == nil && (kind == "metadata" || kind == "groups") {
+			u.profileConnected()
+		}
 		u.post(func() {
 			if u.epoch != epoch {
 				return

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -32,7 +33,7 @@ func TestDownloadUsesTheActiveTabAndReader(t *testing.T) {
 	defer leave()
 	s.retain(active, 4, []Record{{Partition: 1, Offset: "9007199254740993", ValueBytes: 5,
 		Payload: &Payload{
-			Open:    func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("order")), nil },
+			Open:    func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("order")), nil },
 			Release: func() {},
 		},
 	}})
@@ -56,6 +57,70 @@ func TestDownloadUsesTheActiveTabAndReader(t *testing.T) {
 	if got := request(id, "4"); got.Code != http.StatusNotFound {
 		t.Fatalf("cleared reader accessed payload: %d", got.Code)
 	}
+}
+
+func TestLargePayloadRequestsStayScopedAndCancellable(t *testing.T) {
+	s := newServer(t.Context(), &fixture{}, time.Minute, Features{})
+	active, leave := s.register(t.Context(), schemaTab)
+	defer leave()
+	router := s.routes()
+	const size = 2 << 20
+	started := make(chan struct{})
+	var calls atomic.Int32
+	s.retain(active, 7, []Record{
+		{Offset: "1", ValueBytes: size, Payload: &Payload{Open: func(ctx context.Context) (io.ReadCloser, error) {
+			calls.Add(1)
+			close(started)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}},
+		{Offset: "2", ValueBytes: size, Payload: &Payload{Open: func(context.Context) (io.ReadCloser, error) {
+			return nil, ErrPayloadExpired
+		}}},
+		{Offset: "3", ValueBytes: size, Payload: &Payload{Open: func(context.Context) (io.ReadCloser, error) {
+			return nil, errors.New("private-broker-diagnostic")
+		}}},
+	})
+	inspect := func(mode, reader string) *http.Request {
+		body := `{"session":"` + schemaTab + `","reader":` + reader + `,"partition":0,"offset":"1","mode":"` + mode + `"}`
+		return httptest.NewRequest(http.MethodPost, "/payload/inspect", strings.NewReader(body))
+	}
+	checkResponse(t, router, inspect("tree", "7"), http.StatusRequestEntityTooLarge)
+	checkResponse(t, router, inspect("json", "6"), http.StatusNotFound)
+	if calls.Load() != 0 {
+		t.Fatal("invalid request contacted the broker")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		router.ServeHTTP(httptest.NewRecorder(), inspect("json", "7").WithContext(ctx))
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("large JSON read did not start")
+	}
+	download := func(offset string) *http.Request {
+		return httptest.NewRequest(http.MethodGet, "/payload?session="+schemaTab+"&reader=7&partition=0&offset="+offset, nil)
+	}
+	checkResponse(t, router, download("2"), http.StatusGone)
+	w := checkResponse(t, router, download("3"), http.StatusServiceUnavailable)
+	if strings.Contains(w.Body.String(), "private-broker") {
+		t.Fatal("broker diagnostic leaked in HTTP error")
+	}
+	s.clearPayloads(active)
+	if ctx.Err() != nil {
+		t.Fatal("a Kafka fetch held the workspace lock")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("client cancellation did not stop the fetch")
+	}
+	checkResponse(t, router, download("1"), http.StatusNotFound)
 }
 
 func (f *fixture) Inventory(context.Context, string) (Inventory, error) {
@@ -357,9 +422,61 @@ func (f *clusterFixture) Monitor(context.Context, MonitorRequest) Observation {
 	return Observation{Topics: []Topic{{Name: f.topic, Partitions: []int32{0}}}}
 }
 
+type testProfileHistory struct{ name string }
+
+func (h *testProfileHistory) Last() string         { return h.name }
+func (h *testProfileHistory) Remember(name string) { h.name = name }
+
+func TestLastProfileRequiresLiveWorkspace(t *testing.T) {
+	history := &testProfileHistory{"First"}
+	s := &server{features: Features{ProfileHistory: history}, profileName: "Second",
+		watches: make(map[string]*watch), wake: make(chan struct{}, 1), changed: make(chan struct{})}
+	const tab = "0123456789abcdef0123456789abcdef"
+	request := func(remember bool, status int, want string) {
+		t.Helper()
+		body, _ := json.Marshal(watchRequest{Session: tab, Remember: remember})
+		w := httptest.NewRecorder()
+		s.watch(w, httptest.NewRequest("PUT", "/watch", strings.NewReader(string(body))))
+		if w.Code != status || history.name != want {
+			t.Fatalf("watch returned %d and last profile %q, want %d and %q", w.Code, history.name, status, want)
+		}
+	}
+	request(true, 409, "First")
+	viewer, leave := s.register(t.Context(), tab)
+	defer leave()
+	// The backend allocates GroupDetails even without a group listing.
+	// That empty map is not proof of a working connection.
+	s.publish(Observation{TopicsError: context.DeadlineExceeded, GroupDetails: map[string]Detail{}}, MonitorRequest{RefreshMetadata: true})
+	request(true, 204, "First")
+	s.publish(Observation{}, MonitorRequest{Idle: true, RefreshMetadata: true})
+	request(true, 204, "First")
+	// A successful idle readiness check may have left cached topic names.
+	s.publish(Observation{Topics: []Topic{{Name: "cached"}}, GroupsError: context.DeadlineExceeded}, MonitorRequest{RefreshGroups: true})
+	request(true, 204, "First")
+	s.publish(Observation{GroupDetails: map[string]Detail{}}, MonitorRequest{TopicsVisible: true})
+	request(true, 204, "First")
+	s.publish(Observation{}, MonitorRequest{RefreshMetadata: true})
+	s.publish(Observation{}, MonitorRequest{TopicsVisible: true})
+	if payload, _, _ := s.monitoring(viewer); !payload.RememberProfile {
+		t.Fatal("workspace did not offer shared profile selection")
+	}
+	request(false, 204, "First")
+	request(true, 204, "Second")
+	history.name = "First"
+	s.publish(Observation{TopicsError: context.DeadlineExceeded, GroupsError: context.DeadlineExceeded},
+		MonitorRequest{RefreshMetadata: true, RefreshGroups: true})
+	request(true, 204, "First")
+	s.publish(Observation{TopicsError: context.DeadlineExceeded, GroupDetails: map[string]Detail{}}, MonitorRequest{RefreshGroups: true})
+	request(true, 204, "Second")
+	history.name = "First"
+	s.features.ProfileHistory = nil
+	request(true, 204, "First")
+}
+
 func TestLocalPickerOnlyConnectsSelectedProfileOnce(t *testing.T) {
 	var first, second atomic.Int32
-	h := clusterRoutes(t.Context(), Features{OnDemand: true}, []Cluster{
+	history := &testProfileHistory{"Second"}
+	h := clusterRoutes(t.Context(), Features{OnDemand: true, ProfileHistory: history}, []Cluster{
 		{Name: "First", Backend: &fixture{}, Connect: func() error { first.Add(1); return nil }},
 		{Name: "Second", Backend: &fixture{}, Connect: func() error { second.Add(1); return nil }},
 	})
@@ -378,6 +495,15 @@ func TestLocalPickerOnlyConnectsSelectedProfileOnce(t *testing.T) {
 	var links []profileLink
 	if err := json.Unmarshal([]byte(get("/connections")), &links); err != nil || len(links) != 2 || links[0].Active || links[1].Active {
 		t.Fatalf("picker links: %+v, %v", links, err)
+	}
+	if links[0].LastUsed || !links[1].LastUsed || links[1].Name != "Second" {
+		t.Fatalf("missing last profile: %+v", links)
+	}
+	history.name = "First"
+	var updated []profileLink
+	if err := json.Unmarshal([]byte(get("/connections")), &updated); err != nil || len(updated) != 2 ||
+		!updated[0].LastUsed || updated[1].LastUsed || updated[1].URL != links[1].URL {
+		t.Fatalf("picker did not reload preference with stable URLs: %+v, %v", updated, err)
 	}
 	if first.Load() != 0 || second.Load() != 0 {
 		t.Fatal("picker opened a connection")

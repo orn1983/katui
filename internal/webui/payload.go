@@ -3,6 +3,7 @@ package webui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,8 +15,21 @@ import (
 
 const retainedRecords = 200
 
+var ErrPayloadExpired = errors.New("original record no longer available")
+
+// Hosted workspaces share a process. Bound concurrent large fetches through
+// rendering or download, without blocking previews or other workspace APIs.
+var largePayloadSlots = make(chan struct{}, 4)
+
+type largePayloadReader struct{ io.ReadCloser }
+
+func (r largePayloadReader) Close() error {
+	defer func() { <-largePayloadSlots }()
+	return r.ReadCloser.Close()
+}
+
 type Payload struct {
-	Open       func() (io.ReadCloser, error)
+	Open       func(context.Context) (io.ReadCloser, error)
 	Release    func()
 	ProtoHints []string
 }
@@ -59,6 +73,23 @@ type retainedPayload struct {
 	size    int
 }
 
+func (row retainedPayload) open(ctx context.Context) (io.ReadCloser, error) {
+	if row.size <= 64<<10 {
+		return row.payload.Open(ctx)
+	}
+	select {
+	case largePayloadSlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	reader, err := row.payload.Open(ctx)
+	if err != nil {
+		<-largePayloadSlots
+		return nil, err
+	}
+	return largePayloadReader{reader}, nil
+}
+
 func (s *server) retain(active *watch, reader uint32, records []Record) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -84,13 +115,13 @@ func (s *server) clearPayloads(active *watch) {
 
 func releasePayloads(rows []retainedPayload) {
 	for _, row := range rows {
-		if row.payload != nil {
+		if row.payload != nil && row.payload.Release != nil {
 			row.payload.Release()
 		}
 	}
 }
 
-func (s *server) openPayload(w http.ResponseWriter, session string, key payloadKey) (io.ReadCloser, int, []string, error) {
+func (s *server) lookupPayload(w http.ResponseWriter, session string, key payloadKey) retainedPayload {
 	auditFields(w, "partition", key.partition)
 	if offset, err := strconv.ParseInt(key.offset, 10, 64); err == nil && offset >= 0 {
 		auditFields(w, "offset", offset)
@@ -101,12 +132,37 @@ func (s *server) openPayload(w http.ResponseWriter, session string, key payloadK
 		for _, row := range active.payloads {
 			if row.key == key && row.payload != nil {
 				auditFields(w, "topic", auditText(active.readerTopic))
-				reader, err := row.payload.Open()
-				return reader, row.size, row.payload.ProtoHints, err
+				return row
 			}
 		}
 	}
-	return nil, 0, nil, fmt.Errorf("full value unavailable")
+	return retainedPayload{}
+}
+
+func (s *server) openPayload(w http.ResponseWriter, r *http.Request, session string, key payloadKey, limit int) (io.ReadCloser, retainedPayload) {
+	row := s.lookupPayload(w, session, key)
+	if row.payload == nil {
+		http.Error(w, "full value unavailable", http.StatusNotFound)
+		return nil, row
+	}
+	if limit > 0 && row.size > limit {
+		http.Error(w, fmt.Sprintf("This view supports up to %d MiB. Download the full value instead.", limit>>20), http.StatusRequestEntityTooLarge)
+		return nil, row
+	}
+	// Open can contact Kafka. Never hold the workspace lock across a fetch.
+	reader, err := row.open(r.Context())
+	if err != nil {
+		if errors.Is(err, ErrPayloadExpired) {
+			http.Error(w, "The original record is no longer available from Kafka.", http.StatusGone)
+		} else {
+			http.Error(w, "Could not read the full value. Try again or check your connection.", http.StatusServiceUnavailable)
+		}
+		return nil, row
+	}
+	// Both inspection and download hold a shared large-payload slot until
+	// the response finishes. Bound the time a stalled client can keep it.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
+	return reader, row
 }
 
 func (s *server) downloadPayload(w http.ResponseWriter, r *http.Request) {
@@ -122,23 +178,20 @@ func (s *server) downloadPayload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid record", http.StatusBadRequest)
 		return
 	}
-	reader, size, _, err := s.openPayload(w, query.Get("session"), payloadKey{uint32(id), int32(partition), strconv.FormatInt(offset, 10)})
-	if err != nil {
-		http.Error(w, "full value unavailable", http.StatusNotFound)
+	reader, row := s.openPayload(w, r, query.Get("session"), payloadKey{uint32(id), int32(partition), strconv.FormatInt(offset, 10)}, 0)
+	if reader == nil {
 		return
 	}
 	defer reader.Close()
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=partition-%d-offset-%d.bin", partition, offset))
-	w.Header().Set("Content-Length", strconv.Itoa(size))
-	if n, err := io.Copy(w, reader); err != nil || n != int64(size) {
+	w.Header().Set("Content-Length", strconv.Itoa(row.size))
+	if n, err := io.Copy(w, reader); err != nil || n != int64(row.size) {
 		auditOutcome(w, "failed")
 	}
 }
 
 func (s *server) inspectPayload(w http.ResponseWriter, r *http.Request) {
-	const inputLimit = 1 << 20
 	var req struct {
 		Session   string `json:"session"`
 		SchemaID  string `json:"schema_id"`
@@ -167,24 +220,25 @@ func (s *server) inspectPayload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auditFields(w, "format", req.Mode)
-	reader, size, hints, err := s.openPayload(w, req.Session, payloadKey{req.Reader, req.Partition, req.Offset})
-	if err != nil {
-		http.Error(w, "full value unavailable", http.StatusNotFound)
+	inputLimit := 1 << 20
+	if req.Mode == "json" {
+		// The text formatter bounds its output without building a decoded tree.
+		inputLimit = 8 << 20
+	}
+	reader, row := s.openPayload(w, r, req.Session, payloadKey{req.Reader, req.Partition, req.Offset}, inputLimit)
+	if reader == nil {
 		return
 	}
 	defer reader.Close()
-	if size > inputLimit {
-		http.Error(w, "structured inspection supports up to 1 MiB", http.StatusRequestEntityTooLarge)
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(reader, inputLimit))
-	if err != nil || len(data) != size {
+	data := make([]byte, row.size)
+	if _, err := io.ReadFull(reader, data); err != nil {
 		http.Error(w, "could not read the full record", http.StatusGone)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	var out Inspection
+	var err error
 	if useSchema {
 		s.mu.Lock()
 		active := s.watches[req.Session]
@@ -201,7 +255,7 @@ func (s *server) inspectPayload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "load a Protobuf schema first", http.StatusBadRequest)
 			return
 		}
-		out, err = schema.Decode(ctx, data, hints, req.InspectOptions)
+		out, err = schema.Decode(ctx, data, row.payload.ProtoHints, req.InspectOptions)
 	} else {
 		out, err = s.backend.Inspect(ctx, data, req.InspectOptions)
 	}
@@ -210,5 +264,7 @@ func (s *server) inspectPayload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(out)
+	if err := json.NewEncoder(w).Encode(out); err != nil {
+		auditOutcome(w, "failed")
+	}
 }

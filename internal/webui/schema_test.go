@@ -67,7 +67,7 @@ func TestSchemaPreviewAndApply(t *testing.T) {
 	_, leaveOther := s.register(t.Context(), other)
 	defer leaveOther()
 	s.retain(tab, 1, []Record{{Offset: "0", ValueBytes: 1, Payload: &Payload{
-		Open:    func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("v")), nil },
+		Open:    func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("v")), nil },
 		Release: func() {},
 	}}})
 	router := s.routes()

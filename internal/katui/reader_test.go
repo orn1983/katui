@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/orn1983/katui/internal/webui"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
@@ -201,7 +203,7 @@ func TestKafkaFiniteReaderIntegration(t *testing.T) {
 	}
 	defer client.Close()
 	admin := kadm.NewClient(client)
-	b := &broker{options: o, admin: admin}
+	b := &broker{options: o, client: client, admin: admin}
 	topic := fmt.Sprintf("katui-test-finite-%d", time.Now().UnixNano())
 	if _, err := admin.CreateTopic(ctx, 2, 1, map[string]*string{"max.message.bytes": ptr("4194304")}, topic); err != nil {
 		t.Fatal(err)
@@ -237,6 +239,25 @@ func TestKafkaFiniteReaderIntegration(t *testing.T) {
 		if record.id.Partition == 1 {
 			if got, err := record.full(); err != nil || !bytes.Equal(got, value) {
 				t.Fatalf("large batch record: got %d bytes, err=%v", len(got), err)
+			}
+			// The Web reader has no disk quota by default. Verify a real
+			// Kafka broker returns the full batch on an exact-offset re-read.
+			web := &webBroker{broker: b}
+			var rows []webui.Record
+			read := webui.ReadOptions{Topic: topic, Partitions: []int32{1}, Start: "beginning"}
+			if err := web.Read(ctx, read, nil, func(update webui.Update) bool {
+				rows = append(rows, update.Records...)
+				return true
+			}); err != nil || len(rows) != 1 || rows[0].Payload == nil {
+				t.Fatalf("web reader: %d records, err=%v", len(rows), err)
+			}
+			rc, err := rows[0].Payload.Open(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rc.Close()
+			if got, err := io.ReadAll(rc); err != nil || !bytes.Equal(got, value) {
+				t.Fatalf("web re-read: got %d bytes, err=%v", len(got), err)
 			}
 			return
 		}

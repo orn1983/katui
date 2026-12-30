@@ -168,6 +168,29 @@ async function saveProfile(data, scope, store) {
   entry.ciphertext = await crypto.subtle.encrypt({name: "AES-GCM", iv: entry.iv},
     await profileKey(entry), encoder.encode(JSON.stringify(data)));
   await store("readwrite", profiles => profiles.add(entry));
+  return entry.id;
+}
+
+// Remember only a saved profile ID or a fingerprint of a file entry. Never
+// copy imported credentials, form fields or workspace URLs into preferences.
+function profilePreference(scope) {
+  const key = "katui-last-profile/" + scope;
+  function read() {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+  function save(id) {
+    try {
+      if (id) localStorage.setItem(key, id);
+      else localStorage.removeItem(key);
+    } catch {} // A blocked preference store must not interrupt a connection.
+  }
+  async function fileID(name, brokers) {
+    try {
+      const hash = await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify([scope, name, brokers])));
+      return "file:" + btoa(String.fromCharCode(...new Uint8Array(hash)));
+    } catch { return null; }
+  }
+  return {read, save, fileID};
 }
 
 async function readProfile(entry) {
@@ -305,8 +328,10 @@ async function connect(load, save) {
   }
 }
 
-async function savedProfiles(scope, store) {
+async function savedProfiles(scope, store, preference) {
   const rows = el("saved-profiles");
+  const last = preference.read();
+  let preferred;
   for (const entry of await store("readonly", profiles => profiles.index("scope").getAll(scope))) {
     const row = document.createElement("div");
     row.className = "profile-row";
@@ -328,7 +353,7 @@ async function savedProfiles(scope, store) {
         if (!current) throw new Error("This profile has been removed. Reload to refresh the list.");
         const profile = await readProfile(current);
         return profile.plaintext ? anonymousConnection(profile) : profile;
-      });
+      }, () => preference.save(entry.id));
     } catch {
       open.textContent = "Unable to unlock this profile";
       open.disabled = true;
@@ -339,6 +364,7 @@ async function savedProfiles(scope, store) {
       if (!confirm("Remove " + open.textContent + " from this browser?")) return;
       try {
         await store("readwrite", profiles => profiles.delete(index));
+        if (preference.read() === entry.id) preference.save(null);
         row.remove();
         el("saved").hidden = !rows.childElementCount;
       } catch {
@@ -346,9 +372,14 @@ async function savedProfiles(scope, store) {
       }
     };
     row.append(open, forget);
-    rows.append(row);
+    if (!open.disabled && entry.id === last) {
+      preferred = open;
+      row.insertBefore(document.createTextNode("Last used"), forget);
+      rows.prepend(row);
+    } else rows.append(row);
   }
   el("saved").hidden = !rows.childElementCount;
+  if (document.activeElement === document.body) preferred?.focus();
 }
 
 async function startPicker() {
@@ -359,13 +390,22 @@ async function startPicker() {
   if (login.connection) showCurrent(login.connection);
   let store;
   let scope;
+  let preference;
+  const imported = setupProfileImport(() => preference);
   form.onsubmit = event => {
     event.preventDefault();
-    connect(formData, el("remember").checked ? data => saveProfile(data, scope, store) : null);
+    const remember = el("remember").checked;
+    const selected = imported.selected();
+    connect(formData, async data => {
+      if (remember) preference.save(await saveProfile(data, scope, store));
+      else if (preference && selected && selected.name === data.name && selected.brokers === data.brokers) {
+        const id = await preference.fileID(selected.name, selected.brokers);
+        if (id) preference.save(id);
+      }
+    });
   };
   if (login.allowPlaintext) el("mechanism").add(new Option("Anonymous plaintext (no TLS)", "plaintext"));
   el("mechanism").onchange = connectionFields;
-  const enableLinking = setupProfileImport();
   if (login.kafkaOnly) {
     el("storage-hint").textContent = "Anyone using this browser profile can reuse saved logins. Leave unchecked on shared devices.";
   }
@@ -374,11 +414,12 @@ async function startPicker() {
   try {
     const hash = await crypto.subtle.digest("SHA-256", profileScope());
     scope = btoa(String.fromCharCode(...new Uint8Array(hash)));
+    preference = profilePreference(scope);
     store = await profileStore();
     if (!leaving && typeof window.showOpenFilePicker === "function") {
-      enableLinking(configLink(scope, store));
+      imported.enableLinking(configLink(scope, store));
     }
-    await savedProfiles(scope, store);
+    await savedProfiles(scope, store, preference);
     el("remember").disabled = false;
   } catch {
     el("storage-hint").textContent = "Device storage unavailable. Credentials will last for this session only.";

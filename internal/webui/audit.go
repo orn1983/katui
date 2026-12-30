@@ -62,6 +62,7 @@ func auditRoute(path string) string {
 		"/connections", "/events", "/watch", "/reader", "/payload", "/payload/inspect", "/inspector",
 		"/schema", "/schema/apply", "/inventory/clusters", "/inventory/acls", "/inventory/scram",
 		"/admin/fields/topic-info", "/admin/fields/settings", "/admin/fields/offsets",
+		"/admin/fields/catalog", "/admin/fields/preview",
 		"/admin/review", "/admin/apply", "/produce/review", "/produce/send":
 		return path
 	}

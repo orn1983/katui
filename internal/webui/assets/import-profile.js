@@ -96,13 +96,14 @@ function fillSecurity(config, profile) {
   status.textContent = hints.join(" ") || "Review your connection, then press Connect.";
 }
 
-export function setupProfileImport() {
+export function setupProfileImport(preference) {
   const input = el("import-file");
   const picker = el("import-profile");
   const client = el("import-client-file");
   const status = el("import-status");
   const hint = status.textContent;
   let profiles = new Map();
+  let edited = false;
   // Catalog reads share a revision so the latest user action wins.
   const catalog = {revision: 0, linked: false, clear: clearCatalog, show: showCatalog};
 
@@ -137,7 +138,7 @@ export function setupProfileImport() {
     status.textContent = hint;
   }
 
-  function showCatalog(entries, {linked = false, focus = true} = {}) {
+  async function showCatalog(entries, {linked = false, focus = true} = {}) {
     clearCatalog();
     profiles = entries;
     catalog.linked = linked;
@@ -146,8 +147,25 @@ export function setupProfileImport() {
     status.textContent = "Choose a profile to fill the form. Only the selected connection is sent when you press Connect.";
     picker.parentElement.hidden = false;
     if (focus) picker.focus();
+    const recent = preference();
+    const last = recent?.read();
+    if (!last?.startsWith("file:")) return;
+    const revision = catalog.revision;
+    for (const [name, profile] of profiles) {
+      const id = await recent.fileID(name, profile.brokers.join(", "));
+      // A delayed file read must never replace edits or a later selection.
+      if (revision !== catalog.revision || edited || picker.value || el("connect-form").inert) return;
+      if (last === id) {
+        picker.value = name;
+        selectProfile();
+        return;
+      }
+    }
   }
 
+  el("connect-form").addEventListener("input", event => {
+    if (event.target !== input) edited = true;
+  });
   el("connect-form").addEventListener("reset", () => {
     catalog.revision++;
     clearCatalog();
@@ -178,7 +196,13 @@ export function setupProfileImport() {
     }
   };
 
-  return store => setupLink(store, catalog);
+  return {
+    enableLinking: store => setupLink(store, catalog),
+    selected() {
+      const name = picker.value;
+      if (profiles.has(name)) return {name, brokers: profiles.get(name).brokers.join(", ")};
+    },
+  };
 }
 
 async function setupLink(store, catalog) {
@@ -243,7 +267,7 @@ async function setupLink(store, catalog) {
         }
       }
       if (handle) status.textContent = "Linked to " + file.name + ". Reload to read changes.";
-      if (!cancelled()) catalog.show(result.profiles, {linked: !!handle, focus: !automatic});
+      if (!cancelled()) await catalog.show(result.profiles, {linked: !!handle, focus: !automatic});
     } catch (error) {
       if (cancelled() || error.name === "AbortError") return;
       status.textContent = handle ? "Cannot read the linked file. Retry or unlink it and choose it again."

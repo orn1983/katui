@@ -13,7 +13,20 @@ let selectedTopic = "";
 let topic = "";
 let stream;
 let hostedSession;
+
+function messagesEmpty() {
+  return !records.size && !readerBusy && !pendingRead && !activeReaderStates.has(readerState);
+}
+
 function showWorkspace(name, consumerTopic = "") {
+  if (name === "messages" && workspace !== name && messagesEmpty()) {
+    const target = (workspace === "topics" && selectedTopic) || topic || selectedTopic;
+    if (target && catalog.some(item => item.name === target)) return openMessages(target);
+  }
+  activateWorkspace(name, consumerTopic);
+}
+
+function activateWorkspace(name, consumerTopic = "") {
   if (name === "groups" && groupTopic !== consumerTopic) {
     groupTopic = consumerTopic;
     selectedGroup = "";
@@ -37,6 +50,7 @@ function showWorkspace(name, consumerTopic = "") {
       tab.tabIndex = active ? 0 : -1;
     }
     drawOverview();
+    if (name === "messages") drawInspector(records.get(selectedRecord));
     window.scrollTo(0, 0);
   }
   const tab = $(name + "-tab");
@@ -80,7 +94,7 @@ function drawTopicDetails() {
   drawPartitionSample("topic", topicDetail);
 }
 
-async function openMessages(chosenTopic = selectedTopic) {
+async function openMessages(chosenTopic = selectedTopic, {consume = false, partition = null} = {}) {
   if (!catalog.some(item => item.name === chosenTopic) || readerBusy) return false;
   if (topic !== chosenTopic) {
     if (activeReaderStates.has(readerState) && !await readerCommand("stop")) return false;
@@ -94,8 +108,15 @@ async function openMessages(chosenTopic = selectedTopic) {
     clearRecords();
     restoreTopicSchema();
   }
-  showWorkspace("messages");
-  if (!$("tail").disabled) $("tail").focus();
+  activateWorkspace("messages");
+  if (partition !== null) {
+    if (![...$("partition").options].some(option => option.value === String(partition))) return false;
+    $("partition").value = String(partition);
+  }
+  if (consume || partition !== null || messagesEmpty()) {
+    $("consume-options").focus();
+    openConsume(partition);
+  } else if (!$("tail").disabled) $("tail").focus();
   return true;
 }
 

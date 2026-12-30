@@ -181,26 +181,23 @@ function closeDetails(kind) {
   watchDetails();
 }
 
-async function consumePartition(kind) {
+function consumePartition(kind) {
   const key = $(kind + "-chart-partition").value;
   const detail = kind === "topic" ? topicDetail : groupDetail;
   const part = detail?.partitions?.find(p => partitionKey(p) === key);
   if (!part || detail.name !== (kind === "topic" ? selectedTopic : selectedGroup)) return;
   const name = kind === "topic" ? selectedTopic : part.topic;
-  if (!await openMessages(name) || $("consume-options").disabled) return;
-  if (![...$("partition").options].some(option => option.value === String(part.id))) return;
-  $("partition").value = String(part.id);
-  if ($("partition").selectedIndex >= 0) openConsume(part.id);
+  return openMessages(name, {partition: part.id});
 }
 
-async function consumeFromTopics(catalogRow, origin) {
+function consumeFromTopics(catalogRow, origin) {
   if (origin?.closest("#topic-metrics, #topic-history, #topic-chart-picker") && !$("topic-metrics").hidden) {
     return consumePartition("topic");
   }
   const row = catalogActionRow(catalogRow, true);
   if (!row) return;
   row.click();
-  if (await openMessages()) openConsume();
+  return openMessages(selectedTopic, {consume: true});
 }
 
 function filterForWorkspace() {
@@ -238,11 +235,11 @@ function moveRow(rows, distance) {
   focusRow(rows[index], rows);
 }
 
-// Partition pickers form one Tab stop. Moving focus must preserve the checks.
-function bindPartitionList(list) {
-  const inputs = () => [...list.querySelectorAll("input")];
+// Pickers form one Tab stop. Moving focus must preserve any checks.
+function bindChoiceList(list, selector) {
+  const inputs = () => [...list.querySelectorAll(selector)];
   list.addEventListener("focusin", event => {
-    if (event.target.matches("input") && event.target.tabIndex !== 0) focusRow(event.target, inputs());
+    if (event.target.matches(selector) && event.target.tabIndex !== 0) focusRow(event.target, inputs());
   });
   list.onkeydown = event => {
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -277,6 +274,7 @@ function focusRecordPane() {
   if (inInspector) {
     focusRecords();
   } else {
+    drawInspector(records.get(selectedRecord));
     const view = $("payload").hidden ? $("structured-payload") : $("payload");
     (view.hidden ? $("payload-view") : view).focus();
   }
@@ -286,6 +284,7 @@ function zoomRecordPane() {
   const panel = $("messages-panel");
   if (panel.dataset.zoom) {
     delete panel.dataset.zoom;
+    drawInspector(records.get(selectedRecord));
     return;
   }
   panel.dataset.zoom = panel.querySelector(".inspector").contains(document.activeElement) ? "inspector" : "records";
@@ -293,7 +292,7 @@ function zoomRecordPane() {
 
 function backFromMessages() {
   if ($("messages-panel").dataset.zoom) {
-    delete $("messages-panel").dataset.zoom;
+    zoomRecordPane();
   } else {
     showWorkspace(backTo.messages, groupTopic);
     focusWorkspaceRows();
@@ -654,6 +653,15 @@ function showKeyboardReference() {
       const rows = Object.entries(modalKeys[id]).map(([key, [, label]]) => ["Alt+" + key.toUpperCase(), label]);
       if (id === "consume") rows.unshift(["a / n", "All / none outside text fields"], ["Space / Enter", "Toggle partition"],
         ["↑ ↓ / j k", "Move in partitions or change Start"]);
+      if (id === "admin-dialog") rows.unshift(
+        ["Alt+O", "Find a setting in Create topic, or focus Action"],
+        ["Alt+F", "Filter topic info"],
+        ["Alt+B", "Find a setting in Configure topic"],
+        ["↑ ↓ / j k", "Move through setting results"],
+        ["Enter / Alt+S", "Choose a setting"],
+        ["Alt+V", "Focus the active value"],
+        ["Alt+D", "Focus Use broker default, then Space to toggle"],
+      );
       sections.push([name, rows]);
     }
   }

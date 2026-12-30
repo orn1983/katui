@@ -17,7 +17,7 @@ let readerBusy = false;
 let readerFollowing = false;
 let positionMode = "recent";
 const startPositions = {recent: "100", offset: "0", timestamp: ""};
-const activeReaderStates = new Set(["STARTING", "READING", "PAUSED", "RECONNECTING"]);
+const activeReaderStates = new Set(["STARTING", "CONNECTING", "READING", "PAUSED", "RECONNECTING"]);
 const recordKey = record => record.partition + ":" + record.offset;
 
 function clearRecords() {
@@ -167,7 +167,7 @@ function updateReaderControls() {
 
 function setReaderState(state, info = "") {
   readerState = state;
-  const labels = {IDLE: "Idle", STARTING: "Starting…", READING: readerFollowing ? "Live" : "Reading",
+  const labels = {IDLE: "Idle", STARTING: "Starting…", CONNECTING: "Connecting…", READING: readerFollowing ? "Live" : "Reading",
     PAUSED: "Paused", ERROR: "Read failed", RECONNECTING: "Kafka reconnecting…", COMPLETE: "Complete",
     STOPPED: "Stopped", INTERRUPTED: "Interrupted"};
   $("reader-state").textContent = labels[state] || state;
@@ -289,7 +289,7 @@ function initRecords() {
   $("consume-options").onclick = () => openConsume();
   const partitions = $("consume-partitions");
   partitions.onchange = updatePartitionCount;
-  bindPartitionList(partitions);
+  bindChoiceList(partitions, "input");
   $("consume-all").onclick = () => checkPartitions(true);
   $("consume-none").onclick = () => checkPartitions(false);
   $("consume-cancel").onclick = () => { if (!readerBusy) $("consume").close(); };

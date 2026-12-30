@@ -73,6 +73,7 @@ type Features struct {
 	anonymous            bool // This workspace uses a hosted, unauthenticated Kafka listener.
 	OnDemand             bool // Connect on selection and suspend polling without viewers.
 	SharedInspectors     bool // Personal loopback servers only.
+	ProfileHistory       ProfileHistory
 }
 
 type server struct {
@@ -132,7 +133,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("PUT /reader", s.readCommand)
 	mux.HandleFunc("GET /inventory/{view}", s.inventory)
 	mux.HandleFunc("GET /admin/fields/topic-info", s.adminFields("topic-info"))
-	mux.HandleFunc("GET /connections", listProfiles(s.profiles))
+	mux.HandleFunc("GET /connections", listProfiles(s.profiles, nil))
 	mux.HandleFunc("GET /payload", s.downloadPayload)
 	mux.HandleFunc("POST /payload/inspect", s.inspectPayload)
 	mux.HandleFunc("POST /schema", s.uploadSchema)
@@ -145,6 +146,8 @@ func (s *server) routes() http.Handler {
 		mux.HandleFunc("POST /produce/send", s.sendProduce)
 	}
 	if s.features.Admin {
+		mux.HandleFunc("GET /admin/fields/catalog", s.adminFields("catalog"))
+		mux.HandleFunc("POST /admin/fields/preview", previewSetting)
 		mux.HandleFunc("GET /admin/fields/settings", s.adminFields("settings"))
 		mux.HandleFunc("GET /admin/fields/offsets", s.adminFields("offsets"))
 		mux.HandleFunc("POST /admin/review", s.reviewAdmin)
@@ -309,8 +312,8 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 }
 
 func Serve(ctx context.Context, address string, hosts AllowedHosts, features Features, clusters []Cluster) error {
-	if features.SharedInspectors && (!LocalAddress(address) || len(hosts) != 0) {
-		return fmt.Errorf("shared inspector preferences require a private loopback listener")
+	if (features.SharedInspectors || features.ProfileHistory != nil) && (!LocalAddress(address) || len(hosts) != 0) {
+		return fmt.Errorf("local Katui preferences require a private loopback listener")
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()

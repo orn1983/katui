@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/orn1983/katui/internal/topicconfig"
 	"github.com/rivo/tview"
 )
 
@@ -38,10 +39,11 @@ func (u *ui) topicForm(topic, initial string) {
 	body := tview.NewFlex()
 	if u.width < 100 {
 		body.SetDirection(tview.FlexRow)
+		form.SetBorderPadding(0, 0, 1, 1)
 	}
 	content := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(body, 0, 1, true)
 	useBrokerDefault := false
-	updateDurationHelp := topicDurationHelp(content, key, value, func() bool {
+	updateHelp := topicSettingHelp(content, key, value, func() bool {
 		return operation == opConfig && !useBrokerDefault
 	})
 	d := u.dialog(initial, content, form)
@@ -56,9 +58,10 @@ func (u *ui) topicForm(topic, initial string) {
 	loadingEditor := false
 	var visible []string
 	drawSettings := func() {
-		selected := ""
+		query := strings.TrimSpace(search.GetText())
+		selected := query
 		row, col := table.GetSelection()
-		if row > 0 && row <= len(visible) {
+		if !search.HasFocus() && row > 0 && row <= len(visible) {
 			selected = visible[row-1]
 		}
 		top, left := table.GetOffset()
@@ -68,7 +71,6 @@ func (u *ui) topicForm(topic, initial string) {
 		for i, heading := range headers {
 			table.SetCell(0, i, tableCell(heading, widths[i]).SetSelectable(false))
 		}
-		active := 1
 		for _, k := range sortedKeys(settings) {
 			s := settings[k]
 			display, raw := s.displayValues(k)
@@ -76,22 +78,23 @@ func (u *ui) topicForm(topic, initial string) {
 			if s.readOnly {
 				source += " · read-only"
 			}
-			if !has(strings.Join([]string{k, raw, display, source}, " "), search.GetText()) {
-				continue
+			if query != "" {
+				hint := topicconfig.Lookup(k)
+				fields := []string{k, raw, display, source, hint.Help, strings.Join(hint.Examples, " ")}
+				if !has(strings.Join(fields, " "), query) {
+					continue
+				}
 			}
 			visible = append(visible, k)
 			i := len(visible)
-			if k == selected {
-				active = i
-			}
 			edit, changed := edits[k]
 			if changed {
 				display = edit.value
 				if edit.inherit {
 					display = "Broker default"
 				} else if edit.err == nil {
-					if duration := humanConfigDuration(k, edit.raw); duration != "" {
-						display = duration
+					if human := topicconfig.Human(k, edit.raw); human != "" {
+						display = human
 					}
 				}
 				display = "→ " + display
@@ -104,7 +107,7 @@ func (u *ui) topicForm(topic, initial string) {
 				table.SetCell(i, j, cell)
 			}
 		}
-		table.SetSelectable(len(visible) > 0, false).Select(min(active, len(visible)), col).SetOffset(top, left)
+		table.SetSelectable(len(visible) > 0, false).Select(topicSettingRow(visible, selected), col).SetOffset(top, left)
 	}
 	search.SetChangedFunc(func(string) { drawSettings() })
 	search.SetDoneFunc(func(e tcell.Key) {
@@ -124,7 +127,7 @@ func (u *ui) topicForm(topic, initial string) {
 		}
 		edit, edited := edits[k]
 		if !edited {
-			edit.value = durationEditValue(k, s.value)
+			edit.value = topicconfig.EditValue(k, s.value)
 		}
 		loadingEditor = true
 		useBrokerDefault = edit.inherit
@@ -136,7 +139,7 @@ func (u *ui) topicForm(topic, initial string) {
 		inherit.SetFinishedFunc(nil)
 		inherit.SetDisabled(false)
 		loadingEditor = false
-		updateDurationHelp()
+		updateHelp()
 		if edit.inherit {
 			focusForm(u, form, 4)
 		} else {
@@ -152,10 +155,10 @@ func (u *ui) topicForm(topic, initial string) {
 		next := settingEdit{value: value.GetText(), inherit: useDefault}
 		previous, edited := edits[k]
 		if !useDefault {
-			next.raw, next.err = configValue(k, next.value)
+			next.raw, next.err = topicconfig.Parse(k, next.value)
 		}
 		current := settings[k].value
-		if !useDefault && (next.value == durationEditValue(k, current) || next.err == nil && next.raw == current) {
+		if !useDefault && (next.value == topicconfig.EditValue(k, current) || next.err == nil && next.raw == current) {
 			if !edited {
 				return
 			}
@@ -174,7 +177,7 @@ func (u *ui) topicForm(topic, initial string) {
 		}
 	}
 	value.SetChangedFunc(func(string) {
-		updateDurationHelp()
+		updateHelp()
 		rememberEdit(inherit.IsChecked())
 	})
 	inherit.SetChangedFunc(func(useDefault bool) {
@@ -188,7 +191,7 @@ func (u *ui) topicForm(topic, initial string) {
 		if valueFocused {
 			focusForm(u, form, 4)
 		}
-		updateDurationHelp()
+		updateHelp()
 		rememberEdit(useDefault)
 	})
 	busy := false
@@ -279,7 +282,7 @@ func (u *ui) topicForm(topic, initial string) {
 		if !edit && form.GetFormItemCount() == 5 {
 			form.RemoveFormItem(4).RemoveFormItem(3).RemoveFormItem(2)
 		}
-		updateDurationHelp()
+		updateHelp()
 		body.Clear().AddItem(form, 0, 1, true)
 		if edit {
 			discard.SetLabel(buttonLabel("Discard", "Esc"))
@@ -318,6 +321,13 @@ func (u *ui) topicForm(topic, initial string) {
 			if operation == opConfig && key.GetText() != "" && !useBrokerDefault {
 				focusForm(u, form, 3)
 			}
+		case 'e':
+			if operation == opConfig && !useBrokerDefault && !busy {
+				u.topicValueExamples(key.GetText(), func(example string) {
+					value.SetText(example)
+					focusForm(u, form, 3)
+				})
+			}
 		case 'd':
 			if operation == opConfig && (value.HasFocus() || inherit.HasFocus()) {
 				inherit.SetChecked(!useBrokerDefault)
@@ -329,34 +339,6 @@ func (u *ui) topicForm(topic, initial string) {
 	})
 	render()
 	focusForm(u, form, 0)
-}
-
-// topicDurationHelp adds a human-readable preview for millisecond settings.
-func topicDurationHelp(content *tview.Flex, key, value *tview.InputField, enabled func() bool) func() {
-	durationHelp := tview.NewTextView().SetWordWrap(true)
-	updateDurationHelp := func() {
-		k := strings.TrimSpace(key.GetText())
-		if !enabled() || !strings.HasSuffix(k, ".ms") {
-			content.RemoveItem(durationHelp)
-			return
-		}
-		if content.GetItemCount() == 1 {
-			content.AddItem(durationHelp, 3, 0, false)
-		}
-		input := strings.TrimSpace(value.GetText())
-		preview := "Enter a duration or a whole number of milliseconds."
-		if input != "" {
-			if raw, err := configValue(k, input); err != nil {
-				preview = err.Error()
-			} else {
-				preview = describeConfigValue(k, raw)
-			}
-		}
-		durationHelp.SetText("Units  ms s m h d w mo   ·   1mo = 30d   ·   e.g. 1.2d, 6.5w, 1h30m\n" + preview)
-	}
-	key.SetChangedFunc(func(string) { updateDurationHelp() })
-	value.SetChangedFunc(func(string) { updateDurationHelp() })
-	return updateDurationHelp
 }
 
 func (u *ui) groupForm(group, scope, topic string, partition int32) {

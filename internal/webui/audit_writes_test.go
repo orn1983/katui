@@ -24,7 +24,8 @@ func (*writeAuditBackend) PrepareProduce(_ context.Context, d Draft, _ Schema) (
 }
 
 func (*writeAuditBackend) PrepareAdmin(_ context.Context, d AdminDraft) (AdminReview, error) {
-	return AdminReview{Summary: "secret-plan", Confirm: "secret-phrase", Apply: func(context.Context, string) AdminResult {
+	// Simulate normalizing a redundant setting out of the submitted draft.
+	return AdminReview{Summary: "secret-plan", Confirm: "secret-phrase", SettingCount: 1, Apply: func(context.Context, string) AdminResult {
 		return AdminResult{Accepted: d.Action != "group-reset" && d.Action != "topic-delete", Uncertain: d.Action == "topic-delete", Message: "secret-result"}
 	}}, nil
 }
@@ -56,6 +57,8 @@ func TestWriteAuditUsesReviewedTargetsAndKafkaOutcomes(t *testing.T) {
 		}
 		return res.Body.String()
 	}
+	request("GET", "/admin/fields/catalog", "", 200, `"route":"/admin/fields/catalog"`)
+	request("POST", "/admin/fields/preview", `{"name":"secret.ms","value":"1.2d"}`, 200, `"route":"/admin/fields/preview"`)
 	request("GET", "/admin/fields/offsets?target=shipping", "", 200, `"group":"shipping"`)
 	request("GET", "/admin/fields/topic-info?target=orders", "", 200, `"topic":"orders"`)
 	for _, tc := range []struct {
@@ -67,7 +70,7 @@ func TestWriteAuditUsesReviewedTargetsAndKafkaOutcomes(t *testing.T) {
 		{"/produce/send", `{"topic":"delayed","partition":1}`, "uncertain", []string{`"topic":"delayed"`}},
 		{"/admin/apply", `{"action":"topic-delete","target":"old"}`, "uncertain", []string{`"topic":"old"`}},
 		{"/produce/send", `{"topic":"receipts","partition":0}`, "not_acknowledged", []string{`"topic":"receipts"`, `"requested_partition":0`}},
-		{"/admin/apply", `{"action":"topic-configure","target":"orders","settings":{"secret-setting":"secret-value"}}`,
+		{"/admin/apply", `{"action":"topic-configure","target":"orders","settings":{"secret-setting":"secret-value","segment.bytes":"1GiB"}}`,
 			"accepted", []string{`"operation":"topic-configure"`, `"topic":"orders"`}},
 		{"/admin/apply", `{"action":"scram-rotate","target":"staff","mechanism":"SCRAM-SHA-512"}`,
 			"accepted", []string{`"username":"staff"`, `"mechanism":"SCRAM-SHA-512"`}},
@@ -91,6 +94,9 @@ func TestWriteAuditUsesReviewedTargetsAndKafkaOutcomes(t *testing.T) {
 		want := append(tc.fields, `"outcome":"`+tc.outcome+`"`)
 		if tc.outcome == "acknowledged" {
 			want = append(want, `"partition":2`, `"offset":0`)
+		}
+		if strings.Contains(tc.draft, "topic-configure") {
+			want = append(want, `"setting_count":1`)
 		}
 		request(http.MethodPost, tc.path, body, 200, want...)
 		request(http.MethodPost, tc.path, body, 409)

@@ -84,7 +84,7 @@ func (s webSchema) Decode(ctx context.Context, data []byte, hints []string, opts
 	var conflict bool
 	var err error
 	if opts.Mode == "auto" || opts.Mode == "auto-compare" {
-		detected, err := inspectAuto(ctx, data, hints, s.loadedSchema, &config, webDisplayLimit)
+		detected, err := inspectAuto(ctx, data, hints, s.loadedSchema, &config, webFormattedLimit)
 		if err != nil || detected.format != "proto" {
 			return webui.Inspection{Format: detected.format, Text: detected.text}, err
 		}

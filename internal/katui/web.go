@@ -3,11 +3,13 @@ package katui
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"strconv"
@@ -16,6 +18,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/orn1983/katui/internal/webui"
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
+	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 func (b *webBroker) Read(ctx context.Context, read webui.ReadOptions, pause <-chan bool, emit func(webui.Update) bool) error {
@@ -85,9 +90,9 @@ func (b *webBroker) Read(ctx context.Context, read webui.ReadOptions, pause <-ch
 			if r.valueSize > len(r.value) {
 				record.Value.Truncated = true
 			}
-			if r.value != nil && r.fullAvailable() {
+			if r.value != nil {
 				record.CanDownload = true
-				record.Payload = &webui.Payload{Open: r.openFull, Release: r.discardPayload, ProtoHints: r.protoTypeHints}
+				record.Payload = b.webPayload(u.topicID, r)
 			}
 			if record.Value.Encoding == "json" {
 				raw := webPreview(r.value, 8192, false)
@@ -111,6 +116,64 @@ func (b *webBroker) Read(ctx context.Context, read webui.ReadOptions, pause <-ch
 		}
 	})
 	return nil
+}
+
+func (b *webBroker) webPayload(topicID kadm.TopicID, r *storedRecord) *webui.Payload {
+	if r.fullAvailable() {
+		return &webui.Payload{
+			Open:    func(context.Context) (io.ReadCloser, error) { return r.openFull() },
+			Release: r.discardPayload, ProtoHints: r.protoTypeHints,
+		}
+	}
+	// Keep only the identity and digest when disk retention is disabled or full.
+	// The original reader may already be closed when this row is inspected.
+	id, size, digest := r.id, r.valueSize, r.valueHash
+	return &webui.Payload{ProtoHints: r.protoTypeHints, Open: func(ctx context.Context) (io.ReadCloser, error) {
+		ctx, cancel := context.WithTimeout(ctx, b.timeout)
+		defer cancel()
+		topics, err := b.metadata(ctx, id.Topic)
+		if err != nil {
+			return nil, err
+		}
+		md, ok := topics[id.Topic]
+		if !ok || errors.Is(md.Err, kerr.UnknownTopicOrPartition) || md.Err == nil && md.ID != topicID {
+			return nil, webui.ErrPayloadExpired
+		}
+		if md.Err != nil {
+			return nil, md.Err
+		}
+		part, ok := md.Partitions[id.Partition]
+		if !ok || part.Err != nil || part.Leader < 0 {
+			return nil, kerr.LeaderNotAvailable
+		}
+		batch := readerFetch{leader: part.Leader, partitions: []int32{id.Partition}}
+		// Kafka returns at least the first complete batch even if it exceeds
+		// the byte budget. Avoid fetching unrelated batches after that.
+		parts, err := b.fetchPartitions(ctx, md, batch, map[int32]readPosition{id.Partition: {next: id.offset}}, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(parts) != 1 || parts[0].Partition != id.Partition {
+			return nil, io.ErrUnexpectedEOF
+		}
+		result, _ := kgo.ProcessFetchPartition(kgo.ProcessFetchPartitionOpts{
+			Topic: id.Topic, Partition: id.Partition, Offset: id.offset,
+		}, &parts[0], b.client.OptValue(kgo.WithDecompressor).(kgo.Decompressor), nil)
+		if errors.Is(result.Err, kerr.OffsetOutOfRange) || errors.Is(result.Err, kerr.UnknownTopicID) {
+			return nil, webui.ErrPayloadExpired
+		}
+		if result.Err != nil {
+			return nil, result.Err
+		}
+		// Compaction can return the next higher offset. Even an exact offset
+		// can refer to different bytes after log truncation or topic recreation.
+		for _, row := range result.Records {
+			if row.Offset == id.offset && len(row.Value) == size && sha256.Sum256(row.Value) == digest {
+				return io.NopCloser(bytes.NewReader(row.Value)), nil
+			}
+		}
+		return nil, webui.ErrPayloadExpired
+	}}
 }
 
 func webPreview(data []byte, limit int, pretty bool) webui.Preview {
@@ -293,6 +356,9 @@ func RunWeb(ctx context.Context, args []string) int {
 		connections = append(connections, connection)
 	}
 	features.OnDemand = automatic
+	if local && *clusterFile == "" && seeds == "" {
+		features.ProfileHistory = lastCluster()
+	}
 	if err := webui.Serve(ctx, *address, hosts, features, connections); err != nil {
 		log.Print("katui-web: ", err)
 		return 1

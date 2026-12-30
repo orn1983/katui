@@ -46,6 +46,7 @@ type ui struct {
 	ctx                            context.Context
 	b                              *broker
 	nextBroker                     *broker
+	rememberProfile                sync.Once
 	app                            *tview.Application
 	screen                         tcell.Screen
 	pages                          *tview.Pages

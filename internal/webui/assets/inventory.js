@@ -64,6 +64,9 @@ async function loadProfileLinks() {
       if (link.active) {
         button.setAttribute("aria-current", "true");
         button.append(" · Connected");
+      } else if (link.last_used) {
+        button.dataset.lastUsed = "";
+        button.append(" · Last used");
       }
       if (link.active && link.url.startsWith("/workspace/")) {
         button.append(" · Switch cluster…");

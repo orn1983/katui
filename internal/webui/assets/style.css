@@ -278,10 +278,9 @@ dialog::backdrop { background: #040910b5; }
 }
 #admin-dialog { width: min(40rem, calc(100% - 1.5rem)); }
 #admin-dialog.topic-info { width: min(69rem, calc(100% - 1.5rem)); }
-.topic-info #admin-form { grid-template-columns: minmax(0, 1fr); }
+#admin-form, #admin-fields, .admin-setting-list { grid-template-columns: minmax(0, 1fr); }
 .topic-info #admin-target { font: bold 1rem ui-monospace, monospace; margin: 0; }
-.topic-info #admin-fields { min-width: 0; grid-template-columns: minmax(0, 1fr); }
-.topic-info #admin-fields p { margin: 0; }
+.topic-info #admin-fields p, #admin-fields :is(.setting-picker, .admin-setting-list) p { margin: 0; }
 .topic-info-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .topic-info-controls [aria-pressed="true"] { color: var(--accent); background: var(--selected); }
 .topic-info-controls label { margin-left: auto; min-width: 0; }
@@ -292,10 +291,38 @@ dialog::backdrop { background: #040910b5; }
 #info-table :is(th, td) { text-align: left; }
 #info-table td { white-space: normal; overflow-wrap: anywhere; min-width: 8rem; }
 #info-table td:first-child { min-width: 12rem; }
+#info-table .info-action { width: 1%; min-width: 0; }
+#info-table button { padding: .15rem .5rem; color: var(--accent); white-space: nowrap; }
+#info-table button:hover { background: var(--selected); }
 #info-table tbody tr:hover { background: var(--hover); }
 #admin-target, #admin-fields p { overflow-wrap: anywhere; margin: .4rem 0; }
 #admin-fields, #admin-passwords, .admin-setting-list { display: grid; gap: .65rem; }
-#admin-fields fieldset { display: grid; gap: .4rem; min-width: 0; border: 1px solid var(--line); }
+#admin-fields fieldset {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; min-width: 0;
+  margin: 0; padding: .6rem .75rem; border: 1px solid var(--line);
+}
+.topic-layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: .65rem; }
+.setting-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; }
+#setting-choices { max-height: min(10rem, 23dvh); overflow: auto; border: 1px solid var(--line); }
+#setting-choices button {
+  display: grid; grid-template-columns: 1fr auto; width: 100%; text-align: left; overflow-wrap: anywhere;
+  border: 0; border-radius: 0; background: transparent; outline-offset: -2px;
+}
+#setting-choices button + button { border-top: 1px solid var(--line); }
+#setting-choices button:hover { background: var(--hover); }
+#setting-choices button:focus { background: var(--selected); }
+#setting-choices button::after { grid-area: 1 / 2; }
+#setting-choices span { grid-column: 1 / -1; color: var(--muted); font-size: .84rem; }
+#setting-choices strong, .admin-setting-list legend { font: bold .88rem ui-monospace, monospace; color: var(--accent); overflow-wrap: anywhere; }
+.admin-setting-list:empty, .setting-preview:empty { display: none; }
+.setting-preview { font: .85rem/1.4 ui-monospace, monospace; overflow-wrap: anywhere; }
+.setting-preview:not(.critical) { color: var(--success); }
+.setting-examples, .setting-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.setting-examples { color: var(--muted); font-size: .84rem; }
+.setting-examples button, .setting-actions button { padding: .2rem .45rem; overflow-wrap: anywhere; }
+.setting-examples button:hover:enabled, .setting-actions button:hover { background: var(--selected); }
+.setting-actions button { margin-left: auto; }
+.setting-actions input { accent-color: var(--accent); }
 .setting-controls { display: flex; gap: .5rem; align-items: end; }
 .setting-controls label { flex: 1 1 auto; min-width: 0; }
 .admin-offsets { max-height: 13rem; overflow: auto; }

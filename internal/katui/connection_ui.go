@@ -44,6 +44,11 @@ func (u *ui) openClusters(atStartup bool) {
 	}
 
 	names := sortedKeys(profiles)
+	preferred := u.b.profileName
+	last := lastCluster().Last()
+	if preferred == "" || u.b.temporaryProfile {
+		preferred = last
+	}
 	list := u.newList().ShowSecondaryText(false).SetHighlightFullLine(true).
 		SetSelectedStyle(tcell.StyleDefault.Foreground(tcell.ColorBlack).Background(u.accent).Bold(true))
 	var d *dialog
@@ -120,8 +125,10 @@ func (u *ui) openClusters(atStartup bool) {
 	for i, name := range names {
 		profile := profiles[name]
 		label := safe(name, false)
-		if !starting && name == u.b.profileName {
+		if !starting && !u.b.temporaryProfile && name == u.b.profileName {
 			label += " · current"
+		} else if starting && name == last {
+			label += " · last used"
 		}
 		label = tview.Escape(label)
 		brokers := safe(strings.Join(profile.Brokers, ", "), false)
@@ -133,7 +140,7 @@ func (u *ui) openClusters(atStartup bool) {
 		}
 		rows = append(rows, clusterRow{label, tview.Escape(brokers), tview.TaggedStringWidth(label)})
 		list.AddItem("", "", 0, nil)
-		if name == u.b.profileName {
+		if name == preferred {
 			list.SetCurrentItem(i)
 		}
 	}
@@ -449,6 +456,7 @@ func (u *ui) connectionDialog(name string, saved connectionProfile, notice strin
 				d.say(openErr.Error())
 				return
 			}
+			candidate.temporaryProfile = !storeProfile
 			if storeProfile {
 				profiles, err := loadConnectionProfiles()
 				if err == nil && opts.profileName != name {

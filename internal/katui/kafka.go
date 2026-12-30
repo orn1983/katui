@@ -16,8 +16,9 @@ import (
 
 type broker struct {
 	options
-	client      *kgo.Client
-	admin, disk *kadm.Client
+	temporaryProfile bool // A one-off display name doesn't identify a saved profile.
+	client           *kgo.Client
+	admin, disk      *kadm.Client
 }
 
 type partKey struct {

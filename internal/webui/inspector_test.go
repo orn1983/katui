@@ -45,8 +45,9 @@ func TestSharedInspectorsRequireLocalFeatureAndActiveTab(t *testing.T) {
 	if res := inspectorPost(newServer(t.Context(), f, time.Minute, Features{}).routes(), schemaTab, "get", "", "same-origin"); res.Code != http.StatusNotFound {
 		t.Fatalf("preferences available by default: %d", res.Code)
 	}
-	features := Features{SharedInspectors: true}
-	if newHostedApp(t.Context(), nil, "https://example.com", "key", features, nil).features.SharedInspectors {
+	features := Features{SharedInspectors: true, ProfileHistory: &testProfileHistory{"local"}}
+	hosted := newHostedApp(t.Context(), nil, "https://example.com", "key", features, nil).features
+	if hosted.SharedInspectors || hosted.ProfileHistory != nil {
 		t.Fatal("hosted mode enabled server preferences")
 	}
 	s := newServer(t.Context(), f, time.Minute, features)

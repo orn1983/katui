@@ -33,6 +33,31 @@ func connectionProfilesPath() string {
 	return defaultPath("XDG_CONFIG_HOME", ".config", "connections.json")
 }
 
+// Keep the last successful selection separate from the credentials. A missing
+// or unwritable preference should never prevent opening a cluster.
+type lastClusterFile string
+
+func lastCluster() lastClusterFile {
+	return lastClusterFile(defaultPath("XDG_CONFIG_HOME", ".config", "last-cluster.json"))
+}
+
+func (f lastClusterFile) Last() string {
+	data, err := readLimited(string(f), connectionFileLimit)
+	var name string
+	if err != nil || json.Unmarshal(data, &name) != nil {
+		return ""
+	}
+	return name
+}
+
+func (f lastClusterFile) Remember(name string) {
+	if name == "" || f.Last() == name {
+		return
+	}
+	data, _ := json.Marshal(name)
+	_ = atomicFile(string(f), data)
+}
+
 func loadConnectionProfiles() (map[string]connectionProfile, error) {
 	profiles, err := readConnectionProfiles(connectionProfilesPath())
 	if errors.Is(err, os.ErrNotExist) {

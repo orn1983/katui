@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/orn1983/katui/internal/topicconfig"
 	"github.com/rivo/tview"
 )
 
@@ -120,11 +121,11 @@ func (u *ui) topicOverrides(settings map[string]*string, update func()) {
 				row = i + 1
 			}
 			table.SetCell(i+1, 0, tableCell(key, width)).
-				SetCell(i+1, 1, tableCell(describeConfigValue(key, *settings[key]), width))
+				SetCell(i+1, 1, tableCell(topicconfig.Describe(key, *settings[key]), width))
 		}
 		table.SetSelectable(len(keys) > 0, false).Select(min(row, len(keys)), 0)
 		if len(keys) == 0 {
-			d.say("No overrides. Press n to add a setting, or Esc to use broker defaults.")
+			d.say("Press n to browse common settings or type a key. Esc uses broker defaults.")
 		} else {
 			d.say("These settings are part of the topic draft. Unspecified settings inherit broker defaults.")
 		}
@@ -134,15 +135,16 @@ func (u *ui) topicOverrides(settings map[string]*string, update func()) {
 		initialValue := ""
 		title := "Add topic override"
 		if previous != "" {
-			initialValue = durationEditValue(previous, *settings[previous])
+			initialValue = topicconfig.EditValue(previous, *settings[previous])
 			title = "Edit topic override"
 		}
-		key := field(form, buttonLabel("Setting key", "Alt+K"), previous)
+		form.SetBorderPadding(0, 1, 0, 0)
+		key := field(form, buttonLabel("Setting key", "Alt+K"), previous).
+			SetPlaceholder("Type a key or press Alt+F to search")
 		value := field(form, buttonLabel("Setting value", "Alt+V"), initialValue)
-		body := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(form, 0, 1, true)
-		topicDurationHelp(body, key, value, func() bool { return true })()
+		body := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(form, 3, 0, true)
 		editor := u.dialog(title, body, form)
-		editor.focusables = []tview.Primitive{form}
+		editor.topicSettingPicker(body, form, key, value)
 		editor.button("Save", "Alt+S", func() {
 			current := strings.TrimSpace(key.GetText())
 			if current == "" {
@@ -153,7 +155,7 @@ func (u *ui) topicOverrides(settings map[string]*string, update func()) {
 				editor.say("That setting already has an override. Edit the existing row.")
 				return
 			}
-			v, err := configValue(current, value.GetText())
+			v, err := topicconfig.Parse(current, value.GetText())
 			if err != nil {
 				editor.say(err.Error())
 				return
@@ -165,14 +167,6 @@ func (u *ui) topicOverrides(settings map[string]*string, update func()) {
 			update()
 		})
 		editor.button("Cancel", "Esc", editor.close)
-		editor.keymap(func(e *tcell.EventKey) bool {
-			i := strings.IndexRune("kv", alt(e))
-			if i < 0 {
-				return false
-			}
-			focusForm(u, form, i)
-			return true
-		})
 		if previous != "" {
 			focusForm(u, form, 1)
 		}

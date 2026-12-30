@@ -6,14 +6,15 @@ let groupTopic = "";
 let topicDetail;
 let groupDetail;
 let watchPending = Promise.resolve();
+let profileRemembered = false;
 const integerFormat = new Intl.NumberFormat();
 const rateFormat = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 const compactMetricFormat = new Intl.NumberFormat(undefined, {notation: "compact", maximumFractionDigits: 1});
 
-function watchDetails(refresh = false) {
+function watchDetails(refresh = false, remember) {
   const source = stream;
   const topic = workspace === "groups" ? groupTopic : workspace === "topics" ? selectedTopic : "";
-  const body = JSON.stringify({session, workspace, topic, group: selectedGroup, refresh});
+  const body = JSON.stringify({session, workspace, topic, group: selectedGroup, refresh, remember});
   watchPending = watchPending.then(async () => {
     if (source !== stream || source?.readyState !== EventSource.OPEN) return;
     const response = await fetch("./watch", {
@@ -157,6 +158,16 @@ function catalogStatus(state, hasItems, subject) {
   return "Could not refresh " + subject + ". Showing the last catalog.";
 }
 
+function rememberActiveProfile() {
+  // Background polls and SSE reconnects must not reclaim the default from
+  // a newer tab. Only remember the first successful observation on this page.
+  if (overview.remember_profile && !profileRemembered && !document.hidden && stream?.readyState === EventSource.OPEN) {
+    profileRemembered = true;
+    watchDetails(false, true);
+  }
+}
+document.addEventListener("visibilitychange", rememberActiveProfile);
+
 function receiveMonitoring(update) {
   $("cluster-label").textContent = update.connection || "Kafka browser";
   showProduceCapability(update.can_produce);
@@ -172,6 +183,7 @@ function receiveMonitoring(update) {
   }
   groupCatalog = update.groups.map(name => ({name, ...update.group_metrics?.[name]}));
   overview = update;
+  rememberActiveProfile();
   drawOverview();
   $("topic-state").textContent = catalogStatus(update.topic_state, catalog.length, "topics");
   $("group-state").textContent = catalogStatus(update.group_state, groupCatalog.length, "consumer groups");

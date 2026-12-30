@@ -9,11 +9,14 @@ import (
 	"github.com/orn1983/katui/internal/webui"
 )
 
-const webDisplayLimit = 1 << 20
+const (
+	webDisplayLimit   = 1 << 20
+	webFormattedLimit = 16 << 20
+)
 
 func (b *webBroker) Inspect(ctx context.Context, value []byte, opts webui.InspectOptions) (webui.Inspection, error) {
 	if opts.Mode == "auto" || opts.Mode == "auto-compare" {
-		detected, err := inspectAuto(ctx, value, nil, nil, nil, webDisplayLimit)
+		detected, err := inspectAuto(ctx, value, nil, nil, nil, webFormattedLimit)
 		return webui.Inspection{Format: detected.format, Text: detected.text}, err
 	}
 	if !utf8.Valid(value) {
@@ -23,10 +26,10 @@ func (b *webBroker) Inspect(ctx context.Context, value []byte, opts webui.Inspec
 	case "tree":
 		return inspectWebTree(ctx, "Root", value, nil)
 	case "json":
-		text, err := prettyJSON(ctx, value, webDisplayLimit)
+		text, err := prettyJSON(ctx, value, webFormattedLimit)
 		return webui.Inspection{Format: "json", Text: text}, err
 	case "xml", "xml-tree":
-		text, root, limited, err := inspectXML(ctx, value, webDisplayLimit, opts.Mode == "xml-tree", false)
+		text, root, limited, err := inspectXML(ctx, value, webFormattedLimit, opts.Mode == "xml-tree", false)
 		if err != nil {
 			return webui.Inspection{}, err
 		}

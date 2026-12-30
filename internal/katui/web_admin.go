@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/orn1983/katui/internal/topicconfig"
 	"github.com/orn1983/katui/internal/webui"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
@@ -45,8 +46,11 @@ func (b *webBroker) AdminFields(ctx context.Context, view, target string) (webui
 			row := webui.ConfigRow{Name: name, Source: entry.source, Editable: modifiable(name, entry) == nil}
 			if out.TopicInfo != nil {
 				row.Display, row.Raw = entry.displayValues(name)
-			} else if entry.available && !entry.sensitive {
-				row.Value, row.Display = durationEditValue(name, entry.value), describeConfigValue(name, entry.value)
+			} else if row.Editable {
+				hint := topicconfig.Lookup(name)
+				row.Help, row.Examples = hint.Help, hint.Examples
+				row.Value = topicconfig.EditValue(name, entry.value)
+				row.Display = topicconfig.Describe(name, entry.value)
 			}
 			out.Settings = append(out.Settings, row)
 		}
@@ -164,7 +168,7 @@ func (b *webBroker) PrepareAdmin(ctx context.Context, draft webui.AdminDraft) (w
 				}
 				continue
 			}
-			raw, err := configValue(key, *value)
+			raw, err := topicconfig.Parse(key, *value)
 			if err != nil {
 				return webui.AdminReview{}, fmt.Errorf("%s: %w", key, err)
 			}
@@ -196,7 +200,7 @@ func (b *webBroker) PrepareAdmin(ctx context.Context, draft webui.AdminDraft) (w
 }
 
 func (b *webBroker) webAdminReview(plan adminPlan, confirm string) webui.AdminReview {
-	return webui.AdminReview{Summary: plan.review, Confirm: confirm,
+	return webui.AdminReview{Summary: plan.review, Confirm: confirm, SettingCount: len(plan.settings),
 		Apply: func(ctx context.Context, _ string) webui.AdminResult {
 			ctx, cancel := context.WithTimeout(ctx, b.timeout)
 			defer cancel()

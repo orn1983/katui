@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/orn1983/katui/internal/topicconfig"
 	"github.com/rivo/tview"
 	"github.com/twmb/franz-go/pkg/kfake"
 )
@@ -156,7 +157,7 @@ func TestTopicDurationEditor(t *testing.T) {
 		if !ok {
 			return false
 		}
-		raw, err := configValue(setting, field.GetText())
+		raw, err := topicconfig.Parse(setting, field.GetText())
 		return err == nil && raw == "3931200000"
 	})
 	alt('d')

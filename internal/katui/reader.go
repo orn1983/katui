@@ -3,6 +3,7 @@ package katui
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -62,6 +63,7 @@ func (s *readerSession) setPaused(paused bool) {
 type readerUpdate struct {
 	state, info      string
 	scanned, matched int64
+	topicID          kadm.TopicID
 	records          []*storedRecord
 }
 
@@ -80,6 +82,7 @@ type storedRecord struct {
 	protoTypeHints               []string
 	headerCount, valueSize, cost int
 	fullPath                     string
+	valueHash                    [sha256.Size]byte
 	store                        *payloadStore
 	listID, listFilter           string
 	listMatch                    bool
@@ -176,6 +179,10 @@ func saveRecord(r *kgo.Record, store *payloadStore) (*storedRecord, error) {
 			return nil, err
 		}
 		record.fullPath = path
+		if path == "" {
+			// Verify the entire value if a web inspector reads it back from Kafka.
+			record.valueHash = sha256.Sum256(r.Value)
+		}
 	}
 	return record, nil
 }
@@ -693,6 +700,43 @@ func (b *broker) readerPositions(ctx context.Context, topic string, o consumeOpt
 	return positions, nil
 }
 
+// Fetch a single topic from one leader, without joining a group or moving
+// any consumer offsets. Both the reader and on-demand reads use this path.
+func (b *broker) fetchPartitions(ctx context.Context, md kadm.TopicDetail, batch readerFetch, positions map[int32]readPosition, maxBytes int32) ([]kmsg.FetchResponseTopicPartition, error) {
+	request := kmsg.NewPtrFetchRequest()
+	request.MaxWaitMillis = 250
+	request.MinBytes = 1
+	request.MaxBytes = maxBytes
+	request.SessionID = 0
+	request.SessionEpoch = -1
+	t := kmsg.NewFetchRequestTopic()
+	t.Topic = md.Topic
+	t.TopicID = [16]byte(md.ID)
+	for _, id := range batch.partitions {
+		item := kmsg.NewFetchRequestTopicPartition()
+		item.Partition = id
+		item.FetchOffset = positions[id].next
+		item.PartitionMaxBytes = min(maxBytes, 2<<20)
+		item.CurrentLeaderEpoch = md.Partitions[id].LeaderEpoch
+		t.Partitions = append(t.Partitions, item)
+	}
+	request.Topics = []kmsg.FetchRequestTopic{t}
+	response, err := b.client.Broker(int(batch.leader)).Request(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	fetch := response.(*kmsg.FetchResponse)
+	if err := kerr.ErrorForCode(fetch.ErrorCode); err != nil {
+		return nil, err
+	}
+	for _, ft := range fetch.Topics {
+		if fetch.Version >= 13 && ft.TopicID == t.TopicID || fetch.Version < 13 && ft.Topic == t.Topic {
+			return ft.Partitions, nil
+		}
+	}
+	return nil, io.ErrUnexpectedEOF
+}
+
 func (b *broker) readRecords(ctx context.Context, s *readerSession, topic string, o consumeOptions, store *payloadStore, send func(readerUpdate)) {
 	state := readerUpdate{state: "CONNECTING"}
 	defer func() {
@@ -758,6 +802,7 @@ func (b *broker) readRecords(ctx context.Context, s *readerSession, topic string
 				return
 			} else {
 				md = t
+				state.topicID = md.ID
 				nextMetadata = time.Now().Add(30 * time.Second)
 			}
 		}
@@ -777,88 +822,63 @@ func (b *broker) readRecords(ctx context.Context, s *readerSession, topic string
 			// control batches and compacted offset gaps.
 			for _, nextFetch := range fetches {
 				ids := nextFetch.partitions
-				request := kmsg.NewPtrFetchRequest()
-				request.MaxWaitMillis = 250
-				request.MinBytes = 1
-				request.MaxBytes = 8 << 20
-				request.SessionID = 0
-				request.SessionEpoch = -1
-				t := kmsg.NewFetchRequestTopic()
-				t.Topic = topic
-				t.TopicID = [16]byte(md.ID)
-				pending := make(map[int32]struct{}, len(ids))
-				for _, id := range ids {
-					pending[id] = struct{}{}
-					item := kmsg.NewFetchRequestTopicPartition()
-					item.Partition = id
-					item.FetchOffset = positions[id].next
-					item.PartitionMaxBytes = 2 << 20
-					item.CurrentLeaderEpoch = md.Partitions[id].LeaderEpoch
-					t.Partitions = append(t.Partitions, item)
-				}
-				request.Topics = []kmsg.FetchRequestTopic{t}
-				response, e := connection.client.Broker(int(nextFetch.leader)).Request(req, request)
+				partitions, e := connection.fetchPartitions(req, md, nextFetch, positions, 8<<20)
 				if e != nil {
 					err = e
 					break
 				}
-				fetch := response.(*kmsg.FetchResponse)
-				if err = kerr.ErrorForCode(fetch.ErrorCode); err != nil {
-					break
+				pending := make(map[int32]struct{}, len(ids))
+				for _, id := range ids {
+					pending[id] = struct{}{}
 				}
-				for _, ft := range fetch.Topics {
-					if fetch.Version >= 13 && ft.TopicID != t.TopicID || fetch.Version < 13 && ft.Topic != topic {
+				for i := range partitions {
+					p := &partitions[i]
+					if _, expected := pending[p.Partition]; !expected {
 						continue
 					}
-					for i := range ft.Partitions {
-						p := &ft.Partitions[i]
-						if _, expected := pending[p.Partition]; !expected {
-							continue
-						}
-						delete(pending, p.Partition)
-						position := positions[p.Partition]
-						result, next := kgo.ProcessFetchPartition(kgo.ProcessFetchPartitionOpts{Topic: topic, Partition: p.Partition, Offset: position.next}, p, decompressor, nil)
-						if result.Err != nil {
-							err = result.Err
-							continue
-						}
-						for _, r := range result.Records {
-							if !o.follow && r.Offset >= position.end {
-								break
-							}
-							if r.Offset < position.next {
-								continue
-							}
-							position.next = r.Offset + 1
-							positions[p.Partition] = position
-							state.scanned++
-							if !predicate(r.Key, key, o.keyOp) || !predicate(r.Value, value, o.valueOp) {
-								continue
-							}
-							stored, e := saveRecord(r, store)
-							if e != nil {
-								cancel()
-								emit("ERROR", "Retaining payload: "+e.Error())
-								return
-							}
-							state.matched++
-							state.records = append(state.records, stored)
-							if len(state.records) >= 64 {
-								emit("READING", "")
-							}
-							if o.limit > 0 && state.matched >= o.limit {
-								cancel()
-								emit("COMPLETE", "Matching record limit reached")
-								return
-							}
-						}
-						position.next = max(position.next, next)
-						// A successful single-partition fetch can establish an empty tail.
-						if !o.follow && len(ids) == 1 && len(p.RecordBatches) == 0 && p.HighWatermark >= position.end && p.LogStartOffset <= position.next {
-							position.next = max(position.next, position.end)
-						}
-						positions[p.Partition] = position
+					delete(pending, p.Partition)
+					position := positions[p.Partition]
+					result, next := kgo.ProcessFetchPartition(kgo.ProcessFetchPartitionOpts{Topic: topic, Partition: p.Partition, Offset: position.next}, p, decompressor, nil)
+					if result.Err != nil {
+						err = result.Err
+						continue
 					}
+					for _, r := range result.Records {
+						if !o.follow && r.Offset >= position.end {
+							break
+						}
+						if r.Offset < position.next {
+							continue
+						}
+						position.next = r.Offset + 1
+						positions[p.Partition] = position
+						state.scanned++
+						if !predicate(r.Key, key, o.keyOp) || !predicate(r.Value, value, o.valueOp) {
+							continue
+						}
+						stored, e := saveRecord(r, store)
+						if e != nil {
+							cancel()
+							emit("ERROR", "Retaining payload: "+e.Error())
+							return
+						}
+						state.matched++
+						state.records = append(state.records, stored)
+						if len(state.records) >= 64 {
+							emit("READING", "")
+						}
+						if o.limit > 0 && state.matched >= o.limit {
+							cancel()
+							emit("COMPLETE", "Matching record limit reached")
+							return
+						}
+					}
+					position.next = max(position.next, next)
+					// A successful single-partition fetch can establish an empty tail.
+					if !o.follow && len(ids) == 1 && len(p.RecordBatches) == 0 && p.HighWatermark >= position.end && p.LogStartOffset <= position.next {
+						position.next = max(position.next, position.end)
+					}
+					positions[p.Partition] = position
 				}
 				if len(pending) != 0 && err == nil {
 					err = io.ErrUnexpectedEOF

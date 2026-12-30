@@ -94,15 +94,39 @@ func TestWebReviewedAdministration(t *testing.T) {
 	}
 	const topic = "web-admin-fixture"
 	apply(webui.AdminDraft{Action: "topic-create", Target: topic, Partitions: 1, Replicas: 1,
-		Settings: map[string]*string{"retention.ms": ptr("2h")}}, topic, "")
+		Settings: map[string]*string{"retention.ms": ptr("2h"), "retention.bytes": ptr("1.5GiB")}}, topic, "")
+	if v := cluster.TopicInfo(topic).Configs["retention.bytes"]; v == nil || *v != "1610612736" {
+		t.Fatal("creation did not apply the exact byte limit")
+	}
 	fields, err := web.AdminFields(ctx, "settings", topic)
 	if err != nil || !slices.ContainsFunc(fields.Settings, func(row webui.ConfigRow) bool {
-		return row.Name == "retention.ms" && row.Value == "2h" && row.Editable
+		return row.Name == "retention.ms" && row.Value == "2h" && row.Editable && row.Help != "" && len(row.Examples) > 0
 	}) {
 		t.Fatalf("current settings not reflected: %v (%v)", fields, err)
 	}
-	apply(webui.AdminDraft{Action: "topic-configure", Target: topic,
-		Settings: map[string]*string{"retention.ms": nil}}, topic, "")
+	// Equivalent units must not turn an inherited setting into a topic override.
+	unchanged := webui.AdminDraft{Action: "topic-configure", Target: topic,
+		Settings: map[string]*string{"segment.bytes": ptr("100MiB"), "retention.ms": ptr("120m")}}
+	if _, err := web.PrepareAdmin(ctx, unchanged); err == nil || !strings.Contains(err.Error(), "no topic setting changes") {
+		t.Fatalf("reviewed equivalent settings: %v", err)
+	}
+	draft := webui.AdminDraft{Action: "topic-configure", Target: topic,
+		Settings: map[string]*string{"retention.ms": ptr("1.2d"), "retention.bytes": nil, "segment.bytes": ptr("100MiB")}}
+	review, err := web.PrepareAdmin(ctx, draft)
+	if err != nil || review.SettingCount != 2 || strings.Contains(review.Summary, "segment.bytes") || !strings.Contains(review.Summary, "1.2d (103680000 ms)") ||
+		!strings.Contains(review.Summary, "1.5 GiB (1610612736 bytes)") || !strings.Contains(review.Summary, "inherit broker default") {
+		t.Fatalf("expected readable review and raw values: %s (%v)", review.Summary, err)
+	}
+	if v := cluster.TopicInfo(topic).Configs["retention.ms"]; v == nil || *v != "7200000" {
+		t.Fatal("review changed topic retention before apply")
+	}
+	if result := review.Apply(ctx, ""); !result.Accepted {
+		t.Fatal(result.Message)
+	}
+	configs := cluster.TopicInfo(topic).Configs
+	if v := configs["retention.ms"]; v == nil || *v != "103680000" || configs["retention.bytes"] != nil || configs["segment.bytes"] != nil {
+		t.Fatal("apply did not set the duration and reset the byte limit")
+	}
 	if err := b.client.ProduceSync(ctx, &kgo.Record{Topic: topic, Value: []byte("sample")}).FirstErr(); err != nil {
 		t.Fatal(err)
 	}

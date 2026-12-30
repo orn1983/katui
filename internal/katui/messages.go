@@ -231,6 +231,10 @@ func (u *ui) messageKeys(ev *tcell.EventKey) *tcell.EventKey {
 	case 'f':
 		u.followLatest = !u.followLatest
 		u.refreshView()
+	case toggleAutoloadKey:
+		if pane != nil {
+			pane.toggleAutoload()
+		}
 	case 'i':
 		if pane != nil {
 			if pane.root.HasFocus() {

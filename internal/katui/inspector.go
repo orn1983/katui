@@ -15,6 +15,7 @@ const previewScrollDelay = 60 * time.Millisecond
 
 type payloadRenderJob struct {
 	cancel      context.CancelFunc
+	release     func()
 	copyRequest uint64
 	run         func()
 }
@@ -216,6 +217,13 @@ func (p *payloadPane) updateNavigation() {
 		}
 		colorsHint += k("Shift+W") + " Wrap " + tview.Escape(state) + "   "
 	}
+	if !p.full && !p.comparison && p.profileTopic != "" {
+		state := "[ ]"
+		if p.u.profile(p.profileTopic).AutoloadLarge {
+			state = "[x]"
+		}
+		colorsHint += k("Shift+L") + " " + autoloadLabel + " " + tview.Escape(state) + "   "
+	}
 	schemaHint := ""
 	if protoMode(p.modeName) || p.modeName == "auto" {
 		schemaHint = k("u") + " Schema editor   " + k("Alt+B") + " Browse files"
@@ -278,6 +286,20 @@ func (u *ui) setTreeWrap(enabled bool) {
 	}
 	for _, p := range u.modalPayloads {
 		apply(p)
+	}
+}
+
+func (p *payloadPane) toggleAutoload() {
+	if len(p.records) == 0 {
+		p.notice("Select a record first")
+		return
+	}
+	selected := p.u.profile(p.profileTopic)
+	selected.AutoloadLarge = !selected.AutoloadLarge
+	p.u.updateProfile(p.profileTopic, selected, "autoload_large")
+	p.updateNavigation()
+	if p.records[0].truncated() {
+		p.refresh()
 	}
 }
 
@@ -528,6 +550,7 @@ func (p *payloadPane) setRecord(record *storedRecord) {
 		p.clearRender()
 		p.profileTopic = ""
 		p.syncProtoType()
+		p.updateNavigation()
 		p.metadata.SetText("Select a record")
 		return
 	}
@@ -538,7 +561,10 @@ func (p *payloadPane) setRecord(record *storedRecord) {
 		// The previous document was already cleared when scrolling began.
 		p.cancelRender()
 	}
-	p.profileTopic = record.id.Topic
+	if p.profileTopic != record.id.Topic {
+		p.profileTopic = record.id.Topic
+		p.updateNavigation()
+	}
 	mode := p.u.profile(p.profileTopic).Mode
 	if p.modeName != mode {
 		p.modeName = mode
@@ -604,7 +630,10 @@ func (p *payloadPane) notice(text string) {
 func (p *payloadPane) cancelRender() {
 	p.tree.expanding = nil
 	if p.previewTimer != nil {
-		p.previewTimer.Stop()
+		// A stopped timer never starts the worker that normally releases the file.
+		if p.previewTimer.Stop() && p.renderJob.release != nil {
+			p.renderJob.release()
+		}
 		p.previewTimer = nil
 	}
 	p.rendering = false
@@ -712,12 +741,14 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 	} else if mode == "auto" && (p.comparison || len(records) > 1) {
 		mode = "auto-compare"
 	}
-	limits := p.u.b.inspectionLimits(p.full, p.expanded)
+	autoload := func(r *storedRecord) bool {
+		return r.truncated() && r.fullAvailable() && preferences[r.id.Topic].AutoloadLarge
+	}
+	previewLimits := p.u.b.inspectionLimits(false, false)
+	fullLimits := p.u.b.inspectionLimits(true, p.expanded)
 	inspector := !p.full && !p.comparison
-	var release func()
-	if !inspector {
-		// A scrolling preview reads only the record's immutable in-memory data.
-		release = p.u.holdPayloads(records)
+	if !inspector || autoload(records[0]) {
+		job.release = p.u.holdPayloads(records)
 	}
 	p.rendering = true
 	p.updateLoadButton()
@@ -735,11 +766,16 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 		defer cancel()
 		prepare := func(batch []*storedRecord, combined bool) (payloadResult, payloadDocument) {
 			var result payloadResult
+			full := p.full || autoload(batch[0])
+			limits := previewLimits
+			if full {
+				limits = fullLimits
+			}
 			if p.comparison && protoMode(mode) {
 				result = p.u.prepareProtobufColumn(ctx, batch[0], preferences, mode, combined, limits)
 			} else {
 				// A comparison can read retained values within the preview budget.
-				full := p.full || p.comparison && (mode == "auto-compare" || mode == "xml")
+				full = full || p.comparison && (mode == "auto-compare" || mode == "xml")
 				result = p.u.preparePayload(ctx, batch, preferences, mode, full, combined, limits)
 			}
 			// Reuse a schema loaded for the first column in the second column.
@@ -762,18 +798,15 @@ func (p *payloadPane) renderAfter(delay time.Duration) {
 			result, doc = prepare(records, len(records) > 1 || p.comparison)
 		}
 		var metadata string
-		if inspector {
-			if ctx.Err() != nil {
-				return
-			}
+		if inspector && ctx.Err() == nil {
 			metadata = metadataText(records[0])
-			if ctx.Err() != nil {
-				return
-			}
+		}
+		if ctx.Err() != nil && job.release == nil {
+			return
 		}
 		p.u.post(func() {
-			if release != nil {
-				release()
+			if job.release != nil {
+				job.release()
 			}
 			if ctx.Err() != nil {
 				return

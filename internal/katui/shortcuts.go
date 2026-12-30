@@ -10,13 +10,15 @@ const shortcutForeground = "#ffe29a"
 const shortcutBackground = "#3c321c"
 
 const (
-	copyValueKey    = 'g'
-	copyViewKey     = '.'
-	formatFieldKey  = 'F'
-	toggleColorsKey = ','
-	toggleWrapKey   = 'W'
-	aclBrowserKey   = '5'
-	scramBrowserKey = '6'
+	copyValueKey      = 'g'
+	copyViewKey       = '.'
+	formatFieldKey    = 'F'
+	toggleColorsKey   = ','
+	toggleWrapKey     = 'W'
+	toggleAutoloadKey = 'L'
+	autoloadLabel     = "Autoload large messages"
+	aclBrowserKey     = '5'
+	scramBrowserKey   = '6'
 )
 
 func keyHint(key string) string {

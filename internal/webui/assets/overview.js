@@ -117,7 +117,7 @@ function showRate(cell, item) {
     (item.rate_partial ? "At least " : "") + rate(item.rate) + " records per second");
 }
 
-function replicaDisk(bytes) {
+function byteSize(bytes) {
   if (bytes == null) return null;
   let size = Number(bytes);
   const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
@@ -183,7 +183,7 @@ function topicCells(cells, item, coverage) {
   showMetric(cells[2], item.complete ? item.in_sync + "/" + item.replicas : null, health);
   showMetric(cells[3], item.complete ? item.affected : item.affected ? "≥" + item.affected : null, item.affected ? health : "");
   showCount(cells[4], item.messages);
-  showMetric(cells[5], replicaDisk(item.bytes), "", item.bytes == null ? null : number(item.bytes) + " bytes");
+  showMetric(cells[5], byteSize(item.bytes), "", item.bytes == null ? null : number(item.bytes) + " bytes");
   showRate(cells[6], item);
   const observed = item.last_advance && new Date(item.last_advance);
   showMetric(cells[7], observed && observedClock.format(observed), "", observed ? sampleDate.format(observed) : "No increase observed");

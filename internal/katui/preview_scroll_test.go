@@ -6,7 +6,90 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 )
+
+func TestInspectorAutoloadPerTopic(t *testing.T) {
+	store := newPayloadStore(t.TempDir(), payloadQuota)
+	t.Cleanup(store.close)
+	u, screen, _ := startClusterUI(t, nil, "-b", "127.0.0.1:1")
+	value := []byte(`{"body":"` + strings.Repeat("x", 65536) + `","tail":42}`)
+	first, second, other := retainedRecord(t, store, value), retainedRecord(t, store, value), retainedRecord(t, store, value)
+	second.id.offset, other.id.Topic = 1, "other"
+	u.post(func() {
+		u.updateProfile("events", profile{Mode: "pretty"}, "mode")
+		u.changeWorkspace(2)
+		for _, r := range []*storedRecord{first, second, other} {
+			u.buffer(r)
+		}
+		u.refreshView()
+	})
+	waitKeyboardState(t, u, "the default inspector should only show the prefix", func() bool {
+		p := u.inspector
+		return p.result.incomplete && p.document.text == string(first.value) &&
+			strings.Contains(p.navigation.GetText(true), "Shift+L Autoload large messages [ ]")
+	})
+	clusterKey(t, screen, tcell.KeyRune, 'L', tcell.ModShift)
+	waitKeyboardState(t, u, "Shift+L did not decode the retained JSON", func() bool {
+		p := u.inspector
+		return !p.result.incomplete && strings.Contains(p.document.text, `"tail": 42`) &&
+			strings.Contains(p.navigation.GetText(true), "Autoload large messages [x]") && len(u.payloadJobs) == 0
+	})
+	u.post(func() {
+		saved := loadPreferences(u.prefs.path, u.prefs.cluster).topic("events")
+		if !saved.AutoloadLarge || saved.Mode != "pretty" {
+			t.Error("autoload was not saved alongside the existing format")
+		}
+		// Move off the second record before its timer starts the decoder.
+		u.table.Select(2, 0)
+		u.table.Select(3, 0)
+	})
+	waitKeyboardState(t, u, "autoload leaked into another topic or retained a canceled file", func() bool {
+		return u.pinned == other && u.inspector.result.incomplete && len(u.payloadJobs) == 0 &&
+			strings.Contains(u.inspector.navigation.GetText(true), "Autoload large messages [ ]")
+	})
+	clusterKey(t, screen, tcell.KeyRune, 'k', 0)
+	waitKeyboardState(t, u, "returning to the topic failed to autoload", func() bool {
+		return u.pinned == second && strings.Contains(u.inspector.document.text, `"tail": 42`)
+	})
+	u.post(func() { u.payloadDialog(false, []*storedRecord{second, other}, "pretty") })
+	waitKeyboardState(t, u, "comparison did not apply each column's topic setting", func() bool {
+		p := u.activePayloadPane()
+		return p.pair != nil && !p.rendering && strings.Contains(p.document.text, `"tail": 42`) &&
+			p.pair.result.incomplete && p.pair.document.text == string(other.value)
+	})
+	clusterKey(t, screen, tcell.KeyEscape, 0, 0)
+	clusterKey(t, screen, tcell.KeyRune, '?', 0)
+	waitKeyboardState(t, u, "autoload is missing from Commands", func() bool {
+		list, ok := u.app.GetFocus().(*tview.List)
+		return ok && len(list.FindItems(autoloadLabel, "", false, false)) == 1
+	})
+	clusterKey(t, screen, tcell.KeyRune, 'L', tcell.ModShift)
+	waitKeyboardState(t, u, "disabling autoload did not restore the preview", func() bool {
+		return u.modalDepth == 0 && u.inspector.result.incomplete && !u.profile("events").AutoloadLarge &&
+			u.inspector.document.text == string(second.value)
+	})
+}
+
+func TestInspectorAutoloadKeepsFullViewBudgets(t *testing.T) {
+	store := newPayloadStore(t.TempDir(), payloadQuota)
+	t.Cleanup(store.close)
+	u, screen, _ := startClusterUI(t, nil, "-b", "127.0.0.1:1", "--structured-input-mib", "1", "--rendered-output-mib", "1")
+	r := retainedRecord(t, store, []byte(`{"body":"`+strings.Repeat("x", 1<<20)+`","tail":42}`))
+	u.post(func() {
+		u.updateProfile("events", profile{Mode: "tree"}, "")
+		u.changeWorkspace(2)
+		u.buffer(r)
+		u.refreshView()
+	})
+	clusterKey(t, screen, tcell.KeyRune, 'i', 0)
+	clusterKey(t, screen, tcell.KeyRune, 'L', 0)
+	waitKeyboardState(t, u, "focused inspector did not respect the configured budgets", func() bool {
+		p := u.inspector
+		return u.profile("events").AutoloadLarge && p.viewer.HasFocus() && !p.rendering && p.result.incomplete &&
+			p.result.tree == nil && len(p.document.text) <= 1<<20 && strings.Contains(p.result.warning, "structured input exceeds")
+	})
+}
 
 func TestScrollingDefersPreviewAndCopiesCurrentRecord(t *testing.T) {
 	t.Setenv("SSH_CONNECTION", "test")

@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/orn1983/katui/internal/fieldformat"
 )
@@ -68,9 +70,10 @@ type payloadKey struct {
 }
 
 type retainedPayload struct {
-	key     payloadKey
-	payload *Payload
-	size    int
+	key       payloadKey
+	payload   *Payload
+	size      int
+	truncated bool
 }
 
 func (row retainedPayload) open(ctx context.Context) (io.ReadCloser, error) {
@@ -95,7 +98,7 @@ func (s *server) retain(active *watch, reader uint32, records []Record) {
 	defer s.mu.Unlock()
 	for _, row := range records {
 		active.payloads = append(active.payloads, retainedPayload{
-			key: payloadKey{reader, row.Partition, row.Offset}, payload: row.Payload, size: row.ValueBytes,
+			key: payloadKey{reader, row.Partition, row.Offset}, payload: row.Payload, size: row.ValueBytes, truncated: row.Value.Truncated,
 		})
 	}
 	if extra := len(active.payloads) - retainedRecords; extra > 0 {
@@ -262,6 +265,15 @@ func (s *server) inspectPayload(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
+	}
+	// An explicit load in Auto must return the complete value even if the
+	// decoder found no structured format. Reuse the bytes we just read.
+	if row.truncated && (req.Mode == "auto" || req.Mode == "auto-compare") && out.Format == "" && out.Text == "" {
+		if utf8.Valid(data) {
+			out = Inspection{Format: "text", Text: string(data)}
+		} else {
+			out = Inspection{Format: "base64", Text: base64.StdEncoding.EncodeToString(data)}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(out); err != nil {

@@ -25,6 +25,7 @@ type protoProfile struct {
 }
 type profile struct {
 	Mode              string            `json:"mode,omitempty"`
+	AutoloadLarge     bool              `json:"autoload_large,omitempty"`
 	Columns           []string          `json:"csv_columns,omitempty"`
 	Protobuf          *protoProfile     `json:"protobuf,omitempty"`
 	ProtobufForgotten bool              `json:"protobuf_forgotten,omitempty"` // Don't restore a legacy browser copy.
@@ -158,6 +159,8 @@ func (p *preferences) save(topic string, value profile, field string) error {
 	switch field {
 	case "mode":
 		update = func(v *profile) { v.Mode = value.Mode }
+	case "autoload_large":
+		update = func(v *profile) { v.AutoloadLarge = value.AutoloadLarge }
 	case "columns":
 		update = func(v *profile) { v.Columns = value.Columns }
 	case "header":

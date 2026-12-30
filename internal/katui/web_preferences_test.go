@@ -49,7 +49,17 @@ func TestShareInspectorSettingsAcrossClients(t *testing.T) {
 	send(webui.InspectorCommand{Action: "field", Key: "demo.Flow#1", ID: "ip", Suggested: "ip"}, nil)
 	send(webui.InspectorCommand{Action: "colors", JSONColorsOff: true}, nil)
 	send(webui.InspectorCommand{Action: "tree_wrap", TreeWrap: ptr(true)}, nil)
+	send(webui.InspectorCommand{Action: "autoload_large", AutoloadLarge: true}, nil)
 	u.reloadInspectorPreferences()
+	if !u.profile(topic).AutoloadLarge || u.profile("other.topic").AutoloadLarge {
+		t.Fatal("autoload should apply only to the saved topic")
+	}
+	updated := u.profile(topic)
+	updated.AutoloadLarge = false
+	u.updateProfile(topic, updated, "autoload_large")
+	if send(webui.InspectorCommand{Action: "get"}, nil).AutoloadLarge {
+		t.Fatal("web missed the terminal's autoload change")
+	}
 	if !u.treeWrap {
 		t.Fatal("terminal missed the web wrap setting")
 	}

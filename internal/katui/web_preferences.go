@@ -41,6 +41,8 @@ func (b *webBroker) InspectorPreferences(ctx context.Context, cmd webui.Inspecto
 			return out, errors.New("missing tree wrap preference")
 		}
 		return out, p.saveTreeWrap(*cmd.TreeWrap)
+	case "autoload_large":
+		return out, p.save(topic, profile{AutoloadLarge: cmd.AutoloadLarge}, cmd.Action)
 	case "header", "delimiter", "columns":
 		return out, p.save(topic, profile{Header: cmd.Header, Delimiter: cmd.Delimiter, Columns: cmd.Columns}, cmd.Action)
 	case "mode":
@@ -135,7 +137,8 @@ func (p preferences) webSettings(ctx context.Context, topic string) (webui.Inspe
 	}
 	v := p.saved(topic)
 	out := webui.InspectorSettings{
-		Columns: v.Columns, Header: v.Header, Delimiter: v.Delimiter, FieldFormats: v.FieldFormats,
+		AutoloadLarge: v.AutoloadLarge,
+		Columns:       v.Columns, Header: v.Header, Delimiter: v.Delimiter, FieldFormats: v.FieldFormats,
 		HasPreferences: p.exists, JSONColorsOff: p.file.JSONColorsOff, TreeWrap: p.file.TreeWrap, Remembered: v.Protobuf != nil,
 		SkipSchemaImport: v.ProtobufForgotten,
 	}

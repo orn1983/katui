@@ -24,6 +24,7 @@ type InspectorCommand struct {
 	Matching      bool   `json:"matching"`
 	Migration     bool   `json:"migration"`
 	JSONColorsOff bool   `json:"json_colors_off"`
+	AutoloadLarge bool   `json:"autoload_large"`
 	TreeWrap      *bool  `json:"tree_wrap,omitempty"`
 	InspectOptions
 }
@@ -35,6 +36,7 @@ type InspectorSettings struct {
 	Header           bool              `json:"header"`
 	FieldFormats     map[string]string `json:"field_formats"`
 	JSONColorsOff    bool              `json:"json_colors_off"`
+	AutoloadLarge    bool              `json:"autoload_large"`
 	TreeWrap         *bool             `json:"tree_wrap,omitempty"`
 	HasPreferences   bool              `json:"has_preferences"`
 	Remembered       bool              `json:"remembered"`
@@ -77,7 +79,7 @@ func (s *server) inspectorPreferences(w http.ResponseWriter, r *http.Request) {
 	switch req.Action {
 	case "colors", "tree_wrap":
 		auditFields(w, "operation", req.Action)
-	case "get", "header", "delimiter", "columns", "mode", "forget", "schema", "fallback", "framing", "field", "import":
+	case "get", "autoload_large", "header", "delimiter", "columns", "mode", "forget", "schema", "fallback", "framing", "field", "import":
 		auditFields(w, "operation", req.Action, "topic", auditText(req.Topic))
 	}
 	s.mu.Lock()

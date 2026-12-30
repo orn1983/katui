@@ -56,7 +56,7 @@ function currentSchemaSettings() {
 }
 
 function setInspectorBusy(busy) {
-  for (const id of ["payload-view", "toggle-color", "toggle-tree-wrap", "csv-delimiter", "csv-custom", "csv-header", "csv-columns-open",
+  for (const id of ["payload-view", "toggle-color", "toggle-tree-wrap", "autoload-large", "csv-delimiter", "csv-custom", "csv-header", "csv-columns-open",
                     "proto-fallback", "proto-override", "proto-framing"]) {
     $(id).disabled = busy;
   }
@@ -154,6 +154,7 @@ function resetStreamSchema() {
   $("field-dialog").close();
   schemaRequest?.abort();
   schemaRequest = schemaKey = schemaCandidate = undefined;
+  $("autoload-large").checked = false;
   schemaRemembered = activeSchemaSaved = false;
   setInspectorBusy(false);
   setInspectorSchema();
@@ -209,12 +210,15 @@ async function restoreSharedInspector(key, signal) {
   setCSVOptions(prefs);
   showColors(!prefs.json_colors_off);
   showTreeWrap(prefs.tree_wrap ?? true);
+  $("autoload-large").checked = !!prefs.autoload_large;
   loadFieldFormats(key, prefs.field_formats);
   schemaRemembered = !!prefs.remembered;
   activeSchemaSaved = schemaRemembered && !!prefs.schema;
   if (prefs.schema || !activeSchema) {
     const mode = prefs.mode || (prefs.schema ? "proto-tree" : "auto");
     setInspectorSchema(prefs.schema, {...prefs.schema, mode});
+  } else {
+    drawInspector(records.get(selectedRecord));
   }
   if (prefs.warning) inspectorNotice(prefs.warning);
 }
@@ -228,6 +232,7 @@ async function restoreTopicSchema() {
   cancelSchemaPreview();
   schemaRequest?.abort();
   // A schema chosen in an empty Messages workspace belongs to the first topic.
+  $("autoload-large").checked = false;
   if (schemaKey) {
     if (sharedInspectors()) setCSVOptions({});
     setInspectorSchema(undefined, sharedInspectors() ? {mode: "auto"} : {});
@@ -243,6 +248,7 @@ async function restoreTopicSchema() {
       setInspectorBusy(true);
       return await restoreSharedInspector(key, request.signal);
     }
+    try { $("autoload-large").checked = localStorage.getItem(autoloadKey(key)) === "on"; } catch {}
     const saved = await schemaPreference(key, "get");
     if (!saved || request.signal.aborted) return;
     schemaRemembered = true;

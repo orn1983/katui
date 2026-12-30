@@ -332,6 +332,10 @@ dialog::backdrop { background: #040910b5; }
 .inspector-control { display: flex; align-items: center; gap: .45rem; margin: .65rem .8rem; color: var(--muted); }
 .inspector-control, .inspector-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
 .inspector .pane-head { flex-wrap: wrap; }
+.record-info { justify-content: space-between; }
+.record-info label { display: inline-flex; align-items: center; gap: .35rem; }
+#payload-preview { justify-content: space-between; padding-block: .3rem; border-block: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+#payload-preview button, #comparison section button { color: var(--accent); border-color: var(--accent); }
 .inspector .pane-head .inspector-control { margin: 0 auto 0 0; }
 /* Keep fast inspections visually silent. Slow requests reuse the title's space. */
 .inspector[aria-busy] :is(button:disabled, .action-link) { opacity: .5; transition: opacity .1s .25s; }
@@ -403,6 +407,7 @@ dialog::backdrop { background: #040910b5; }
 #comparison .split:has(section[hidden]) { grid-template-columns: minmax(0, 1fr); }
 #comparison .split { padding: .65rem .8rem; }
 #comparison h3 { margin: .25rem 0; font-size: .9rem; overflow-wrap: anywhere; }
+#comparison section button { margin-bottom: .5rem; }
 #comparison pre { overflow: auto; max-height: 65dvh; margin: 0; }
 .screen-reader { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
 .header-list { padding: .35rem .8rem; border-block: 1px solid var(--line); }

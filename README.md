@@ -206,7 +206,9 @@ The field picker saves your choice by cluster, topic, message type and field num
 <details>
 <summary>Large payloads, selection, and local storage</summary>
 
-The split inspector previews the first 64 KiB. From the record list, press `i` to focus the inspector, then `z` for Fullscreen. You can expand and search the entire tree, including collapsed branches. Fullscreen starts with an 8 MiB structured-input budget and a 32 MiB rendered-output budget. If the payload exceeds either, press Alt+L and Enter to load the retained value using available memory. Use `--structured-input-mib` and `--rendered-output-mib` to change the initial budgets. CSV displays up to 50,000 rows and 256 columns.
+The split inspector previews the first 64 KiB by default. Press `i`, then `z` to open one record in Fullscreen, or Shift+L to toggle **Autoload large messages** for this topic. Local Web and the terminal share this preference.
+
+Fullscreen lets you search the entire tree, including collapsed branches. Fullscreen and autoload start with an 8 MiB structured-input budget and a 32 MiB rendered-output budget. To exceed either limit, press Alt+L and Enter in Fullscreen. Use `--structured-input-mib` and `--rendered-output-mib` to change the initial budgets. CSV displays up to 50,000 rows and 256 columns.
 
 Use `--payload-storage-mib` to change the 128 MiB temporary storage quota. **Preview only** identifies a record whose complete value could not be retained. For text selection, drag with the mouse or press Space for Cursor mode, then `v` and the arrows to extend a selection. Press `y` to copy the selected text. When using the terminal clipboard over SSH, use `s` to save values larger than 64 KiB.
 
@@ -355,11 +357,13 @@ message type. Comparisons decode each side independently.
   TUI shortcuts enabled. JSON and Protobuf use the same colors for each data
   type in formatted text and trees.
 - **Word wrap.** Use **Word wrap** in a tree or press Shift+W with TUI shortcuts enabled. Trees start wrapped in the browser and unwrapped in the terminal. The local clients share your choice once you change it.
-- **Inspection.** Web streams 8 KiB previews and keeps up to 64 KiB per value
-  in memory. It retrieves larger values from Kafka on demand while the original
-  record is still available. **JSON formatted** and **View full raw value**
-  support up to 8 MiB of input. Other decoders accept up to 1 MiB.
-  Use **Download value** for larger records. Local servers can also retain
+- **Inspection.** Messages over 8 KiB open as previews by default. **Load full
+  message** (`v`) uses the selected view and turns off **Follow newest** while
+  consumption continues. In Compare, `v` loads the left side and Shift+V the right.
+  Enable **Autoload large messages** (Shift+L) to load full values automatically
+  for this topic. **Raw** and **JSON formatted** accept up to 8 MiB. Other decoders accept up to 1 MiB.
+  Use **Download value** for larger records. Web reads values over 64 KiB from
+  Kafka on demand while available. Local servers can also retain
   larger values on disk with `--payload-storage-mib` (off by default).
   Switching topics or reconnecting clears unsaved inspector schemas.
   Use the terminal for inline Protobuf editing.

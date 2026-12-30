@@ -1,50 +1,14 @@
 "use strict";
 
 let inspection;
+let autoloadTimer;
 let lastInspection;
 let matchedRanges = [];
 let matchIndex = -1;
 let csvColumns = [];
 let csvDelimiter = "";
 const maxRawBytes = 8 << 20;
-
-// Color the visible, already formatted text. Keep a single text node so
-// searches and selections can span tokens without changing the copied text.
-function refreshPayloadColors() {
-  if (!CSS.highlights || typeof Highlight === "undefined") return;
-  for (const kind of ["object", "array", "string", "number", "boolean", "null"]) CSS.highlights.delete("json-" + kind);
-  if (!document.documentElement.classList.contains("json-colors")) return;
-  const colors = {};
-  const target = $("comparison").open ? "#comparison" : ".inspector";
-  for (const pane of document.querySelectorAll(target + " pre:is(.json, .xml)")) {
-    const node = pane.firstChild;
-    if (!node) continue;
-    const xml = pane.classList.contains("xml");
-    const tokens = xml
-      ? /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(?:[^<>"']|"[^"]*"|'[^']*')*>/g
-      : /"(?:[^"\\]|\\.)*"|[{}\[\]]|-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?|true|false|null/g;
-    // Bound only the browser's paint work for dense documents. Selection,
-    // copy and search still operate on the complete text node.
-    let highlightsLeft = 25000;
-    for (const match of node.data.matchAll(tokens)) {
-      if (highlightsLeft-- === 0) break;
-      const token = match[0], end = match.index + token.length;
-      let kind;
-      switch (token[0]) {
-        case "<": kind = token.startsWith("<!--") ? "null" : token.startsWith("<![CDATA[") ? "string" : "object"; break;
-        case '"': kind = node.data[end] === ":" ? "object" : "string"; break;
-        case "{": case "}": kind = "object"; break;
-        case "[": case "]": kind = "array"; break;
-        case "t": case "f": kind = "boolean"; break;
-        case "n": kind = "null"; break;
-        default: kind = "number";
-      }
-      colors[kind] ??= new Highlight();
-      colors[kind].add(new StaticRange({startContainer: node, startOffset: match.index, endContainer: node, endOffset: end}));
-    }
-  }
-  for (const [kind, highlight] of Object.entries(colors)) CSS.highlights.set("json-" + kind, highlight);
-}
+const maxDecodedBytes = 1 << 20;
 
 function payloadQuery(record, reader = readerID) {
   return {session, reader, partition: record.partition, offset: record.offset};
@@ -62,7 +26,7 @@ function inspectionOptions(mode) {
 // Short JSON, text and binary previews arrive ready to display. Only ask
 // the server to inspect a full value if a decoder might add information.
 function autoCandidate(record, options) {
-  if (!record?.can_download || record.value_missing || record.value_bytes > (1 << 20)) return false;
+  if (!record?.can_download || record.value_missing || record.value_bytes > maxDecodedBytes) return false;
   if (options.schema_id) return true;
   const value = record.value;
   if (value.encoding !== "text") return false;
@@ -71,8 +35,32 @@ function autoCandidate(record, options) {
   return /^[<{\["]/.test(prefix) || (!!value.truncated && (!prefix || /^[-\dtfn]/.test(prefix)));
 }
 
+function previewSize(record) {
+  return "Preview · 8 KiB of " + byteSize(record.value_bytes);
+}
+
+function loadRestriction(record, mode) {
+  if (!record.can_download) return "The full value is unavailable.";
+  if (record.value_bytes > maxRawBytes) return "Download the full value to open records over 8 MiB.";
+  if (record.value_bytes > maxDecodedBytes && mode !== "raw" && mode !== "json" && !mode.startsWith("auto")) {
+    return "This view supports up to 1 MiB. Try Raw or JSON formatted, or download the full value.";
+  }
+  return "";
+}
+
+// The same gate applies to navigation, live updates and both comparison panes.
+function shouldInspect(record, options, load = false) {
+  if (!record?.can_download || record.value_missing) return false;
+  if (record.value.truncated) return (load || options.autoload) && !loadRestriction(record, options.mode);
+  if (options.mode.startsWith("auto")) return autoCandidate(record, options);
+  return options.mode !== "raw";
+}
+
 async function fetchInspection(options, signal) {
   const {record, reader, mode, delimiter, header, columns, type, fallback, framing, schema_id, field_formats} = options;
+  if (mode === "raw" || (mode.startsWith("auto") && !autoCandidate(record, options))) {
+    return fetchRawValue(record, signal, reader);
+  }
   if (mode.startsWith("proto") && !schema_id) throw new Error("Load a Protobuf schema in the inspector first.");
   const response = await fetch("./payload/inspect", {method: "POST", signal,
     headers: {"Content-Type": "application/json"}, body: JSON.stringify({
@@ -94,6 +82,7 @@ function drawInspector(record) {
   $("proto-fallback").parentElement.hidden = $("proto-framing").parentElement.hidden = !protobuf && !activeSchema;
   $("fallback-hint").hidden = !activeSchema;
   const options = inspectionOptions(mode);
+  if (record?.value.truncated) options.autoload = $("autoload-large").checked;
   // A busy live stream can outpace the decoder. Let the current sample finish
   // and skip straight to the newest row. Manual navigation still cancels it.
   const sameOptions = lastInspection && !(lastInspection.deferred && inspectorVisible()) &&
@@ -108,21 +97,28 @@ function drawInspector(record) {
     actions.hidden = true;
   }
   lastInspection = {...options, record};
+  clearTimeout(autoloadTimer);
   inspection?.abort();
-  if ((structured && record?.can_download) || (mode === "auto" && autoCandidate(record, options))) {
-    // Don't re-read live values from Kafka while another tab or a zoomed
-    // record list hides the inspector. Keep shortcuts on the current row.
-    if (!inspectorVisible()) {
-      lastInspection.deferred = true;
+  const decode = shouldInspect(record, options);
+  if ((decode || record?.value.truncated) && !inspectorVisible()) {
+    lastInspection.deferred = true;
+    showInspection(lastInspection);
+  } else if (decode) {
+    if (options.autoload && !$("follow-records").checked) {
+      // Let rapid navigation settle. Live following instead coalesces above.
       showInspection(lastInspection);
-      return;
+      autoloadTimer = setTimeout(() => {
+        if (inspectorVisible()) inspectRecord(lastInspection);
+        else lastInspection.deferred = true;
+      }, 90);
+    } else {
+      inspectRecord(lastInspection);
     }
-    inspectRecord(lastInspection);
-    return;
+  } else {
+    const notice = structured && record?.value_missing ? "This record has a null value." :
+      structured && record && !record.can_download ? "The full value is unavailable." : "";
+    showInspection(lastInspection, null, notice);
   }
-  const notice = structured && record ?
-    (record.value_missing ? "This record has a null value." : "The full value was unavailable to inspect.") : "";
-  showInspection(lastInspection, null, notice);
 }
 
 // Commit metadata, actions and payload together. The last complete frame stays
@@ -140,7 +136,7 @@ function showInspection({record, mode, deferred = false}, content, notice, forma
   const structured = !!content || (!hasValue && mode !== "auto" && mode !== "raw");
   const view = mode === "raw" ? record?.raw || record?.value : record?.value;
   const encoding = {json: "JSON", tree: "JSON", xml: "XML", "xml-tree": "XML", proto: "Protobuf", "proto-tree": "Protobuf",
-    text: "text", base64: "base64"}[format];
+    csv: "CSV", pivot: "CSV", text: "text", base64: "base64"}[format];
   drawRecordMetadata(record, content && encoding ? {encoding} : view);
   const expandable = content?.matches("details");
   const focused = payloadPane().contains(document.activeElement) || (!expandable && $("tree-actions").contains(document.activeElement));
@@ -160,10 +156,18 @@ function showInspection({record, mode, deferred = false}, content, notice, forma
   pane.scrollTo(0, 0);
   if (focused) pane.focus({preventScroll: true});
   const preview = !structured && hasValue;
-  $("open-full-value").hidden = !(preview && view.truncated && record.can_download && record.value_bytes <= maxRawBytes);
-  if (preview && view.truncated && record.can_download && record.value_bytes > maxRawBytes && !notice) {
-    notice = "Download the full value to open records over 8 MiB.";
+  const partial = preview && view.truncated;
+  $("payload-preview").hidden = !partial;
+  $("open-full-value").hidden = true;
+  if (partial) {
+    const restriction = loadRestriction(record, mode);
+    $("preview-size").textContent = previewSize(record);
+    $("open-full-value").hidden = !!restriction;
+    $("open-full-value").disabled = false;
+    notice ||= restriction;
   }
+  $("payload-search").placeholder = partial ? "Find in preview" : "Find in payload";
+  $("copy").textContent = copyViewLabel();
   inspectStatus(preview && notice ? "Showing preview · " + notice : notice || "");
   if (!$("comparison").open) refreshPayloadColors();
   // A deferred decoder hasn't built the requested view. In particular, "."
@@ -177,17 +181,32 @@ function inspectStatus(text) {
   $("inspection-state").hidden = !text;
 }
 
-async function inspectRecord(options, fullRaw = false) {
+function copyViewLabel() {
+  return $("payload-preview").hidden ? "Copy view" : "Copy preview";
+}
+
+function loadFullMessage() {
+  if (inspection || !inspectorVisible() || $("open-full-value").hidden) return;
+  // Freeze the visible row before a queued follow update can advance it.
+  $("follow-records").checked = false;
+  flushRecordDraw();
+  if (inspection || $("open-full-value").hidden) return;
+  if (document.activeElement === $("open-full-value")) payloadPane().focus({preventScroll: true});
+  inspectRecord(lastInspection);
+}
+
+async function inspectRecord(options) {
+  clearTimeout(autoloadTimer);
   const request = new AbortController();
   inspection = request;
   $("inspector").setAttribute("aria-busy", "true");
   $("download-payload").removeAttribute("href");
-  $("open-full-value").hidden = true;
+  $("open-full-value").disabled = true;
   $("toggle-tree-wrap").hidden = true;
   $("copy").disabled = $("find-payload").disabled = true;
   let content, notice, format;
   try {
-    const view = fullRaw ? await fetchRawValue(options.record, request.signal) : await fetchInspection(options, request.signal);
+    const view = await fetchInspection(options, request.signal);
     if (request.signal.aborted) return;
     format = view.format || options.mode;
     if (view.tree) content = treeElement(view.tree, true);
@@ -195,9 +214,10 @@ async function inspectRecord(options, fullRaw = false) {
     else if (view.text) {
       content = document.createElement("pre");
       content.textContent = view.text;
-      if (!fullRaw) content.className = format === "xml" ? "xml" : "json";
+      if (format === "xml") content.className = "xml";
+      else if (format === "json" || format === "proto") content.className = "json";
     }
-    notice = fullRaw ? "Showing the complete raw value." :
+    notice = format === "text" || format === "base64" ? "Showing the complete raw value." :
       view.notice || (content || options.mode === "auto" ? "" : "No structured data to show.");
   } catch (error) {
     if (request.signal.aborted) return;
@@ -447,20 +467,25 @@ function previewMetadata(row) {
 
 function comparisonPreview(record, mode, notice) {
   const preview = mode === "raw" ? record.raw || record.value : record.value;
+  const restriction = preview.truncated && loadRestriction(record, mode);
+  const reason = notice || restriction;
   return {text: record.value_missing ? "Null value" : preview.text, format: preview.encoding,
-    notice: [preview.truncated && "truncated", notice].filter(Boolean).join(" · ")};
+    loadable: preview.truncated && !restriction,
+    notice: reason ? "Showing preview · " + reason : preview.truncated ? previewSize(record) : ""};
 }
 
-async function decodeComparisonRecord(record, options, signal) {
-  if (options.mode === "auto-compare" && !autoCandidate(record, options)) return;
-  if (record.value_missing) return {text: "Null value"};
-  if (!record.can_download) return comparisonPreview(record, options.mode, "Showing preview · Full value unavailable.");
+async function decodeComparisonRecord(record, options, signal, load) {
+  const mode = options.mode;
+  if (!shouldInspect(record, options, load)) return comparisonPreview(record, mode);
   try {
     const view = await fetchInspection({...options, record}, signal);
-    if (options.mode === "auto-compare" && !view.format) return;
-    return {text: view.text, notice: view.notice, format: view.format === "xml" ? "xml" : "json"};
+    if (view.columns) {
+      return {text: [view.columns, ...(view.rows || [])].map(row => row.join("\t")).join("\n"), notice: view.notice};
+    }
+    if (!view.text) return comparisonPreview(record, mode, view.notice);
+    return {text: view.text, notice: view.notice, format: view.format === "proto" ? "json" : view.format};
   } catch (error) {
-    return comparisonPreview(record, options.mode, "Showing preview · " + error.message);
+    return comparisonPreview(record, mode, error.message);
   }
 }
 
@@ -471,23 +496,25 @@ function showComparison(rows) {
   const dialog = $("comparison");
   const mode = $("payload-view").value;
   const compareMode = {auto: "auto-compare", proto: "proto-compare", "proto-tree": "proto-compare",
-    json: "json", tree: "json", xml: "xml", "xml-tree": "xml"}[mode];
-  const options = compareMode && inspectionOptions(compareMode);
-  if (options?.schema_id) options.field_formats = Object.fromEntries(fieldFormats);
+    tree: "json", "xml-tree": "xml"}[mode] || mode;
+  const options = inspectionOptions(compareMode);
+  options.autoload = $("autoload-large").checked;
+  if (options.schema_id) options.field_formats = Object.fromEntries(fieldFormats);
   let decoded = new Map();
   let pending;
   const pin = $("compare-pin");
   pin.hidden = $("compare-prev").hidden = $("compare-next").hidden = rows.length <= 2;
   let right = 1;
   let pinned = null;
-  let lastLeft;
+  const displayed = {};
+  const stale = () => options.reader !== readerID || options.schemaVersion !== schemaVersion;
   let metadata = false;
   function neighbor(step) {
     let candidate = right + step;
     if (candidate === pinned) candidate += step;
     return candidate >= (pinned === null ? 1 : 0) && candidate < rows.length ? candidate : null;
   }
-  async function draw() {
+  async function draw(load) {
     pending?.abort();
     $("compare-values").setAttribute("aria-pressed", String(!metadata));
     $("compare-metadata").setAttribute("aria-pressed", String(metadata));
@@ -495,20 +522,23 @@ function showComparison(rows) {
     $("compare-prev").disabled = neighbor(-1) === null;
     $("compare-next").disabled = neighbor(1) === null;
     pin.setAttribute("aria-pressed", String(pinned !== null));
-    pin.disabled = pin.hidden || !!(options && !metadata);
+    pin.disabled = pin.hidden || !metadata;
+    for (const side of ["left", "right"]) $("compare-" + side + "-load").disabled = true;
     // Disabling a focused button can send the next key outside the dialog.
     if (focused?.disabled) dialog.focus({preventScroll: true});
     const left = pinned ?? right - 1;
     const pair = [rows[left], rows[right]].filter(Boolean);
-    if (options && !metadata) {
+    if (!metadata) {
       const request = new AbortController();
       pending = request;
       dialog.setAttribute("aria-busy", "true");
-      const views = await Promise.all(pair.map(row => decoded.has(row) ? decoded.get(row) : decodeComparisonRecord(row, options, request.signal)));
+      const views = await Promise.all(pair.map(row => {
+        if (stale()) return;
+        if (row !== load && decoded.has(row)) return decoded.get(row);
+        return decodeComparisonRecord(row, options, request.signal, row === load);
+      }));
       if (request.signal.aborted || !dialog.open || dialog.onclose !== close) return;
-      if (options.reader !== readerID || options.schemaVersion !== schemaVersion) {
-        views.fill({text: "The reader or schema changed. Reopen the comparison."});
-      }
+      if (stale()) views.fill({text: "The reader or schema changed. Reopen the comparison."});
       decoded = new Map(pair.map((row, i) => [row, views[i]]));
     }
     dialog.removeAttribute("aria-busy");
@@ -517,22 +547,28 @@ function showComparison(rows) {
       (left + 1) + (pinned === null ? "–" : " vs ") + (right + 1) + " of " + rows.length : "";
     for (const [side, row] of [["left", pair[0]], ["right", pair[1]]]) {
       const pre = $("compare-" + side);
+      const button = $("compare-" + side + "-load");
+      button.hidden = true;
       pre.parentElement.hidden = !row;
       if (!row) continue;
-      const view = metadata ? {text: previewMetadata(row)} : decoded.get(row) ?? comparisonPreview(row, mode);
+      const view = metadata ? {text: previewMetadata(row)} : decoded.get(row);
+      button.hidden = !view.loadable;
+      button.disabled = button.hidden;
+      button.onclick = () => draw(row);
       const fixed = side === "left" && pinned !== null;
       $("compare-" + side + "-title").textContent = [fixed && "Pinned", describeRecord(row), view.notice].filter(Boolean).join(" · ");
+      // Leave the other pane's scroll position and text selection intact.
+      if (displayed[side] === view) continue;
+      displayed[side] = view;
       pre.classList.toggle("json", view.format === "json");
       pre.classList.toggle("xml", view.format === "xml");
-      // Preserve the reference pane's scroll position and text selection.
-      if (side === "left" && lastLeft === row && pre.textContent === view.text) continue;
       pre.textContent = view.text;
       pre.scrollTo(0, 0);
     }
-    lastLeft = pair[0];
     refreshPayloadColors();
   }
-  const commands = {"1": "compare-values", "2": "compare-metadata", f: "compare-pin", ArrowLeft: "compare-prev", ArrowRight: "compare-next"};
+  const commands = {"1": "compare-values", "2": "compare-metadata", f: "compare-pin", v: "compare-left-load", V: "compare-right-load",
+    ArrowLeft: "compare-prev", ArrowRight: "compare-next"};
   $("compare-values").onclick = () => { metadata = false; draw(); };
   $("compare-metadata").onclick = () => { metadata = true; draw(); };
   pin.onclick = () => {
@@ -543,11 +579,12 @@ function showComparison(rows) {
   $("compare-prev").onclick = () => { right = neighbor(-1); draw(); };
   $("compare-next").onclick = () => { right = neighbor(1); draw(); };
   dialog.onkeydown = event => {
-    if (!$("tui-shortcuts").checked || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (!$("tui-shortcuts").checked || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || (event.shiftKey && event.key !== "V")) return;
     if (!Object.hasOwn(commands, event.key)) return;
     event.preventDefault();
-    if (event.key === "f" && event.repeat) return;
-    $(commands[event.key]).click();
+    const button = $(commands[event.key]);
+    if (button.hidden || (event.repeat && !event.key.startsWith("Arrow"))) return;
+    button.click();
   };
   function close() {
     if (dialog.open) return;
@@ -556,6 +593,7 @@ function showComparison(rows) {
     dialog.onkeydown = dialog.onclose = null;
     for (const id of Object.values(commands)) $(id).onclick = null;
     for (const pre of dialog.querySelectorAll("pre")) pre.replaceChildren();
+    if (lastInspection?.deferred) drawInspector(records.get(selectedRecord));
     refreshPayloadColors();
   }
   dialog.onclose = close;
@@ -766,8 +804,8 @@ function revealPayloadMatch(range) {
   if (match.left < bounds.left || match.right > bounds.left + pane.clientWidth) pane.scrollLeft += match.left - bounds.left - 16;
 }
 
-async function fetchRawValue(record, signal) {
-  const response = await fetch("./payload?" + new URLSearchParams(payloadQuery(record)), {signal});
+async function fetchRawValue(record, signal, reader = readerID) {
+  const response = await fetch("./payload?" + new URLSearchParams(payloadQuery(record, reader)), {signal});
   if (!response.ok) throw new Error((await response.text()).trim() || "The full value is unavailable.");
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length !== record.value_bytes) throw new Error("The full value could not be read.");
@@ -799,7 +837,7 @@ async function copyRawPayload() {
     }
     await navigator.clipboard.writeText(raw.text);
     $("copy").textContent = "Copied raw";
-    setTimeout(() => { $("copy").textContent = "Copy view"; }, 1800);
+    setTimeout(() => { $("copy").textContent = copyViewLabel(); }, 1800);
   } catch (error) {
     inspectStatus(error.message);
   }
@@ -889,11 +927,23 @@ function initCSV() {
   };
 }
 
+function autoloadKey(key) {
+  return "katui-autoload-large:" + JSON.stringify([hostedSession?.scope, ...key]);
+}
+
 function initPayload() {
-  $("open-full-value").onclick = () => {
-    flushRecordDraw();
-    if (!inspection && !$("open-full-value").hidden) inspectRecord(lastInspection, true);
+  $("autoload-large").onchange = () => {
+    const enabled = $("autoload-large").checked;
+    if (sharedInspectors()) saveInspector("autoload_large", {autoload_large: enabled});
+    else if (schemaKey) {
+      try {
+        if (enabled) localStorage.setItem(autoloadKey(schemaKey), "on");
+        else localStorage.removeItem(autoloadKey(schemaKey));
+      } catch { inspectorNotice("Could not remember autoload for this topic in this browser."); }
+    }
+    drawInspector(records.get(selectedRecord));
   };
+  $("open-full-value").onclick = loadFullMessage;
   $("download-payload").onclick = flushRecordDraw;
   initCSV();
   initTreeActions();

@@ -13,6 +13,7 @@
   <script defer src="./records.js"></script>
   <script defer src="./inventory.js"></script>
   <script defer src="./produce.js"></script>
+  <script defer src="./highlights.js"></script>
   <script defer src="./payload.js"></script>
   <script defer src="./admin.js"></script>
   <script defer src="./schema.js"></script>
@@ -222,7 +223,6 @@
             <div class="inspector-actions">
               <button id="toggle-color" type="button" aria-pressed="true"><span>Toggle color</span></button>
               <button id="toggle-tree-wrap" type="button" aria-pressed="true" aria-keyshortcuts="Shift+w" hidden>Word wrap <kbd class="tui-hint" aria-hidden="true">Shift+W</kbd></button>
-              <button id="open-full-value" type="button" hidden>View full raw value</button>
               <a id="download-payload" class="action-link" download hidden>Download value</a>
               <button id="copy" type="button" disabled>Copy view</button>
               <button id="find-payload" type="button" disabled>Find</button>
@@ -254,12 +254,21 @@
             <button id="csv-columns-open" type="button">Columns</button>
             <span class="katui-legend"><kbd>d</kbd> Delimiter <kbd>Alt+H</kbd> Header <kbd>o</kbd> Columns</span>
           </div>
-          <p id="record-meta" class="muted" role="status">Select a record to inspect its payload.</p>
+          <div class="inspector-control record-info">
+            <span id="record-meta" role="status">Select a record to inspect its payload.</span>
+            <label title="Automatically load full values for this topic. Large messages may require extra Kafka reads.">
+              <input id="autoload-large" type="checkbox" aria-keyshortcuts="Shift+l"> Autoload large messages <kbd class="tui-hint">Shift+L</kbd>
+            </label>
+          </div>
           <details id="headers" class="header-list" open hidden>
             <summary id="headers-label">Headers</summary>
             <dl id="record-headers" tabindex="0" aria-labelledby="headers-label"></dl>
           </details>
           <div id="tree-actions" class="inspector-control" role="group" aria-label="Tree expansion" hidden></div>
+          <div id="payload-preview" class="inspector-control" hidden>
+            <span id="preview-size"></span>
+            <button id="open-full-value" type="button" aria-keyshortcuts="v" hidden>Load full message <kbd class="tui-hint">v</kbd></button>
+          </div>
           <pre id="payload" tabindex="0" aria-label="Payload preview"></pre>
           <div id="structured-payload" class="structured-payload" tabindex="0" aria-label="Structured payload" hidden></div>
           <p id="inspection-state" class="muted" role="status" hidden></p>
@@ -344,7 +353,7 @@
   </dialog>
   <dialog id="comparison" aria-labelledby="comparison-title">
     <div class="pane-head">
-      <h2 id="comparison-title">Compare record previews</h2>
+      <h2 id="comparison-title">Compare records</h2>
       <form method="dialog"><button type="submit" autofocus>Close <kbd>Esc</kbd></button></form>
     </div>
     <div class="comparison-controls">
@@ -356,8 +365,16 @@
       <button id="compare-next" type="button" hidden>Next <kbd class="tui-hint">→</kbd></button>
     </div>
     <div class="split">
-      <section><h3 id="compare-left-title"></h3><pre id="compare-left" tabindex="0"></pre></section>
-      <section><h3 id="compare-right-title"></h3><pre id="compare-right" tabindex="0"></pre></section>
+      <section>
+        <h3 id="compare-left-title"></h3>
+        <button id="compare-left-load" type="button" hidden>Load full message <kbd class="tui-hint">v</kbd></button>
+        <pre id="compare-left" tabindex="0"></pre>
+      </section>
+      <section>
+        <h3 id="compare-right-title"></h3>
+        <button id="compare-right-load" type="button" hidden>Load full message <kbd class="tui-hint">V</kbd></button>
+        <pre id="compare-right" tabindex="0"></pre>
+      </section>
     </div>
   </dialog>
   <template id="inventory-template">

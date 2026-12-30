@@ -59,6 +59,35 @@ func TestDownloadUsesTheActiveTabAndReader(t *testing.T) {
 	}
 }
 
+func TestAutoFallsBackToFullValueWithoutAnotherFetch(t *testing.T) {
+	for _, tc := range []struct {
+		mode, input, format, want string
+	}{
+		{"auto", "{plain text}", "text", "{plain text}"},
+		{"auto-compare", "\x00\xff", "base64", "AP8="},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			s := newServer(t.Context(), &fixture{}, time.Minute, Features{})
+			active, leave := s.register(t.Context(), schemaTab)
+			defer leave()
+			calls := 0
+			s.retain(active, 7, []Record{{Offset: "1", Value: Preview{Truncated: true}, ValueBytes: len(tc.input),
+				Payload: &Payload{Open: func(context.Context) (io.ReadCloser, error) {
+					calls++
+					return io.NopCloser(strings.NewReader(tc.input)), nil
+				}},
+			}})
+			w := httptest.NewRecorder()
+			body := `{"session":"` + schemaTab + `","reader":7,"offset":"1","mode":"` + tc.mode + `"}`
+			s.routes().ServeHTTP(w, httptest.NewRequest("POST", "/payload/inspect", strings.NewReader(body)))
+			var got Inspection
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Format != tc.format || got.Text != tc.want || calls != 1 {
+				t.Fatalf("auto fallback = %d %q, %d reads, err %v", w.Code, w.Body, calls, err)
+			}
+		})
+	}
+}
+
 func TestLargePayloadRequestsStayScopedAndCancellable(t *testing.T) {
 	s := newServer(t.Context(), &fixture{}, time.Minute, Features{})
 	active, leave := s.register(t.Context(), schemaTab)
@@ -322,6 +351,7 @@ func TestHTTPRejectsInvalidStreamAndServesApp(t *testing.T) {
 		{"/charts.js", "GET", 200},
 		{"/monitor.js", "GET", 200},
 		{"/overview.js", "GET", 200},
+		{"/highlights.js", "GET", 200},
 		{"/keys.js", "GET", 200},
 		{"/themes.css", "GET", 200},
 		{"/healthz", "GET", 200},

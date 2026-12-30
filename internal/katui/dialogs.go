@@ -424,6 +424,7 @@ func (u *ui) help() {
 		k("i") + " Switch records/payload  " + k("b") + " Records  " + k("m") + " Format  " + k("z") + " Zoom focused pane",
 		"Auto detects JSON and XML per record. Load a schema to include Protobuf. Choose XML tree to browse elements and attributes.",
 		"Zoom the records list to browse without loading previews. " + k("z") + " or " + k("Esc") + " restores the split. " + k("Enter") + " inspects the highlighted record.",
+		k("Shift+L") + " " + autoloadLabel + " for this topic in Messages. Off by default. Use Fullscreen to load just one.",
 		k("p") + " Pause or resume reader  " + k("x") + " Stop reader  ·  Clear buffer in Commands",
 		k("f") + " Toggle Follow (off by default). Entering Cursor or selecting inspector text pins the current record. Press " + k("f") + " to follow again.",
 		k("Space") + " Check or uncheck the row  " + k("a") + " Select all visible records  " + k("n") + " Unselect all",
@@ -526,6 +527,9 @@ func (p *payloadPane) commands() {
 }
 
 func (d *dialog) addPayloadCommands(list *tview.List, p *payloadPane) {
+	if p == p.u.inspector {
+		list.AddItem(autoloadLabel, "", toggleAutoloadKey, func() { d.close(); p.toggleAutoload() })
+	}
 	list.AddItem("Copy Raw Value", "", copyValueKey, func() { d.close(); p.copyValue() })
 	list.AddItem("Copy View", "", copyViewKey, func() { d.close(); p.copyView() })
 	if p.selectedByteField() != nil {

@@ -130,7 +130,7 @@ function drawRecords() {
 function drawRecordMetadata(record, view) {
   const meta = record
     ? ["Partition " + record.partition, "Offset " + record.offset, record.timestamp,
-       record.value_missing ? "Null payload" : view.encoding + (view.truncated ? " (truncated)" : "")]
+       record.value_missing ? "Null payload" : view.encoding]
       .filter(Boolean).join(" · ")
     : "Select a record to inspect its payload.";
   if ($("record-meta").textContent !== meta) $("record-meta").textContent = meta;
@@ -358,6 +358,6 @@ function initRecords() {
     } catch {
       $("copy").textContent = "Select and copy";
     }
-    setTimeout(() => { $("copy").textContent = "Copy view"; }, 1800);
+    setTimeout(() => { $("copy").textContent = copyViewLabel(); }, 1800);
   };
 }

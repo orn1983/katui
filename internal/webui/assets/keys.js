@@ -11,7 +11,7 @@ function action(key, label, run) {
 }
 
 function inspectorVisible() {
-  return workspace === "messages" && $("messages-panel").dataset.zoom !== "records";
+  return workspace === "messages" && $("messages-panel").dataset.zoom !== "records" && !$("comparison").open;
 }
 
 function shortcutCommands(origin = document.activeElement) {
@@ -70,6 +70,8 @@ function shortcutCommands(origin = document.activeElement) {
         else $("proto-override").focus();
       }),
       action("g", "Copy raw", copyRawPayload),
+      action("v", "Load full message", loadFullMessage),
+      action("L", "Autoload large messages for this topic", () => $("autoload-large").click()),
       action(".", "Copy view", () => $("copy").click()),
       action("s", "Download value", () => { if (!$("download-payload").hidden) $("download-payload").click(); }),
       action("w", "Compare checked", () => { flushRecordDraw(); $("compare-record").click(); }),
@@ -514,7 +516,7 @@ function handleWorkspaceKey(event) {
       return;
     }
   }
-  if (event.shiftKey && event.key !== "T" && event.key !== "N" && event.key !== "W") return;
+  if (event.shiftKey && !["T", "N", "W", "L"].includes(event.key)) return;
   if (useTuiKeys && event.key === " " && target.matches("#records button")) {
     event.preventDefault();
     if (!event.repeat) target.previousElementSibling.click();
@@ -631,6 +633,7 @@ function showKeyboardReference() {
       ["Space / a / n", "Check record / check visible / uncheck all in the list"],
       ["w", "Compare checked records"], ["1 / 2", "Payloads / metadata in comparison"],
       ["← / →", "Previous / next comparison"], ["f", "Pin or unpin the left record in comparison"],
+      ["v / V", "Load the left / right message in comparison"],
       ["Arrows / hjkl", "Scroll text or navigate the tree"], ["Enter", "Inspect record or return from Find"],
       ["o / O", "Expand / collapse immediate child branches in a tree"],
       ["r / R", "Expand / collapse the selected subtree"], ["+ / -", "Expand / collapse the entire tree"],

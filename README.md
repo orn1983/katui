@@ -18,7 +18,7 @@ provides a browser interface.
 
 Download a [release](https://github.com/orn1983/katui/releases/latest) for Linux, macOS (`darwin`) or Windows. Each AMD64 or ARM64 archive contains both `katui` and `katui-web`. Use `SHA256SUMS` to verify the archive and `--version` to check either executable.
 
-With Go 1.26.11 or newer, run `make` to build both `./bin/katui` and `./bin/katui-web`. Use `make tui` or `make web` to build just one. Run `make install` to install both executables in `$HOME/.local/bin` and add that directory to your `PATH`. Set `PREFIX` or `BINDIR` to install elsewhere.
+With Go 1.26.11 or newer, run `make` to build both `./bin/katui` and `./bin/katui-web`. Use `make tui` or `make web` to build just one. `make install` installs both executables in `$HOME/.local/bin`. Add that directory to your `PATH` if needed. Set `PREFIX` or `BINDIR` to install elsewhere.
 
 Run `make portable` (alias for `make linux-portable`) to build a static Linux AMD64 executable at `bin/katui-linux-amd64`.
 
@@ -91,7 +91,7 @@ Kafka can omit topics from the list when your Kafka identity lacks the Topic `De
 
 From Topics, press `n` and enter a name. Katui pre-fills one partition and one replica. Unspecified settings inherit the broker defaults.
 
-For an override, press Alt+O then `n`. Search common settings with Alt+F, move to the list with Alt+B and press Enter to select. Alt+K lets you type a custom key. Type a value or pick an example with Alt+E, then press Alt+S to save it to the draft.
+For an override, press Alt+O then `n`. Search common settings with Alt+F, move to the list with Alt+B and press Enter to select. Alt+K lets you type a custom key. Type a value or pick an example with Alt+E. Press Alt+S to save the override, then Esc to return to **Create topic**.
 
 Press Alt+R to validate with Kafka and review the cluster, name, partition count, replica count, and overrides. Esc returns to the draft. Press Alt+A on the review to create the topic.
 
@@ -156,7 +156,7 @@ The optional Bash helper `./scripts/kafka-add-user` prompts for a username and s
 
 ### Monitor consumer rates
 
-Open a consumer group, then a partition, to see its lag, owner, consumption rate, and catch-up ETA. katui samples opened groups every five seconds by default, including while you browse elsewhere. Set `-i` to change the interval. The chart keeps 90 samples and scales its vertical axis in messages per second to the visible peak. A heavy mark on its bottom border is a measured zero. A blank column with an ordinary border means the sample is missing. An **Offset discontinuity** means the committed offset or log end moved backward. katui starts a new rate history and lag baseline for that partition. Switching clusters or quitting ends background sampling.
+Open a consumer group, then a partition, to see its lag, owner, consumption rate, and catch-up ETA. katui samples opened groups every five seconds by default, including while you browse elsewhere. Set `-i` to change the interval. The chart keeps 90 samples and scales its vertical axis in messages per second to the visible peak. A heavy mark on its bottom border is a measured zero. A blank column with an ordinary border means the sample is missing. If the committed offset or log end moves backward, katui increments **Offset discontinuities** and resets the lag baseline. Only a lower committed offset restarts the consumption chart. Switching clusters or quitting ends background sampling.
 
 ![katui displays new consumption samples, falling lag, and the catch-up estimate for partition 2 of parcel.events.](docs/screenshots/consumer-lag.gif)
 
@@ -191,7 +191,7 @@ The demo uses a previously configured Protobuf schema. It sets the **Value filte
 
 ### Load a Protobuf schema
 
-![katui browses to parcel-events.proto, sets the fallback type, and displays the nested route and stops as JSON.](docs/screenshots/protobuf-schema.gif)
+![Selecting parcel-events.proto loads its message types. The user chooses ParcelDispatch as the fallback, remembers it for this topic and inspects the route and stops as JSON.](docs/screenshots/protobuf-schema.gif)
 
 Press Alt+B to browse for a local `.proto` or descriptor set, or `u` to open the schema editor. Selecting a file or changing import folders reloads the message types. Use Alt+M to choose the fallback type and Alt+A to apply.
 
@@ -199,14 +199,14 @@ In an explicit Protobuf view, **Type → Auto** uses a header value that exactly
 
 An import folder is optional. katui searches beside the selected `.proto` and supplies the standard Protobuf imports. If `import "common/types.proto"` points to `/schemas/common/types.proto`, use Alt+I to add `/schemas`. A descriptor set must already include its dependencies.
 
-In both clients, **Protobuf tree** displays integers without quotes, strings in quotes and enums by name. Binary fields default to Base64. Select a `bytes` field and press Enter or `F` to preview compatible formats including IPv4/IPv6, MAC, UUID, hexadecimal and UTF-8. Choose one for the field or press `a` to toggle matching fields on that topic. In the picker, `.` copies the preview and `g` copies the original Base64.
+In both clients, **Protobuf tree** displays integers without quotes, strings in quotes and enums by name. Binary fields default to Base64. Select a `bytes` field and press Enter or `F` to preview compatible formats including IPv4/IPv6, MAC, UUID, hexadecimal and UTF-8. Choose one for this field. If katui suggests a format, press `a` to toggle it for matching fields on the topic. In the picker, `.` copies the preview and `g` copies the original Base64.
 
 The field picker saves your choice by cluster, topic, message type and field number. Press `s` to uncheck **Remember for this topic** for a temporary change. Both sides of a comparison use these formats. Loading a schema keeps **Auto** active if selected. **Protobuf JSON** keeps standard Base64 and quoted 64-bit integers.
 
 <details>
 <summary>Large payloads, selection, and local storage</summary>
 
-The split inspector previews the first 64 KiB. Press `z` for Fullscreen, where you can expand and search the entire tree, including collapsed branches. Fullscreen starts with an 8 MiB structured-input budget and a 32 MiB rendered-output budget. If the payload exceeds either, press Alt+L and Enter to load the retained value using available memory. Use `--structured-input-mib` and `--rendered-output-mib` to change the initial budgets. CSV displays up to 50,000 rows and 256 columns.
+The split inspector previews the first 64 KiB. From the record list, press `i` to focus the inspector, then `z` for Fullscreen. You can expand and search the entire tree, including collapsed branches. Fullscreen starts with an 8 MiB structured-input budget and a 32 MiB rendered-output budget. If the payload exceeds either, press Alt+L and Enter to load the retained value using available memory. Use `--structured-input-mib` and `--rendered-output-mib` to change the initial budgets. CSV displays up to 50,000 rows and 256 columns.
 
 Use `--payload-storage-mib` to change the 128 MiB temporary storage quota. **Preview only** identifies a record whose complete value could not be retained. For text selection, drag with the mouse or press Space for Cursor mode, then `v` and the arrows to extend a selection. Press `y` to copy the selected text. When using the terminal clipboard over SSH, use `s` to save values larger than 64 KiB.
 
@@ -312,17 +312,19 @@ in the current workspace and `?` again for the keyboard reference.
   zoom or restore the details and `c` to consume from the highlighted partition.
 - In Consume, use `a` for all partitions, `n` for none, and Space to toggle
   one. In a field, use `Alt+A` or `Alt+N`. Press `Alt+C` to start reading.
-- In Messages, Enter opens the inspector, `/` searches the payload, and
-  `n` / `N` move between matches. Use `z` to zoom and `b` to return to records.
+- In the record list, `/` filters buffered records. Press Enter on a record
+  to focus the inspector, then `/` to search the payload. Press Enter to
+  return to the payload and use `n` / `N` to move between matches.
+  Use `z` to zoom and `b` to return to records.
 - In the record list, Space checks one record, `a` checks all visible records,
   and `n` clears the checks. Press `w` to compare, Left / Right to page through
-  pairs, and `1` / `2` for payloads or metadata. With three or more records,
-  `f` pins or unpins the left record.
+  pairs, and `1` / `2` for **Payloads** or **Headers & metadata**.
+  With three or more records, `f` pins or unpins the left record.
 
 ### Protobuf in the browser
 
-Open a topic in Messages and press `u` or choose a Protobuf view and click
-**Schema**. You can do this before starting a reader. Katui automatically
+In Messages, press `u` or click **Protobuf schema…** in **Auto** or a
+Protobuf view. This works before starting a reader. Katui automatically
 sends the selected files, pasted schema and any schema files in the import
 folder to the web server for parsing. Changing the root file or import folder
 refreshes the message types. Choose the fallback type with Alt+M and the wire
@@ -332,8 +334,9 @@ message type to encode.
 In the schema editor, **Remember for this topic** (Alt+S) saves the schema,
 fallback type and framing. Local uploads become a compiled descriptor with
 imports in `schemas/` beside `inspectors.json`. Reimport to pick up file changes.
-Schemas selected in the terminal keep their original file paths. **Forget**
-removes the topic's saved reference and leaves the files intact.
+Schemas selected in the terminal keep their original file paths.
+**Forget saved schema** removes the topic's saved reference and leaves
+local files intact.
 
 Use **Auto** for mixed formats. In a Protobuf view, press `T` to override the
 message type. Comparisons decode each side independently.
@@ -358,14 +361,14 @@ message type. Comparisons decode each side independently.
   support up to 8 MiB of input. Other decoders accept up to 1 MiB.
   Use **Download value** for larger records. Local servers can also retain
   larger values on disk with `--payload-storage-mib` (off by default).
-  Unsaved schemas last for the active connection. Use the terminal for inline
-  Protobuf editing.
+  Switching topics or reconnecting clears unsaved inspector schemas.
+  Use the terminal for inline Protobuf editing.
 
 ### Screenshots
 
 ![Topics and the incoming message rate for one partition.](docs/screenshots/web-topics.jpg)
 
-![Two checked records and a decoded Protobuf shipment in the inspector.](docs/screenshots/web-messages.jpg)
+![Two checked records and a Protobuf shipment with its message-type header above the expanded tree.](docs/screenshots/web-messages.jpg)
 
 ![A pinned Protobuf shipment compared with another checked record.](docs/screenshots/web-comparison.jpg)
 

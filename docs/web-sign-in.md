@@ -7,10 +7,10 @@ your local Katui profiles.
 ## Connect
 
 1. Open Katui. Sign in through your identity provider if prompted.
-2. Pick a saved connection or choose **Import Katui config** (once) or
-   **Link local config** (if available) and select `~/.config/katui/connections.json`.
-   Choose a profile. The browser reads
-   the file locally and sends only the selected connection when you press
+2. Choose a connection saved on this device to connect immediately.
+   To use a file, choose **Import Katui config** (once) or **Link local config**
+   (if available), select `~/.config/katui/connections.json` and pick a profile.
+   The browser reads the file locally and sends only that profile when you press
    **Connect**. Select any referenced client config or PEM files separately.
    You can also name a connection, enter comma-separated `host:port` pairs
    and choose SCRAM-SHA-512, SCRAM-SHA-256, PLAIN or mutual TLS.
@@ -19,9 +19,8 @@ your local Katui profiles.
 3. For a private CA, select its PEM bundle under **TLS certificates**. This
    bundle replaces the system roots for this connection. Mutual TLS requires
    a PEM client certificate and matching unencrypted PEM private key.
-4. Choose **Connect**. The default keeps credentials in the active session.
-   On a private device, check **Save credentials on this device** before
-   connecting to reuse the profile after signing in again.
+4. To reuse the profile on a private device, check the save option.
+   Otherwise, credentials last only for this session. Choose **Connect**.
 
 The picker remembers your last successful saved profile in this browser.
 For imported or linked profiles, it preselects the matching entry when the
@@ -35,8 +34,9 @@ closes the old workspace in every tab, including running readers.
 If the network drops during a switch, use **Check connection** to confirm
 which cluster is active without resubmitting your credentials.
 **Disconnect** closes the active connection in all tabs and returns to the picker.
-**Forget** removes a saved profile. **Sign out** closes the Katui session.
-Your identity provider may still have an active single sign-on session.
+In Kafka-only mode, this also ends the session. **Forget** removes a saved profile.
+With OpenID Connect, **Sign out** ends the Katui session. Your identity
+provider may still have an active single sign-on session.
 
 ### Link a local config
 
